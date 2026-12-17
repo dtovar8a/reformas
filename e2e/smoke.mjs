@@ -48,6 +48,15 @@ const clickWorld = async (p, opts) => {
   await page.mouse.move(q.x, q.y);
   await page.mouse.click(q.x, q.y, opts);
 };
+/** Estancias del plano actual, ordenadas por posición de izquierda a derecha. */
+const rooms = () =>
+  state(() => {
+    const { useEditor, detectRooms } = window.__reformas;
+    const p = useEditor.getState().doc.plan;
+    return detectRooms(p)
+      .rooms.map((r) => ({ name: r.name, use: r.use, area: r.area, at: r.labelAt, extra: r.extraTags.length, minX: Math.min(...r.polygon.map((q) => q.x)) }))
+      .sort((a, b) => a.minX - b.minX);
+  });
 const check = (cond, msg) => {
   if (!cond) throw new Error(`Falla: ${msg}`);
   console.log(`✓ ${msg}`);
@@ -67,7 +76,7 @@ try {
   // Plano de fondo
   const plan = planArg && existsSync(planArg) ? planArg : null;
   if (plan) {
-    await page.getByRole('tab', { name: /Plano de fondo/ }).click();
+    await page.getByRole('tab', { name: 'Fondo' }).click();
     await page.locator('[data-testid="bg-file"]').setInputFiles(plan);
     await page.waitForFunction(() => !!window.__reformas.useEditor.getState().bgImage);
     check((await state(() => window.__reformas.useEditor.getState().tool)) === 'calibrate', 'importa el plano y pasa a fijar la escala');
@@ -260,9 +269,118 @@ try {
     `el guardado en carpeta crea, lista, versiona y borra (${opfs.listed.join(', ')})`,
   );
 
-  // Tema oscuro.
+  // ---------------------------------------------------------------------------
+  // Fase 2: estancias, superficies y obras
   await page.getByText('Reforma Mayor, 1 2ºB').click();
   await page.getByRole('heading', { name: 'Reforma Mayor, 1 2ºB' }).waitFor();
+  let R = await rooms();
+  check(R.length === 2, `detecta las estancias (${R.map((r) => r.area.toFixed(2) + ' m²').join(', ')})`);
+  const tabX = P.t1.x - 60;
+  const leftPt = { x: P.a.x + 60, y: P.d.y - 60 };
+  const rightPt = { x: (tabX + P.b.x) / 2, y: P.c.y - 80 };
+
+  // Doble clic en una estancia: se escribe su nombre y el uso sale solo.
+  const lp = await toPage(leftPt);
+  await page.mouse.dblclick(lp.x, lp.y);
+  await page.waitForFunction(() => document.activeElement?.getAttribute('list') === 'room-names');
+  await page.keyboard.type('Salón');
+  await page.keyboard.press('Enter');
+  R = await rooms();
+  check(R[0].name === 'Salón' && R[0].use === 'dia', 'el doble clic nombra la estancia y le pone uso de día');
+
+  // Clic en otra estancia: uso elegido a mano y luego el nombre.
+  await clickWorld(rightPt);
+  await page.getByRole('radio', { name: /Húmedas/ }).click();
+  const nameField = page.locator('input[list="room-names"]');
+  await nameField.fill('Baño');
+  await nameField.press('Enter');
+  R = await rooms();
+  check(R[1].name === 'Baño' && R[1].use === 'agua', 'nombra otra estancia y elige su uso');
+  await shot('estancias');
+
+  // Separación: divide el salón sin muro y sin restar superficie.
+  const before2 = R[0].area;
+  await page.keyboard.press('t');
+  await page.getByRole('button', { name: 'Separación' }).click();
+  await clickWorld({ x: P.a.x + 250, y: P.a.y });
+  await clickWorld({ x: P.a.x + 250, y: P.d.y });
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('v');
+  R = await rooms();
+  check(R.length === 3 && Math.abs(R[0].area + R[1].area - before2) < 0.02, `la separación divide el salón (${R[0].area.toFixed(2)} + ${R[1].area.toFixed(2)} m²)`);
+  const unnamed = R.find((r) => !r.name);
+  await clickWorld({ x: unnamed.at.x, y: unnamed.at.y + 60 });
+  await nameField.fill('Cocina');
+  await nameField.press('Enter');
+  check((await rooms()).some((r) => r.name === 'Cocina' && r.use === 'dia'), 'nombra la cocina abierta');
+
+  // Arrastrar el nombre dentro de la estancia; Supr lo quita y Ctrl+Z lo devuelve.
+  const coc = (await rooms()).find((r) => r.name === 'Cocina');
+  const cp = await toPage(coc.at);
+  await page.mouse.move(cp.x, cp.y);
+  await page.mouse.down();
+  await page.mouse.move(cp.x, cp.y + 40, { steps: 4 });
+  await page.mouse.move(cp.x, cp.y + 90, { steps: 4 });
+  await page.mouse.up();
+  const coc2 = (await rooms()).find((r) => r.name === 'Cocina');
+  check(coc2 && coc2.at.y - coc.at.y > 60 && (await state(() => !!window.__reformas.useEditor.getState().selection.room)), 'arrastra el nombre de la estancia');
+  await page.keyboard.press('Delete');
+  check(!(await rooms()).some((r) => r.name === 'Cocina'), 'Supr quita el nombre de la estancia seleccionada');
+  await page.keyboard.press('Control+z');
+  check((await rooms()).some((r) => r.name === 'Cocina'), 'deshacer lo devuelve');
+
+  // Superficies.
+  await page.getByRole('tab', { name: 'Superficies' }).click();
+  const total = await page.locator('.surface-total strong').textContent();
+  check(/m²/.test(total), `el panel de superficies muestra el total (${total})`);
+  await shot('superficies');
+
+  // Obras: quitar el tabique (derribo) y levantar otro (muro nuevo).
+  const tabLen = await state(() => {
+    const p = window.__reformas.useEditor.getState().doc.plan;
+    const w = Object.values(p.walls).find((w) => w.kind === 'tabique' && Object.values(p.openings).some((o) => o.wallId === w.id));
+    return Math.hypot(p.nodes[w.a].x - p.nodes[w.b].x, p.nodes[w.a].y - p.nodes[w.b].y);
+  });
+  await clickWorld({ x: tabX, y: P.a.y + (P.d.y - P.a.y) * 0.25 });
+  await page.keyboard.press('Delete');
+  R = await rooms();
+  check(R.some((r) => r.extra > 0), 'al quitar el tabique, la estancia unida avisa de los dos nombres');
+  await page.keyboard.press('t');
+  await page.getByRole('button', { name: 'Tabique' }).click();
+  await clickWorld({ x: tabX + 160, y: P.a.y });
+  await clickWorld({ x: tabX + 160, y: P.d.y });
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('v');
+  await page.keyboard.press('o');
+  await page.waitForFunction(() => !!window.__reformas.useEditor.getState().obrasPlan);
+  const obras = await state(() => {
+    const { useEditor, diffWalls } = window.__reformas;
+    const s = useEditor.getState();
+    const d = diffWalls(s.obrasPlan, s.doc.plan);
+    return { demo: d.demolishedLength, added: d.addedLength };
+  });
+  check(Math.abs(obras.demo - (tabLen - 80)) < 2, `la vista de obras mide el derribo (${(obras.demo / 100).toFixed(2)} m)`);
+  check(Math.abs(obras.added - (P.d.y - P.a.y)) < 2, `y el muro nuevo (${(obras.added / 100).toFixed(2)} m), sin contar la separación`);
+  await page.locator('.obras-legend').waitFor();
+  await shot('obras');
+
+  // Comparar versiones.
+  await page.getByRole('tab', { name: 'Superficies' }).click();
+  await page.getByRole('button', { name: /Comparar versiones/ }).click();
+  const cols = await page.locator('.compare-table thead th').count();
+  check(cols === 3, 'la comparación muestra la versión 1 y el borrador');
+  await shot('comparar');
+  await page.getByRole('dialog').getByRole('button', { name: 'Cerrar' }).click();
+
+  // Los nombres se guardan con el borrador.
+  const tags = await state(() => Object.keys(window.__reformas.useEditor.getState().doc.plan.rooms).length);
+  await page.waitForFunction(() => window.__reformas.useEditor.getState().saveState === 'saved');
+  await page.reload();
+  await page.getByRole('heading', { name: 'Reforma Mayor, 1 2ºB' }).waitFor();
+  check((await state(() => Object.keys(window.__reformas.useEditor.getState().doc.plan.rooms).length)) === tags, `al recargar se conservan los nombres (${tags})`);
+
+  // Tema oscuro, con las obras a la vista.
+  await page.keyboard.press('o');
   await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
   await page.waitForTimeout(150);
   await shot('editor-oscuro');

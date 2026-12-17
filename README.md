@@ -1,6 +1,6 @@
 # Reformas
 
-Aplicación web personal para diseñar reformas de viviendas: se importa el plano, se calca en 2D, se reestructura (muros, puertas y ventanas) y se guardan versiones. Más adelante: estancias y superficies, vista 3D y mobiliario.
+Aplicación web personal para diseñar reformas de viviendas: se importa el plano, se calca en 2D, se reestructura (muros, puertas y ventanas), se ven las estancias con su superficie, se comparan versiones (obras y m²) y se guardan versiones. Más adelante: vista 3D y mobiliario.
 
 Es una web estática (se publica en GitHub Pages) y no usa servidor ni IA: todo se hace en el navegador y los proyectos se guardan en una carpeta de tu disco o en el propio navegador.
 
@@ -10,10 +10,13 @@ Es una web estática (se publica en GitHub Pages) y no usa servidor ni IA: todo 
    - **En una carpeta de tu disco** (Chrome o Edge en un ordenador). Recomendado: si la carpeta está en OneDrive, tienes copia de seguridad y los proyectos en cualquier equipo.
    - **En este navegador** (cualquier navegador). Los proyectos se pierden si se borran los datos de navegación.
 2. Crea un proyecto, por ejemplo «Reforma Mayor, 1 2ºB».
-3. En **Plano de fondo**, importa el plano (imagen o PDF) y **fija la escala**: haz clic en los dos extremos de una medida que conozcas y escribe cuánto mide.
+3. En **Fondo**, importa el plano (imagen o PDF) y **fija la escala**: haz clic en los dos extremos de una medida que conozcas y escribe cuánto mide.
 4. Dibuja los muros con la herramienta **Muro** (clic en cada esquina; puedes escribir la longitud en cm y pulsar Intro) y coloca **puertas** y **ventanas** sobre los muros.
 5. Edita: arrastra un muro para moverlo (los muros unidos se estiran), arrastra un nudo para moverlo o unirlo a otro, doble clic en un muro para partirlo, y cambia medidas en el panel **Selección**.
-6. El borrador se guarda solo. Cuando quieras conservar un estado, pulsa **Guardar versión** (Ctrl+S). Puedes abrir cualquier versión y seguir trabajando a partir de ella.
+6. Las **estancias** aparecen solas cuando los muros cierran un recinto. Haz clic dentro de una para darle nombre y uso (los colores de zona del artefacto), o doble clic para escribir el nombre. Su superficie útil se mide por dentro de los muros. Para dividir una estancia sin muro (salón y cocina abiertos), dibuja un muro de tipo **Separación**.
+7. En **Superficies** tienes el total útil, el reparto por uso y **Comparar versiones** (m² por uso y metros de muro derribado y nuevo).
+8. Con **Obras** (O) se ve qué muro se derriba (amarillo) y cuál es nuevo (rojo) respecto a una versión, por ejemplo la del estado actual.
+9. El borrador se guarda solo. Cuando quieras conservar un estado, pulsa **Guardar versión** (Ctrl+S). Puedes abrir cualquier versión y seguir trabajando a partir de ella.
 
 ### Atajos
 
@@ -23,11 +26,13 @@ Es una web estática (se publica en GitHub Pages) y no usa servidor ni IA: todo 
 | Espacio o rueda pulsada | Desplazar el plano |
 | Rueda | Acercar o alejar |
 | C | Mostrar u ocultar cotas |
+| E | Mostrar u ocultar estancias |
+| O | Ver las obras respecto a la primera versión |
 | F | Encajar el plano en la pantalla |
 | Mayús | Al dibujar: sin imán. Al seleccionar: añadir a la selección |
 | Ctrl+Z · Ctrl+Y | Deshacer · rehacer |
 | Ctrl+S | Guardar versión |
-| Supr | Borrar la selección |
+| Supr | Borrar la selección (en una estancia, quitarle el nombre) |
 | Esc | Cancelar lo que se está haciendo |
 
 ## Cómo se guardan los proyectos
@@ -37,13 +42,13 @@ Cada proyecto es una carpeta:
 ```
 Reforma Mayor, 1 2ºB/
   proyecto.json        datos del proyecto y posición y escala del plano de fondo
-  borrador.json        el plano en el que estás trabajando (se guarda solo)
+  borrador.json        el plano en el que estás trabajando, con los nombres de las estancias (se guarda solo)
   plano.png            el plano importado (o .jpg, .webp…)
   versiones/
     v001.json          cada versión guardada, con su nombre, nota, fecha y el plano completo
 ```
 
-Las medidas están en centímetros. Los JSON se pueden leer y copiar a mano.
+Las medidas están en centímetros. Los JSON se pueden leer y copiar a mano. Las estancias no se guardan como polígonos: se calculan a partir de los muros, y en el plano solo se guarda una etiqueta por estancia (posición, nombre y uso).
 
 ## Desarrollo
 
@@ -63,7 +68,7 @@ npm run e2e        # prueba de extremo a extremo con Edge (necesita npm run buil
 
 | Carpeta | Contenido |
 |---|---|
-| `src/model` | Modelo del plano y operaciones puras: muros, nudos, huecos, partir, unir, mover, escalar |
+| `src/model` | Modelo del plano y operaciones puras: muros, nudos, huecos, partir, unir, mover, escalar; estancias (`rooms.ts`) y obras entre dos planos (`diff.ts`) |
 | `src/storage` | Guardado: carpeta del disco o IndexedDB, proyectos, borrador y versiones |
 | `src/state` | Estado del editor (Zustand): deshacer y rehacer, selección, vista, guardado automático |
 | `src/editor` | Lienzo SVG, imán, capas de dibujo, paneles |
@@ -84,7 +89,7 @@ La web es pública, pero tus proyectos no: se quedan en tu equipo.
 
 - [x] **Fase 0 · Base**: proyecto Vite + TypeScript + React, estilo del artefacto, publicación en Pages.
 - [x] **Fase 1 · Proyectos, escala y editor 2D**: proyectos en carpeta o navegador, plano de fondo (imagen o PDF), escala, muros, puertas y ventanas, deshacer, cotas, versiones.
-- [ ] **Fase 2 · Estancias, superficies y obras**: estancias detectadas solas, nombre y uso, m², vista de obras (derribo y nuevo) comparando versiones, tabla de superficies.
+- [x] **Fase 2 · Estancias, superficies y obras**: estancias detectadas solas, nombre y uso, m², vista de obras (derribo y nuevo) comparando versiones, tabla de superficies.
 - [ ] **Fase 3 · Vista 3D** con Three.js, como el artefacto.
 - [ ] **Fase 4 · Catálogo de muebles** en 2D y 3D.
 - [ ] **Fase 5 · Importación automática**: DXF/DWG, PDF vectorial y detección de muros, puertas y ventanas en imágenes.

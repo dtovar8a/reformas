@@ -1,6 +1,6 @@
 // Lienzo del plano: dibuja las capas y traduce el ratón y el teclado en operaciones del editor.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { add, dist, dot, len, mul, norm, projectOnSegment, sub } from '../model/geometry';
 import { cm0, metres } from '../model/format';
 import {
@@ -18,33 +18,53 @@ import {
   openingCenter,
   splitWall,
   updateOpening,
+  upsertRoomTag,
   wallFrame,
   wallsAtNode,
   type Target,
 } from '../model/plan';
+import { newId } from '../model/ids';
+import { detectRooms, roomAt, type Room } from '../model/rooms';
+import { diffWallsCached } from '../model/diff';
 import type { Id, OpeningKind, Vec } from '../model/types';
-import { WALL_HEIGHT } from '../model/types';
+import { isSeparator, WALL_HEIGHT } from '../model/types';
 import { useEditor } from '../state/editor';
 import { screenToWorld, type View } from '../state/viewMath';
 import {
+  AddedLayer,
   AllDimsLayer,
   BackgroundLayer,
   Defs,
+  DemolishedLayer,
   Dim,
   GridLayer,
+  LABEL_HALF,
   NodeDots,
   OpeningHighlight,
   OpeningSymbol,
   OpeningsLayer,
+  RoomHighlight,
+  RoomLabels,
+  RoomsLayer,
+  SeparatorsLayer,
   WallChainDims,
   WallHighlight,
   WallsLayer,
   polyPath,
 } from './Layers';
+import { ObrasLegend } from './ObrasLegend';
 import { snapPoint, type Guide, type SnapResult } from './snap';
 import { ScaleBar } from './ScaleBar';
 
-type Hover = { kind: 'wall' | 'opening' | 'node'; id: Id } | null;
+type Hover =
+  | { kind: 'wall' | 'opening' | 'node'; id: Id }
+  /** Etiqueta de una estancia (o una etiqueta suelta, fuera de toda estancia, con room null). */
+  | { kind: 'label'; room: Room | null; tagId: Id | null; at: Vec }
+  | { kind: 'room'; room: Room }
+  | null;
+
+/** Pide al panel de propiedades que ponga el foco en el nombre de la estancia. */
+export const FOCUS_ROOM_NAME = 'reformas:nombre-estancia';
 
 type Interaction =
   | { kind: 'none' }
@@ -54,6 +74,7 @@ type Interaction =
   | { kind: 'opening'; id: Id; grab: number; startClient: Vec; started: boolean }
   | { kind: 'bg'; start: Vec; cx: number; cy: number; startClient: Vec; started: boolean }
   | { kind: 'marquee'; start: Vec; startClient: Vec; additive: boolean; started: boolean }
+  | { kind: 'label'; tagId: Id; grab: Vec; startClient: Vec; started: boolean }
   | { kind: 'click'; startClient: Vec };
 
 interface Chain {
@@ -76,7 +97,7 @@ const DRAG_PX = 4;
 const HIT_PX = 7;
 
 const HINTS: Record<string, string> = {
-  select: 'Clic para seleccionar · Mayús para añadir · arrastra un muro para moverlo · doble clic en un muro para partirlo · Supr borra',
+  select: 'Clic para seleccionar · Mayús para añadir · arrastra un muro para moverlo · doble clic en un muro para partirlo · doble clic en una estancia para nombrarla · Supr borra',
   wall: 'Clic para empezar y en cada esquina · escribe la longitud en cm y pulsa Intro · Esc o doble clic para terminar · Mayús: sin imán',
   door: 'Clic sobre un muro para poner la puerta · el lado del cursor decide hacia dónde abre',
   window: 'Clic sobre un muro para poner la ventana',
@@ -102,6 +123,8 @@ export function Canvas() {
   const tool = useEditor((s) => s.tool);
   const selection = useEditor((s) => s.selection);
   const showDims = useEditor((s) => s.showDims);
+  const showRooms = useEditor((s) => s.showRooms);
+  const obrasPlan = useEditor((s) => s.obrasPlan);
   const calibration = useEditor((s) => s.calibration);
   const notice = useEditor((s) => s.notice);
 
@@ -196,7 +219,7 @@ export function Canvas() {
     [doSnap],
   );
 
-  const hitTest = (world: Vec): Hover => {
+  const hitTest = (world: Vec, rooms = true): Hover => {
     const s = useEditor.getState();
     const tol = HIT_PX / s.view.zoom;
     const o = openingAt(s.doc.plan, world, tol);
@@ -205,13 +228,26 @@ export function Canvas() {
     if (n) return { kind: 'node', id: n.id };
     const w = nearestWall(s.doc.plan, world, tol);
     if (w) return { kind: 'wall', id: w.wall.id };
-    return null;
+    if (!rooms || !s.showRooms) return null;
+    // Etiquetas de las estancias y, por debajo de todo, la propia estancia.
+    const px = 1 / s.view.zoom;
+    const near = (p: Vec) => Math.abs(p.x - world.x) < LABEL_HALF.w * px && Math.abs(p.y - world.y) < LABEL_HALF.h * px;
+    const { rooms: list, orphanTags } = detectRooms(s.doc.plan);
+    for (const r of list) if (near(r.labelAt)) return { kind: 'label', room: r, tagId: r.tagId, at: r.labelAt };
+    for (const id of orphanTags) {
+      const t = s.doc.plan.rooms[id];
+      if (t && near(t)) return { kind: 'label', room: null, tagId: id, at: { x: t.x, y: t.y } };
+    }
+    const r = roomAt(s.doc.plan, world);
+    return r ? { kind: 'room', room: r } : null;
   };
 
   const computePreview = (world: Vec): OpeningPreview | null => {
     const s = useEditor.getState();
     const kind = s.tool === 'door' ? s.doorKind : s.windowKind;
-    const w = nearestWall(s.doc.plan, world, 24 / s.view.zoom);
+    // Las separaciones no tienen muro donde poner huecos.
+    const seps = new Set(Object.values(s.doc.plan.walls).filter(isSeparator).map((x) => x.id));
+    const w = nearestWall(s.doc.plan, world, 24 / s.view.zoom, seps);
     if (!w) return null;
     const f = wallFrame(s.doc.plan, w.wall);
     const width = Math.min(s.openingWidth[kind], f.length);
@@ -317,8 +353,14 @@ export function Canvas() {
         const hit = hitTest(world);
         const sel = s.selection;
         const toggle = (list: Id[], id: Id) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
-        if (!hit) {
+        if (!hit || hit.kind === 'room') {
+          // Un clic sin arrastrar en una estancia la selecciona (al soltar).
           inter.current = { kind: 'marquee', start: world, startClient: l, additive: e.shiftKey, started: false };
+          return;
+        }
+        if (hit.kind === 'label') {
+          if (hit.room) s.select({ room: hit.at });
+          inter.current = { kind: 'label', tagId: hit.tagId ?? newId('r'), grab: sub(world, hit.at), startClient: l, started: false };
           return;
         }
         if (hit.kind === 'opening') {
@@ -429,6 +471,17 @@ export function Canvas() {
         if (fitsOpening(base, o.wallId, want, o.width, o.id)) s.livePlan((p) => updateOpening(p, it.id, { offset: want }));
         return;
       }
+      case 'label': {
+        if (!it.started) {
+          if (!moved(it.startClient)) return;
+          it.started = true;
+          s.beginGesture();
+        }
+        const p = sub(world, it.grab);
+        const at = { x: Math.round(p.x), y: Math.round(p.y) };
+        s.livePlan((base) => upsertRoomTag(base, { id: it.tagId, ...at })[0]);
+        return;
+      }
       case 'bg': {
         if (!it.started) {
           if (!moved(it.startClient)) return;
@@ -495,6 +548,14 @@ export function Canvas() {
       case 'bg':
         if (it.started) s.endGesture();
         return;
+      case 'label': {
+        if (!it.started) return;
+        s.endGesture();
+        // La estancia sigue seleccionada en su nuevo sitio (si la etiqueta ha caído en una).
+        const t = useEditor.getState().doc.plan.rooms[it.tagId];
+        if (t) s.select(roomAt(useEditor.getState().doc.plan, t) ? { room: { x: t.x, y: t.y } } : {});
+        return;
+      }
       case 'node': {
         if (!it.started) return;
         const sn = it.snap;
@@ -516,7 +577,9 @@ export function Canvas() {
       case 'marquee': {
         setMarquee(null);
         if (!it.started) {
-          if (!it.additive) s.select({});
+          const r = s.showRooms ? hitTest(world) : null;
+          if (r?.kind === 'room') s.select({ room: world });
+          else if (!it.additive) s.select({});
           return;
         }
         const x0 = Math.min(it.start.x, world.x);
@@ -527,7 +590,7 @@ export function Canvas() {
         const p = s.doc.plan;
         const walls = Object.values(p.walls).filter((w) => inside(p.nodes[w.a]) && inside(p.nodes[w.b])).map((w) => w.id);
         const openings = Object.values(p.openings).filter((o) => inside(openingCenter(p, o))).map((o) => o.id);
-        const prev = it.additive ? s.selection : { walls: [], openings: [], nodes: [] };
+        const prev = it.additive ? s.selection : { walls: [], openings: [], nodes: [], room: null };
         s.select({ walls: [...new Set([...prev.walls, ...walls])], openings: [...new Set([...prev.openings, ...openings])], nodes: prev.nodes });
         return;
       }
@@ -546,6 +609,11 @@ export function Canvas() {
     }
     if (s.tool !== 'select') return;
     const hit = hitTest(world);
+    if (hit?.kind === 'room' || (hit?.kind === 'label' && hit.room)) {
+      s.select({ room: hit.kind === 'room' ? world : hit.at });
+      setTimeout(() => window.dispatchEvent(new Event(FOCUS_ROOM_NAME)), 0);
+      return;
+    }
     if (hit?.kind !== 'wall') return;
     const w = s.doc.plan.walls[hit.id];
     const f = wallFrame(s.doc.plan, w);
@@ -688,6 +756,11 @@ export function Canvas() {
 
   const cursorClass = panning ? 'is-panning' : `tool-${tool}`;
 
+  const roomsResult = showRooms ? detectRooms(plan) : null;
+  const selRoom = selection.room ? roomAt(plan, selection.room) : null;
+  const hoverRoom = tool === 'select' && hover && (hover.kind === 'room' || hover.kind === 'label') && hover.room && hover.room.key !== selRoom?.key ? hover.room : null;
+  const obras = useMemo(() => (obrasPlan ? diffWallsCached(obrasPlan, plan) : null), [obrasPlan, plan]);
+
   return (
     <div
       ref={hostRef}
@@ -713,10 +786,17 @@ export function Canvas() {
         <g transform={transform}>
           <GridLayer x0={tl.x} y0={tl.y} x1={br.x} y1={br.y} zoom={view.zoom} />
           {bgImage && bg && bgUrl && bgImage.visible && <BackgroundLayer img={bgImage} place={bg} url={bgUrl} />}
+          {roomsResult && <RoomsLayer rooms={roomsResult.rooms} />}
+          {hoverRoom && <RoomHighlight room={hoverRoom} className="hover-room" px={px} />}
+          {selRoom && <RoomHighlight room={selRoom} className="sel-room" px={px} />}
+          {obras && <DemolishedLayer segs={obras.demolished} px={px} />}
           <WallsLayer plan={plan} />
-          {hoverWall && <WallHighlight plan={plan} ids={hoverWall} className="hover-wall" />}
-          {selWalls.length > 0 && <WallHighlight plan={plan} ids={selWalls} className="sel-wall" />}
+          <SeparatorsLayer plan={plan} px={px} />
+          {obras && <AddedLayer segs={obras.added} />}
+          {hoverWall && <WallHighlight plan={plan} ids={hoverWall} className="hover-wall" px={px} />}
+          {selWalls.length > 0 && <WallHighlight plan={plan} ids={selWalls} className="sel-wall" px={px} />}
           <OpeningsLayer plan={plan} px={px} />
+          {roomsResult && <RoomLabels rooms={roomsResult.rooms} orphans={roomsResult.orphanTags} plan={plan} px={px} />}
           {selection.openings.map((id) => plan.openings[id] && <OpeningHighlight key={id} plan={plan} opening={plan.openings[id]} px={px} />)}
           {tool === 'select' && hover?.kind === 'opening' && !selection.openings.includes(hover.id) && plan.openings[hover.id] && (
             <OpeningHighlight plan={plan} opening={plan.openings[hover.id]} px={px} />
@@ -779,6 +859,7 @@ export function Canvas() {
           </button>
         </div>
       )}
+      {obras && <ObrasLegend diff={obras} />}
       {tool === 'wall' && chain && numBuf && (
         <div className="num-input" style={{ left: lastLocal.current.x + 16, top: lastLocal.current.y + 16 }}>
           {numBuf} cm

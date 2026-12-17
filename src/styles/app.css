@@ -14,6 +14,13 @@
   --demo: #e2ac08;
   --warn-ink: #8a6100;
   --ok-ink: #2f7d32;
+  --z-dia: #f4e4c9;
+  --z-noche: #dee5f4;
+  --z-trab: #eae1f2;
+  --z-agua: #d3ebee;
+  --z-paso: #e6e9ec;
+  --z-ext: #dcead4;
+  --z-none: #f3f4f5;
   --label-bg: rgba(255, 255, 255, 0.86);
   --shadow: 0 10px 30px rgba(26, 33, 41, 0.16);
   --f-display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
@@ -38,6 +45,13 @@
     --demo: #efc437;
     --warn-ink: #efc437;
     --ok-ink: #7bc47f;
+    --z-dia: #3a2f21;
+    --z-noche: #232b3e;
+    --z-trab: #2e2639;
+    --z-agua: #1c3437;
+    --z-paso: #232a31;
+    --z-ext: #22301f;
+    --z-none: #1d2329;
     --label-bg: rgba(23, 29, 35, 0.86);
     --shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
     color-scheme: dark;
@@ -62,6 +76,13 @@
   --demo: #efc437;
   --warn-ink: #efc437;
   --ok-ink: #7bc47f;
+  --z-dia: #3a2f21;
+  --z-noche: #232b3e;
+  --z-trab: #2e2639;
+  --z-agua: #1c3437;
+  --z-paso: #232a31;
+  --z-ext: #22301f;
+  --z-none: #1d2329;
   --label-bg: rgba(23, 29, 35, 0.86);
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
   color-scheme: dark;
@@ -890,13 +911,13 @@ p {
   border-bottom: 1px solid var(--hair);
 }
 .tab {
-  flex: 1;
+  flex: 1 1 auto;
   border: 0;
   border-bottom: 2px solid transparent;
   background: none;
-  padding: 13px 4px 11px;
+  padding: 13px 2px 11px;
   font: 600 13px/1 var(--f-display);
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--muted);
   cursor: pointer;
@@ -1069,4 +1090,369 @@ p {
   .save-state {
     display: none;
   }
+}
+
+/* ---------------------------------------------------------------------------
+   Estancias */
+.room {
+  stroke: none;
+}
+.room-dia,
+.zone-dia {
+  fill: var(--z-dia);
+  background: var(--z-dia);
+}
+.room-noche,
+.zone-noche {
+  fill: var(--z-noche);
+  background: var(--z-noche);
+}
+.room-trabajo,
+.zone-trabajo {
+  fill: var(--z-trab);
+  background: var(--z-trab);
+}
+.room-agua,
+.zone-agua {
+  fill: var(--z-agua);
+  background: var(--z-agua);
+}
+.room-paso,
+.zone-paso {
+  fill: var(--z-paso);
+  background: var(--z-paso);
+}
+.room-exterior,
+.zone-exterior {
+  fill: var(--z-ext);
+  background: var(--z-ext);
+}
+.room-none,
+.zone-none {
+  fill: var(--z-none);
+  background: var(--z-none);
+}
+/* Con el plano de fondo debajo, las estancias dejan verlo. */
+.room {
+  fill-opacity: 0.78;
+}
+.hover-room {
+  fill: var(--accent);
+  fill-opacity: 0.06;
+  stroke: var(--accent);
+  stroke-opacity: 0.45;
+}
+.sel-room {
+  fill: var(--accent);
+  fill-opacity: 0.1;
+  stroke: var(--accent);
+}
+.room-labels text {
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: var(--label-bg);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.room-name {
+  font: 600 13px var(--f-display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  fill: var(--ink);
+}
+.room-unnamed {
+  fill: var(--muted);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+.room-orphan {
+  fill: var(--warn-ink);
+  font-style: italic;
+}
+.room-area {
+  font: 500 11px var(--f-mono);
+  fill: var(--muted);
+}
+
+/* Separaciones: línea discontinua, sin muro */
+.wall-sep {
+  fill: none;
+  stroke: var(--ink);
+  stroke-opacity: 0.6;
+}
+.hover-wall-line,
+.sel-wall-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-linecap: round;
+}
+.hover-wall-line {
+  stroke-opacity: 0.35;
+}
+.sel-wall-line {
+  stroke-opacity: 0.8;
+}
+.wall-preview {
+  stroke: var(--accent);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+/* Obras: derribo en amarillo bajo los muros, muro nuevo en rojo encima */
+.obra-demo {
+  fill: var(--demo);
+  fill-opacity: 0.55;
+  stroke: var(--demo);
+}
+.obra-new {
+  fill: var(--new);
+}
+.swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
+  flex: none;
+  vertical-align: -1px;
+}
+.swatch-demo {
+  background: var(--demo);
+}
+.swatch-new {
+  background: var(--new);
+}
+.obras-legend {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  max-width: calc(100% - 24px);
+  background: var(--paper);
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 13px;
+  box-shadow: var(--shadow);
+}
+.obras-ref {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 13px var(--f-display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.obras-ref select {
+  font: 500 13px var(--f-body);
+  letter-spacing: 0;
+  text-transform: none;
+  padding: 3px 6px;
+}
+.obras-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.obras-item strong {
+  font: 500 13px var(--f-mono);
+}
+
+/* Panel de la estancia */
+.use-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.use-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--text);
+  font: 500 13px var(--f-body);
+  text-align: left;
+  cursor: pointer;
+}
+.use-option:hover {
+  border-color: var(--muted);
+}
+.use-option.is-on {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  font-weight: 600;
+}
+.room-stats {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 14px;
+  align-items: baseline;
+}
+.room-stats dt {
+  color: var(--muted);
+}
+.room-stats dd {
+  margin: 0;
+  font: 500 14px var(--f-mono);
+  text-align: right;
+}
+.room-stats .room-stat-main {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.warn-box {
+  border: 1px solid var(--demo);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  background: color-mix(in srgb, var(--demo) 10%, transparent);
+}
+.warn-box p {
+  margin: 0;
+}
+
+/* Panel de superficies */
+.surface-total {
+  display: grid;
+  gap: 2px;
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.surface-total strong {
+  font: 600 30px/1.1 var(--f-display);
+}
+.surface-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.surface-table th {
+  font-weight: 500;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+}
+.surface-table td {
+  text-align: right;
+  font: 500 13px var(--f-mono);
+  padding: 5px 0 5px 10px;
+  white-space: nowrap;
+}
+.surface-table tr + tr {
+  border-top: 1px solid var(--hair);
+}
+.room-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 2px;
+}
+.room-list button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: 400 14px var(--f-body);
+  text-align: left;
+  cursor: pointer;
+}
+.room-list button:hover {
+  background: var(--bg);
+}
+.room-list-area {
+  margin-left: auto;
+  font: 500 13px var(--f-mono);
+  color: var(--muted);
+}
+
+/* Comparación de versiones */
+.compare-wrap {
+  overflow-x: auto;
+  margin: 0 -4px;
+}
+.compare-table {
+  border-collapse: collapse;
+  font-size: 14px;
+  min-width: 100%;
+}
+.compare-table th,
+.compare-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--hair);
+}
+.compare-table thead th {
+  text-align: right;
+  vertical-align: bottom;
+  font-weight: 500;
+}
+.compare-table thead th:first-child {
+  text-align: left;
+  font: 600 12px var(--f-display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.compare-col {
+  display: block;
+  font: 600 16px var(--f-display);
+}
+.compare-table thead .small {
+  display: block;
+  max-width: 120px;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compare-table tbody th {
+  text-align: left;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.compare-table tbody th .swatch {
+  margin-right: 8px;
+}
+.compare-table td {
+  text-align: right;
+  font: 500 13px var(--f-mono);
+  white-space: nowrap;
+}
+.compare-table .is-total th,
+.compare-table .is-total td {
+  font-weight: 700;
+  border-bottom: 2px solid var(--ink);
+}
+.compare-obras th,
+.compare-obras td {
+  color: var(--muted);
+}
+.delta {
+  display: block;
+  font-size: 11px;
+}
+.delta.is-up {
+  color: var(--ok-ink);
+}
+.delta.is-down {
+  color: var(--new);
 }

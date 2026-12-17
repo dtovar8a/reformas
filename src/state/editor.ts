@@ -4,7 +4,8 @@
 import { create } from 'zustand';
 import { dist } from '../model/geometry';
 import { newId } from '../model/ids';
-import { deleteItems, emptyPlan, emptySelection, planBounds, scalePlan, type Selection } from '../model/plan';
+import { deleteItems, emptyPlan, emptySelection, planBounds, removeRoomTags, scalePlan, type Selection } from '../model/plan';
+import { roomAt } from '../model/rooms';
 import type { BgImage, BgPlacement, Draft, Id, OpeningKind, Plan, ProjectMeta, Vec, Version, VersionInfo, WallKind } from '../model/types';
 import { FORMAT, OPENING_DEFAULTS, WALL_DEFAULTS } from '../model/types';
 import { importPlanFile } from '../import/importPlan';
@@ -12,7 +13,7 @@ import { planJson, type Repository } from '../storage/repository';
 import { bgCorners, fitRect, MAX_ZOOM, MIN_ZOOM, screenToWorld, type View, type Viewport } from './viewMath';
 
 export type Tool = 'select' | 'wall' | 'door' | 'window' | 'measure' | 'pan' | 'calibrate' | 'moveBg';
-export type Panel = 'selection' | 'background' | 'versions';
+export type Panel = 'selection' | 'surfaces' | 'background' | 'versions';
 
 export interface Doc {
   plan: Plan;
@@ -45,6 +46,12 @@ export interface EditorState {
   view: View;
   viewport: Viewport;
   showDims: boolean;
+  /** Colorea las estancias y muestra sus nombres y superficies. */
+  showRooms: boolean;
+  /** Versión con la que se comparan las obras (derribos y muro nuevo); null si no se muestran. */
+  obrasRef: Id | null;
+  /** Plano de esa versión. */
+  obrasPlan: Plan | null;
   versions: VersionInfo[];
   baseVersion: Id | null;
   /** JSON del plano de la versión base, para saber si hay cambios sin guardar como versión. */
@@ -88,6 +95,10 @@ export interface EditorActions {
   saveVersion(name: string, note: string): Promise<void>;
   openVersion(id: Id): Promise<void>;
   updateMeta(patch: Partial<Pick<ProjectMeta, 'name' | 'address' | 'notes'>>): void;
+  setShowDims(on: boolean): void;
+  setShowRooms(on: boolean): void;
+  /** Muestra las obras respecto a una versión, o las oculta con null. */
+  setObras(ref: Id | null): Promise<void>;
 }
 
 const initial = (): EditorState => ({
@@ -103,13 +114,16 @@ const initial = (): EditorState => ({
   selection: emptySelection(),
   tool: 'select',
   wallKind: 'tabique',
-  wallThickness: { exterior: WALL_DEFAULTS.exterior.thickness, tabique: WALL_DEFAULTS.tabique.thickness, carga: WALL_DEFAULTS.carga.thickness },
+  wallThickness: { exterior: WALL_DEFAULTS.exterior.thickness, tabique: WALL_DEFAULTS.tabique.thickness, carga: WALL_DEFAULTS.carga.thickness, separacion: 0 },
   doorKind: 'abatible',
   windowKind: 'ventana',
   openingWidth: Object.fromEntries(Object.entries(OPENING_DEFAULTS).map(([k, v]) => [k, v.width])) as Record<OpeningKind, number>,
   view: { x: 500, y: 400, zoom: 0.8 },
   viewport: { w: 0, h: 0 },
   showDims: true,
+  showRooms: true,
+  obrasRef: null,
+  obrasPlan: null,
   versions: [],
   baseVersion: null,
   baseJson: planJson(emptyPlan()),
@@ -122,6 +136,9 @@ const initial = (): EditorState => ({
 
 /** Planos de las versiones ya leídas, por id. */
 const versionPlans = new Map<Id, Plan>();
+
+/** Plano de una versión ya leída (al abrir el proyecto se leen todas). */
+export const versionPlan = (id: Id): Plan | undefined => versionPlans.get(id);
 let fitPending = false;
 /** Cuenta las aperturas y cierres de proyecto, para descartar una carga que llega tarde. */
 let loadSeq = 0;
@@ -139,6 +156,7 @@ export function validSelection(sel: Selection, plan: Plan): Selection {
     walls: sel.walls.filter((id) => plan.walls[id]),
     openings: sel.openings.filter((id) => plan.openings[id]),
     nodes: sel.nodes.filter((id) => plan.nodes[id]),
+    room: sel.room && roomAt(plan, sel.room) ? sel.room : null,
   };
 }
 
@@ -251,13 +269,18 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
 
   select(sel) {
     const selection = { ...emptySelection(), ...sel };
-    const any = selection.walls.length + selection.openings.length + selection.nodes.length > 0;
+    const any = selection.walls.length + selection.openings.length + selection.nodes.length > 0 || selection.room !== null;
     set(any ? { selection, panel: 'selection' } : { selection });
   },
 
   deleteSelection() {
     const { selection } = get();
-    if (!selection.walls.length && !selection.openings.length && !selection.nodes.length) return;
+    if (!selection.walls.length && !selection.openings.length && !selection.nodes.length) {
+      // Con una estancia seleccionada, Suprimir le quita el nombre (los muros se quedan).
+      const room = selection.room && roomAt(get().doc.plan, selection.room);
+      if (room?.tagId) get().commitPlan((p) => removeRoomTags(p, [room.tagId!, ...room.extraTags]));
+      return;
+    }
     get().commitPlan((p) => deleteItems(p, selection));
     set({ selection: emptySelection() });
   },
@@ -427,6 +450,25 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
   updateMeta(patch) {
     const m = get().meta;
     if (m) set({ meta: { ...m, ...patch } });
+  },
+
+  setShowDims(on) {
+    set({ showDims: on });
+  },
+
+  setShowRooms(on) {
+    set({ showRooms: on });
+  },
+
+  async setObras(ref) {
+    const s = get();
+    if (!ref) {
+      set({ obrasRef: null, obrasPlan: null });
+      return;
+    }
+    if (!versionPlans.has(ref) && s.repo && s.dir) for (const v of await s.repo.listVersions(s.dir)) versionPlans.set(v.id, v.plan);
+    const plan = versionPlans.get(ref);
+    if (plan && get().dir === s.dir) set({ obrasRef: ref, obrasPlan: plan });
   },
 }));
 

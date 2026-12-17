@@ -12,6 +12,7 @@ import { BackgroundPanel } from './BackgroundPanel';
 import { CalibrateDialog } from './CalibrateDialog';
 import { Canvas } from './Canvas';
 import { PropertiesPanel } from './PropertiesPanel';
+import { SurfacesPanel } from './SurfacesPanel';
 import { SaveVersionDialog, VersionsPanel, useDirty } from './VersionsPanel';
 
 const TOOLS: { tool: Tool; label: string; key: string; icon: ReactNode }[] = [
@@ -24,6 +25,13 @@ const TOOLS: { tool: Tool; label: string; key: string; icon: ReactNode }[] = [
 ];
 
 const KEY_TOOL: Record<string, Tool> = { v: 'select', t: 'wall', p: 'door', n: 'window', r: 'measure', h: 'pan' };
+
+/** Enciende la vista de obras respecto a la primera versión (el estado de partida), o la apaga. */
+function toggleObras() {
+  const s = useEditor.getState();
+  if (s.obrasRef) void s.setObras(null);
+  else if (s.versions.length) void s.setObras(s.versions[0].id);
+}
 
 export function EditorScreen({ repo, dir, onBack }: { repo: Repository; dir: string; onBack: () => void }) {
   const meta = useEditor((s) => s.meta);
@@ -63,7 +71,9 @@ export function EditorScreen({ repo, dir, onBack }: { repo: Repository; dir: str
       }
       if (e.altKey) return;
       if (KEY_TOOL[k]) s.setTool(KEY_TOOL[k]);
-      else if (k === 'c') useEditor.setState({ showDims: !s.showDims });
+      else if (k === 'c') s.setShowDims(!s.showDims);
+      else if (k === 'e') s.setShowRooms(!s.showRooms);
+      else if (k === 'o') toggleObras();
       else if (k === 'f') s.fitView();
     };
     window.addEventListener('keydown', onKeyDown);
@@ -177,6 +187,9 @@ function OptionsBar() {
   const windowKind = useEditor((s) => s.windowKind);
   const openingWidth = useEditor((s) => s.openingWidth);
   const showDims = useEditor((s) => s.showDims);
+  const showRooms = useEditor((s) => s.showRooms);
+  const obrasOn = useEditor((s) => !!s.obrasRef);
+  const hasVersions = useEditor((s) => s.versions.length > 0);
   const set = useEditor.setState;
   const opKind = tool === 'door' ? doorKind : windowKind;
 
@@ -191,7 +204,11 @@ function OptionsBar() {
               onChange={(k) => set({ wallKind: k })}
               options={(Object.keys(WALL_DEFAULTS) as WallKind[]).map((k) => ({ value: k, label: WALL_DEFAULTS[k].label }))}
             />
-            <NumberField label="Grosor" unit="cm" min={1} max={200} value={wallThickness[wallKind]} onCommit={(v) => set({ wallThickness: { ...wallThickness, [wallKind]: v } })} />
+            {wallKind === 'separacion' ? (
+              <span className="muted small">Divide estancias sin muro.</span>
+            ) : (
+              <NumberField label="Grosor" unit="cm" min={1} max={200} value={wallThickness[wallKind]} onCommit={(v) => set({ wallThickness: { ...wallThickness, [wallKind]: v } })} />
+            )}
           </>
         )}
         {(tool === 'door' || tool === 'window') && (
@@ -205,15 +222,23 @@ function OptionsBar() {
             <NumberField label="Ancho" unit="cm" min={10} max={2000} value={openingWidth[opKind]} onCommit={(v) => set({ openingWidth: { ...openingWidth, [opKind]: v } })} />
           </>
         )}
-        {tool === 'select' && <span className="muted small">Selecciona un muro, una puerta, una ventana o un nudo para ver sus datos.</span>}
+        {tool === 'select' && <span className="muted small">Selecciona un muro, una puerta, una ventana, un nudo o una estancia para ver sus datos.</span>}
         {tool === 'measure' && <span className="muted small">La medida no se guarda: es solo para comprobar.</span>}
         {tool === 'pan' && <span className="muted small">También puedes desplazar con la rueda pulsada o con la barra espaciadora.</span>}
         {(tool === 'calibrate' || tool === 'moveBg') && <span className="muted small">{tool === 'calibrate' ? 'Fijando la escala del plano de fondo.' : 'Moviendo el plano de fondo.'}</span>}
       </div>
       <div className="options-right">
-        <label className="check">
-          <input type="checkbox" checked={showDims} onChange={(e) => set({ showDims: e.target.checked })} />
+        <label className="check" title="Cotas (C)">
+          <input type="checkbox" checked={showDims} onChange={(e) => useEditor.getState().setShowDims(e.target.checked)} />
           Cotas
+        </label>
+        <label className="check" title="Estancias (E)">
+          <input type="checkbox" checked={showRooms} onChange={(e) => useEditor.getState().setShowRooms(e.target.checked)} />
+          Estancias
+        </label>
+        <label className="check" title={hasVersions ? 'Obras respecto a una versión (O)' : 'Guarda una versión para ver las obras'}>
+          <input type="checkbox" checked={obrasOn} disabled={!hasVersions} onChange={toggleObras} />
+          Obras
         </label>
         <button type="button" className="icon-btn" title="Encajar el plano (F)" aria-label="Encajar el plano en la pantalla" onClick={() => useEditor.getState().fitView()}>
           <IconFit />
@@ -225,7 +250,8 @@ function OptionsBar() {
 
 const PANELS: { id: Panel; label: string }[] = [
   { id: 'selection', label: 'Selección' },
-  { id: 'background', label: 'Plano de fondo' },
+  { id: 'surfaces', label: 'Superficies' },
+  { id: 'background', label: 'Fondo' },
   { id: 'versions', label: 'Versiones' },
 ];
 
@@ -246,6 +272,7 @@ function SidePanel({ onSave }: { onSave: () => void }) {
       </div>
       <div className="side-body" role="tabpanel">
         {panel === 'selection' && <PropertiesPanel />}
+        {panel === 'surfaces' && <SurfacesPanel />}
         {panel === 'background' && <BackgroundPanel />}
         {panel === 'versions' && <VersionsPanel onSave={onSave} />}
       </div>

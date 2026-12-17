@@ -2,10 +2,13 @@
 // para que trazos y textos tengan siempre el mismo tamaño en pantalla.
 
 import { memo, useMemo } from 'react';
-import { add, cross, mul, sub } from '../model/geometry';
-import { metres, metres1, cm0 } from '../model/format';
+import { add, cross, mul, norm, perp, sub } from '../model/geometry';
+import { metres, metres1, cm0, num2 } from '../model/format';
 import { openingRange, openingsOfWall, piecePolygon, planBounds, wallFrame, wallPieces, type Selection, type WallFrame } from '../model/plan';
+import type { Segment } from '../model/diff';
+import type { Room } from '../model/rooms';
 import type { BgImage, BgPlacement, Id, Opening, OpeningKind, Plan, Vec } from '../model/types';
+import { isSeparator } from '../model/types';
 
 const f2 = (v: number) => (Math.round(v * 100) / 100).toString();
 const pt = (p: Vec) => `${f2(p.x)} ${f2(p.y)}`;
@@ -55,11 +58,23 @@ export const BackgroundLayer = memo(function BackgroundLayer({ img, place, url }
 // ---------------------------------------------------------------------------
 // Muros
 
+/** Separaciones (líneas de eje, sin grosor). */
+function separatorPath(plan: Plan, ids: Id[]): string {
+  let d = '';
+  for (const id of ids) {
+    const w = plan.walls[id];
+    if (!w || !isSeparator(w)) continue;
+    const f = wallFrame(plan, w);
+    d += `M${pt(f.a)}L${pt(f.b)}`;
+  }
+  return d;
+}
+
 function wallPath(plan: Plan, ids: Id[]): string {
   let d = '';
   for (const id of ids) {
     const w = plan.walls[id];
-    if (!w) continue;
+    if (!w || isSeparator(w)) continue;
     const f = wallFrame(plan, w);
     for (const [s, e] of wallPieces(plan, w)) d += polyPath(piecePolygon(f, s, e, w.thickness));
   }
@@ -85,10 +100,117 @@ export const WallsLayer = memo(function WallsLayer({ plan }: { plan: Plan }) {
   );
 });
 
-export function WallHighlight({ plan, ids, className }: { plan: Plan; ids: Id[]; className: string }) {
-  const d = useMemo(() => wallPath(plan, ids), [plan, ids]);
+export const SeparatorsLayer = memo(function SeparatorsLayer({ plan, px }: { plan: Plan; px: number }) {
+  const d = useMemo(() => separatorPath(plan, Object.keys(plan.walls)), [plan]);
   if (!d) return null;
-  return <path className={className} d={d} pointerEvents="none" />;
+  return <path className="wall-sep" d={d} style={{ strokeWidth: 1.5 * px, strokeDasharray: `${6 * px} ${4 * px}` }} pointerEvents="none" />;
+});
+
+export function WallHighlight({ plan, ids, className, px = 1 }: { plan: Plan; ids: Id[]; className: string; px?: number }) {
+  const d = useMemo(() => wallPath(plan, ids), [plan, ids]);
+  const sep = useMemo(() => separatorPath(plan, ids), [plan, ids]);
+  return (
+    <g pointerEvents="none">
+      {d && <path className={className} d={d} />}
+      {sep && <path className={`${className}-line`} d={sep} style={{ strokeWidth: 6 * px }} />}
+    </g>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Estancias
+
+export const RoomsLayer = memo(function RoomsLayer({ rooms }: { rooms: Room[] }) {
+  return (
+    <g pointerEvents="none">
+      {rooms.map((r) => (
+        <path key={r.key} d={polyPath(r.polygon)} className={`room room-${r.use ?? 'none'}`} />
+      ))}
+    </g>
+  );
+});
+
+export function RoomHighlight({ room, className, px }: { room: Room; className: string; px: number }) {
+  const outline = room.inner.length >= 3 ? room.inner : room.polygon;
+  return <path d={polyPath(outline)} className={className} style={{ strokeWidth: 2 * px }} pointerEvents="none" />;
+}
+
+/** Medidas de la etiqueta de una estancia en pantalla (px), para dibujarla y para acertar al pincharla. */
+export const LABEL_HALF = { w: 48, h: 15 };
+
+export const RoomLabels = memo(function RoomLabels({
+  rooms,
+  orphans,
+  plan,
+  px,
+  hidden,
+}: {
+  rooms: Room[];
+  orphans: Id[];
+  plan: Plan;
+  px: number;
+  /** Estancia cuya etiqueta no se dibuja (por ejemplo, mientras se edita). */
+  hidden?: string | null;
+}) {
+  return (
+    <g pointerEvents="none" className="room-labels">
+      {rooms.map((r) => {
+        if (r.key === hidden) return null;
+        // En estancias que se ven muy pequeñas solo cabe la superficie.
+        const small = Math.sqrt(r.axisArea * 10000) / px < 70;
+        const p = r.labelAt;
+        return (
+          <g key={r.key} transform={`translate(${f2(p.x)} ${f2(p.y)}) scale(${f2(px)})`}>
+            {!small && (
+              <text y={-3} className={`room-name ${r.name ? '' : 'room-unnamed'}`}>
+                {r.name || 'Sin nombre'}
+              </text>
+            )}
+            <text y={small ? 4 : 11} className="room-area">
+              {num2(Math.round(r.area * 100) / 100)} m²
+            </text>
+          </g>
+        );
+      })}
+      {orphans.map((id) => {
+        const t = plan.rooms[id];
+        if (!t) return null;
+        return (
+          <g key={id} transform={`translate(${f2(t.x)} ${f2(t.y)}) scale(${f2(px)})`}>
+            <text y={4} className="room-name room-orphan">
+              {t.name || 'Sin nombre'} ?
+            </text>
+          </g>
+        );
+      })}
+    </g>
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Obras: derribos (bajo los muros) y muro nuevo (encima)
+
+function segmentPath(segs: Segment[], extra = 0): string {
+  let d = '';
+  for (const g of segs) {
+    const u = norm(sub(g.b, g.a));
+    const n = perp(u);
+    const h = g.thickness / 2 + extra;
+    d += polyPath([add(g.a, mul(n, h)), add(g.b, mul(n, h)), add(g.b, mul(n, -h)), add(g.a, mul(n, -h))]);
+  }
+  return d;
+}
+
+export function DemolishedLayer({ segs, px }: { segs: Segment[]; px: number }) {
+  const d = useMemo(() => segmentPath(segs), [segs]);
+  if (!d) return null;
+  return <path d={d} className="obra-demo" style={{ strokeWidth: 1.2 * px, strokeDasharray: `${4 * px} ${3 * px}` }} pointerEvents="none" />;
+}
+
+export function AddedLayer({ segs }: { segs: Segment[] }) {
+  const d = useMemo(() => segmentPath(segs), [segs]);
+  if (!d) return null;
+  return <path d={d} className="obra-new" pointerEvents="none" />;
 }
 
 // ---------------------------------------------------------------------------
@@ -266,7 +388,7 @@ export const AllDimsLayer = memo(function AllDimsLayer({ plan, px, skip }: { pla
     <g pointerEvents="none">
       {Object.values(plan.walls).map((w) => {
         const f = wallFrame(plan, w);
-        if (w.id === skip || f.length * (1 / px) < 28) return null;
+        if (w.id === skip || isSeparator(w) || f.length * (1 / px) < 28) return null;
         const mid = add(f.a, mul(f.u, f.length / 2));
         const p = add(mid, mul(f.n, w.thickness / 2 + 9 * px));
         let ang = (Math.atan2(f.u.y, f.u.x) * 180) / Math.PI;

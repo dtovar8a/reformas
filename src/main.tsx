@@ -9,6 +9,8 @@ import '@fontsource/ibm-plex-mono/400.css';
 import '@fontsource/ibm-plex-mono/500.css';
 import './styles/app.css';
 import { App } from './App';
+import { diffWalls } from './model/diff';
+import { detectRooms } from './model/rooms';
 import { flushSave, pendingSave, useEditor } from './state/editor';
 import { DirFileStore } from './storage/fileStore';
 import { Repository } from './storage/repository';
@@ -28,6 +30,6 @@ window.addEventListener('beforeunload', (e) => {
 });
 
 // Acceso para las pruebas automáticas (e2e/smoke.mjs).
-(window as unknown as { __reformas: unknown }).__reformas = { useEditor, DirFileStore, Repository };
+(window as unknown as { __reformas: unknown }).__reformas = { useEditor, DirFileStore, Repository, detectRooms, diffWalls };
 
 createRoot(document.getElementById('root')!).render(<App />);

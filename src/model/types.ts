@@ -13,7 +13,10 @@ export interface PlanNode {
   y: number;
 }
 
-export type WallKind = 'exterior' | 'tabique' | 'carga';
+/** "separacion" es una línea sin muro que solo sirve para dividir estancias (salón y cocina abiertos, por ejemplo). */
+export type WallKind = 'exterior' | 'tabique' | 'carga' | 'separacion';
+
+export const isSeparator = (w: { kind: WallKind }): boolean => w.kind === 'separacion';
 
 export interface Wall {
   id: Id;
@@ -47,10 +50,25 @@ export interface Opening {
   entry?: boolean;
 }
 
+export type RoomUse = 'dia' | 'noche' | 'trabajo' | 'agua' | 'paso' | 'exterior';
+
+/**
+ * Nombre y uso de una estancia. Las estancias se detectan solas a partir de los muros; esta etiqueta
+ * se asigna a la estancia que contiene su punto (x, y), que es también donde se dibuja el nombre.
+ */
+export interface RoomTag {
+  id: Id;
+  x: number;
+  y: number;
+  name: string;
+  use: RoomUse | null;
+}
+
 export interface Plan {
   nodes: Record<Id, PlanNode>;
   walls: Record<Id, Wall>;
   openings: Record<Id, Opening>;
+  rooms: Record<Id, RoomTag>;
 }
 
 /** Posición y escala del plano de fondo (forma parte del deshacer). */
@@ -116,7 +134,57 @@ export const WALL_DEFAULTS: Record<WallKind, { thickness: number; label: string 
   exterior: { thickness: 30, label: 'Exterior' },
   tabique: { thickness: 10, label: 'Tabique' },
   carga: { thickness: 25, label: 'De carga' },
+  separacion: { thickness: 0, label: 'Separación' },
 };
+
+/** Usos de las estancias, con las zonas y colores del artefacto de la reforma. */
+export const ROOM_USES: Record<RoomUse, { label: string; hint: string }> = {
+  dia: { label: 'Zona de día', hint: 'Salón, comedor, cocina' },
+  noche: { label: 'Zona de noche', hint: 'Dormitorios, vestidor' },
+  trabajo: { label: 'Trabajo', hint: 'Despacho, estudio' },
+  agua: { label: 'Húmedas y servicio', hint: 'Baños, galería, lavadero, despensa' },
+  paso: { label: 'Paso', hint: 'Recibidor, pasillo, distribuidor' },
+  exterior: { label: 'Exterior', hint: 'Terraza, balcón, patio' },
+};
+
+export const ROOM_USE_ORDER: RoomUse[] = ['dia', 'noche', 'trabajo', 'agua', 'paso', 'exterior'];
+
+/** Nombres habituales y el uso que se les pone al elegirlos. */
+export const ROOM_NAMES: [string, RoomUse][] = [
+  ['Salón', 'dia'],
+  ['Comedor', 'dia'],
+  ['Cocina', 'dia'],
+  ['Salón-comedor', 'dia'],
+  ['Salón-cocina-comedor', 'dia'],
+  ['Dormitorio principal', 'noche'],
+  ['Dormitorio', 'noche'],
+  ['Vestidor', 'noche'],
+  ['Despacho', 'trabajo'],
+  ['Estudio', 'trabajo'],
+  ['Baño', 'agua'],
+  ['Aseo', 'agua'],
+  ['Galería', 'agua'],
+  ['Lavadero', 'agua'],
+  ['Despensa', 'agua'],
+  ['Recibidor', 'paso'],
+  ['Pasillo', 'paso'],
+  ['Distribuidor', 'paso'],
+  ['Terraza', 'exterior'],
+  ['Balcón', 'exterior'],
+  ['Patio', 'exterior'],
+];
+
+/** Uso que corresponde a un nombre, mirando el principio ("Dormitorio 2" → noche). */
+export function useForName(name: string): RoomUse | null {
+  const n = name.trim().toLowerCase();
+  if (!n) return null;
+  let best: [string, RoomUse] | null = null;
+  for (const entry of ROOM_NAMES) {
+    const k = entry[0].toLowerCase();
+    if ((n === k || n.startsWith(k + ' ') || n.startsWith(k + '-')) && (!best || k.length > best[0].length)) best = entry;
+  }
+  return best ? best[1] : null;
+}
 
 export const WALL_HEIGHT = 260;
 

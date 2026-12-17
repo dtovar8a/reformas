@@ -1,14 +1,14 @@
 // Operaciones sobre el plano. Todas son puras: reciben un plano y devuelven otro nuevo.
 import { add, clamp, cross, dist, dot, mul, norm, perp, projectOnSegment, segmentIntersection, sub } from './geometry';
 import { newId } from './ids';
-import type { Id, Opening, OpeningKind, Plan, PlanNode, Vec, Wall, WallKind } from './types';
-import { OPENING_DEFAULTS } from './types';
+import type { Id, Opening, OpeningKind, Plan, PlanNode, RoomTag, Vec, Wall, WallKind } from './types';
+import { isSeparator, OPENING_DEFAULTS } from './types';
 
 /** Tolerancia geométrica en cm. */
 export const EPS = 0.5;
 
 export function emptyPlan(): Plan {
-  return { nodes: {}, walls: {}, openings: {} };
+  return { nodes: {}, walls: {}, openings: {}, rooms: {} };
 }
 
 export function nodePos(plan: Plan, id: Id): Vec {
@@ -214,7 +214,7 @@ export function mergeNodes(plan: Plan, keepId: Id, dropId: Id): Plan {
   delete nodes[dropId];
   const openings: Record<Id, Opening> = {};
   for (const o of Object.values(plan.openings)) if (!removed.has(o.wallId)) openings[o.id] = o;
-  const after: Plan = { nodes, walls, openings };
+  const after: Plan = { ...plan, nodes, walls, openings };
   return reprojectOpenings(plan, after, touched);
 }
 
@@ -265,13 +265,14 @@ export function resolveTarget(plan: Plan, t: Target): [Plan, Id] {
   const p = targetPoint(plan, t);
   const existing = nodeAt(plan, p);
   if (existing) return [plan, existing];
-  if (t.kind === 'wall') {
-    // El muro puede haberse partido antes en esta misma operación: busca el tramo que contiene el punto.
-    const candidates = [plan.walls[t.id], ...Object.values(plan.walls)].filter(Boolean) as Wall[];
-    for (const w of candidates) {
-      const f = wallFrame(plan, w);
-      if (projectOnSegment(p, f.a, f.b).dist < 1) return splitWall(plan, w.id, p);
-    }
+  // El muro puede haberse partido antes en esta misma operación: busca el tramo que contiene el punto.
+  // Un punto libre que cae justo sobre un muro (por ejemplo, al escribir la longitud exacta) también lo
+  // parte, para que el plano siga cerrando estancias.
+  const tol = t.kind === 'wall' ? 1 : EPS;
+  const candidates = (t.kind === 'wall' ? [plan.walls[t.id], ...Object.values(plan.walls)] : Object.values(plan.walls)).filter(Boolean) as Wall[];
+  for (const w of candidates) {
+    const f = wallFrame(plan, w);
+    if (projectOnSegment(p, f.a, f.b).dist < tol) return splitWall(plan, w.id, p);
   }
   return addNode(plan, p);
 }
@@ -362,13 +363,13 @@ export function joinAtNode(plan: Plan, nodeId: Id): Plan {
   delete walls[w2.id];
   const nodes = { ...plan.nodes };
   delete nodes[nodeId];
-  const f = wallFrame({ nodes, walls, openings: plan.openings }, merged);
+  const f = wallFrame({ ...plan, nodes, walls }, merged);
   const openings = { ...plan.openings };
   for (const o of Object.values(plan.openings)) {
     if (o.wallId !== w1.id && o.wallId !== w2.id) continue;
     openings[o.id] = placeOnWall(o, wallFrame(plan, plan.walls[o.wallId]), f, w1.id);
   }
-  return { nodes, walls, openings };
+  return { ...plan, nodes, walls, openings };
 }
 
 // ---------------------------------------------------------------------------
@@ -406,15 +407,38 @@ export function updateOpening(plan: Plan, id: Id, patch: Partial<Omit<Opening, '
 }
 
 // ---------------------------------------------------------------------------
-// Borrado
+// Etiquetas de estancias
+
+/** Crea o cambia la etiqueta de una estancia. Al crearla hay que dar su posición. */
+export function upsertRoomTag(plan: Plan, tag: Partial<RoomTag>): [Plan, Id] {
+  const id = tag.id ?? newId('r');
+  const base: RoomTag = plan.rooms[id] ?? { id, x: 0, y: 0, name: '', use: null };
+  const next: RoomTag = { ...base, ...tag, id };
+  return [{ ...plan, rooms: { ...plan.rooms, [id]: next } }, id];
+}
+
+export function removeRoomTags(plan: Plan, ids: Id[]): Plan {
+  if (!ids.some((id) => plan.rooms[id])) return plan;
+  const rooms = { ...plan.rooms };
+  for (const id of ids) delete rooms[id];
+  return { ...plan, rooms };
+}
+
+// ---------------------------------------------------------------------------
+// Selección
 
 export interface Selection {
   walls: Id[];
   openings: Id[];
   nodes: Id[];
+  /** Punto dentro de la estancia seleccionada (las estancias se calculan, no tienen id fijo). */
+  room: Vec | null;
 }
 
-export const emptySelection = (): Selection => ({ walls: [], openings: [], nodes: [] });
+export const emptySelection = (): Selection => ({ walls: [], openings: [], nodes: [], room: null });
+
+// ---------------------------------------------------------------------------
+// Borrado
 
 export function deleteItems(plan: Plan, sel: Partial<Selection>): Plan {
   const wallSet = new Set(sel.walls ?? []);
@@ -429,7 +453,7 @@ export function deleteItems(plan: Plan, sel: Partial<Selection>): Plan {
   for (const w of Object.values(walls)) used.add(w.a).add(w.b);
   const nodes: Record<Id, PlanNode> = {};
   for (const n of Object.values(plan.nodes)) if (used.has(n.id)) nodes[n.id] = n;
-  return { nodes, walls, openings };
+  return { ...plan, nodes, walls, openings };
 }
 
 // ---------------------------------------------------------------------------
@@ -444,7 +468,12 @@ export function scalePlan(plan: Plan, center: Vec, k: number): Plan {
   }
   const openings: Record<Id, Opening> = {};
   for (const o of Object.values(plan.openings)) openings[o.id] = { ...o, offset: o.offset * k, width: o.width * k };
-  return { ...plan, nodes, openings };
+  const rooms: Record<Id, RoomTag> = {};
+  for (const r of Object.values(plan.rooms)) {
+    const p = add(center, mul(sub(r, center), k));
+    rooms[r.id] = { ...r, x: p.x, y: p.y };
+  }
+  return { ...plan, nodes, openings, rooms };
 }
 
 // ---------------------------------------------------------------------------
@@ -459,7 +488,7 @@ export function wallPieces(plan: Plan, wall: Wall): [number, number][] {
   const ext = (nodeId: Id, dir: Vec): number => {
     let best = 0;
     for (const o of wallsAtNode(plan, nodeId)) {
-      if (o.id === wall.id) continue;
+      if (o.id === wall.id || isSeparator(o)) continue; // las separaciones no tienen grosor
       const od = norm(sub(nodePos(plan, otherEnd(o, nodeId)), nodePos(plan, nodeId)));
       const colinear = Math.abs(cross(od, dir)) < 0.02;
       if (colinear && dot(od, dir) > 0) return 0; // el muro sigue recto: sin alargar
@@ -581,6 +610,11 @@ export function sanitizePlan(input: unknown): Plan {
   const used = new Set<Id>();
   for (const w of Object.values(walls)) used.add(w.a).add(w.b);
   for (const id of Object.keys(nodes)) if (!used.has(id)) delete nodes[id];
-  return { nodes, walls, openings };
+  const rooms: Record<Id, RoomTag> = {};
+  for (const r of Object.values(src.rooms ?? {})) {
+    if (!r || typeof r.id !== 'string') continue;
+    rooms[r.id] = { id: r.id, x: num(r.x, 0), y: num(r.y, 0), name: typeof r.name === 'string' ? r.name : '', use: r.use ?? null };
+  }
+  return { nodes, walls, openings, rooms };
 }
 
