@@ -14,6 +14,9 @@ export const metres1 = (cm: number): string => m1.format(cm / 100);
 export const cm0 = (cm: number): string => n0.format(cm);
 export const num2 = (v: number): string => n2.format(v);
 
+/** Superficie en m² con dos decimales: 78.1 → "78,10 m²". */
+export const sqm = (v: number): string => `${m2.format(v)} m²`;
+
 const dateFmt = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
 const dateTimeFmt = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 

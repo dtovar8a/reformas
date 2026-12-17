@@ -28,7 +28,9 @@ import { newId } from '../model/ids';
 import { addFurniture, furnitureAt, moveFurniture, normDeg, rotateFurniture, snapFurniture } from '../model/furniture';
 import { FurnitureHighlight, FurnitureLayer, FurnitureSymbol, rotateHandle } from './FurnitureLayer';
 import { isTyping } from '../ui/keys';
-import { detectRooms, roomAt, type Room } from '../model/rooms';
+import { DetectionLayer } from './DetectionLayer';
+import { detectedAt } from '../import/detect/apply';
+import { detectRooms, opensToOutside, roomAt, type Room } from '../model/rooms';
 import { diffWallsCached } from '../model/diff';
 import type { Furniture, Id, OpeningKind, Vec } from '../model/types';
 import { isSeparator, WALL_HEIGHT } from '../model/types';
@@ -59,6 +61,7 @@ import {
 import { ObrasLegend } from './ObrasLegend';
 import { snapPoint, type Guide, type SnapResult } from './snap';
 import { ScaleBar } from './ScaleBar';
+import { AreaBadge } from './AreaBadge';
 
 type Hover =
   | { kind: 'wall' | 'opening' | 'node'; id: Id }
@@ -99,6 +102,7 @@ interface Chain {
 interface OpeningPreview {
   wallId: Id;
   kind: OpeningKind;
+  exterior: boolean;
   offset: number;
   width: number;
   side: 1 | -1;
@@ -111,13 +115,14 @@ const HIT_PX = 7;
 const HINTS: Record<string, string> = {
   select: 'Clic para seleccionar · Mayús para añadir · arrastra un muro para moverlo · doble clic en un muro para partirlo · doble clic en una estancia para nombrarla · Supr borra',
   wall: 'Clic para empezar y en cada esquina · escribe la longitud en cm y pulsa Intro · Esc o doble clic para terminar · Mayús: sin imán',
-  door: 'Clic sobre un muro para poner la puerta · el lado del cursor decide hacia dónde abre',
+  door: 'Clic sobre un muro para poner la puerta · el lado del cursor decide hacia dónde abre · la doble sale exterior (acristalada) en fachadas y hacia terrazas',
   window: 'Clic sobre un muro para poner la ventana',
   furniture: 'Elige un mueble en el catálogo y haz clic para colocarlo · se pega a las paredes · G lo gira · Mayús: sin imán · Esc termina',
   measure: 'Clic en dos puntos para medir · Esc borra la medida',
   pan: 'Arrastra para desplazar el plano · rueda para acercar o alejar',
   calibrate: 'Clic en los dos extremos de una medida que conozcas · Mayús: sin imán',
   moveBg: 'Arrastra para mover el plano de fondo',
+  detect: 'Clic en un muro, una puerta o una ventana detectados para quitarlo o volver a ponerlo',
 };
 
 
@@ -138,6 +143,8 @@ export function Canvas() {
   const obrasPlan = useEditor((s) => s.obrasPlan);
   const calibration = useEditor((s) => s.calibration);
   const notice = useEditor((s) => s.notice);
+  const detection = useEditor((s) => s.detection);
+  const [hoverDet, setHoverDet] = useState<string | null>(null);
 
   const [hover, setHover] = useState<Hover>(null);
   const [cursor, setCursor] = useState<Vec | null>(null);
@@ -293,8 +300,10 @@ export function Canvas() {
     const f = wallFrame(s.doc.plan, w.wall);
     const width = Math.min(s.openingWidth[kind], f.length);
     const offset = clampOffset(f.length, width, Math.round(w.offset));
+    // La puerta doble sale exterior (acristalada) si el muro da a la calle o a una terraza.
+    const exterior = kind === 'doble' && opensToOutside(s.doc.plan, w.wall.id, offset);
     const side = dot(sub(world, w.point), f.n) >= 0 ? 1 : -1;
-    return { wallId: w.wall.id, kind, offset, width, side, valid: fitsOpening(s.doc.plan, w.wall.id, offset, width) };
+    return { wallId: w.wall.id, kind, exterior, offset, width, side, valid: fitsOpening(s.doc.plan, w.wall.id, offset, width) };
   };
 
   // ---------------------------------------------------------------------------
@@ -345,7 +354,7 @@ export function Canvas() {
         if (!pv || !pv.valid) break;
         let newId: Id | null = null;
         s.commitPlan((p) => {
-          const [np, id] = addOpening(p, { wallId: pv.wallId, kind: pv.kind, offset: pv.offset, width: pv.width, side: pv.side });
+          const [np, id] = addOpening(p, { wallId: pv.wallId, kind: pv.kind, offset: pv.offset, width: pv.width, side: pv.side, exterior: pv.exterior });
           newId = id;
           return np;
         });
@@ -371,6 +380,12 @@ export function Canvas() {
         const sn = doSnap(world, m && !m.b ? m.a : null, shift);
         if (!m || m.b) setMeasure({ a: sn.point, b: null });
         else setMeasure({ a: m.a, b: sn.point });
+        break;
+      }
+      case 'detect': {
+        const d = s.detection;
+        const id = d ? detectedAt(d.result, world, HIT_PX / s.view.zoom) : null;
+        if (id) s.toggleDetected(id);
         break;
       }
       case 'calibrate': {
@@ -632,6 +647,9 @@ export function Canvas() {
         break;
       case 'furniture':
         setGhost(computeGhost(world, e.shiftKey));
+        break;
+      case 'detect':
+        setHoverDet(s.detection ? detectedAt(s.detection.result, world, HIT_PX / s.view.zoom) : null);
         break;
       case 'measure': {
         const m = measureRef.current;
@@ -942,6 +960,7 @@ export function Canvas() {
           )}
           {tool === 'furniture' && placing && ghost && <FurnitureSymbol f={{ ...placing, ...ghost }} className="fu-ghost" />}
           <OpeningsLayer plan={plan} px={px} />
+          {detection && <DetectionLayer det={detection.result} excluded={detection.excluded} hover={tool === 'detect' ? hoverDet : null} px={px} />}
           {roomsResult && <RoomLabels rooms={roomsResult.rooms} orphans={roomsResult.orphanTags} plan={plan} px={px} />}
           {selection.openings.map((id) => plan.openings[id] && <OpeningHighlight key={id} plan={plan} opening={plan.openings[id]} px={px} />)}
           {tool === 'select' && hover?.kind === 'opening' && !selection.openings.includes(hover.id) && plan.openings[hover.id] && (
@@ -975,6 +994,7 @@ export function Canvas() {
               thickness={plan.walls[preview.wallId].thickness}
               hinge="a"
               side={preview.side}
+              exterior={preview.exterior}
               px={px}
               className={preview.valid ? 'op-preview' : 'op-invalid'}
             />
@@ -1006,6 +1026,7 @@ export function Canvas() {
         </div>
       )}
       {obras && <ObrasLegend diff={obras} />}
+      {roomsResult && !notice && <AreaBadge rooms={roomsResult.rooms} built={roomsResult.built} />}
       {tool === 'wall' && chain && numBuf && (
         <div className="num-input" style={{ left: lastLocal.current.x + 16, top: lastLocal.current.y + 16 }}>
           {numBuf} cm

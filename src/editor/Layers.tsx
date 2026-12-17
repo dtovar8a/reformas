@@ -225,11 +225,12 @@ interface SymbolProps {
   hinge: 'a' | 'b';
   side: 1 | -1;
   entry?: boolean;
+  exterior?: boolean;
   px: number;
   className?: string;
 }
 
-export function OpeningSymbol({ f, kind, offset, width, thickness, hinge, side, entry, px, className }: SymbolProps) {
+export function OpeningSymbol({ f, kind, offset, width, thickness, hinge, side, entry, exterior, px, className }: SymbolProps) {
   const s = offset - width / 2;
   const e = offset + width / 2;
   const ps = add(f.a, mul(f.u, s));
@@ -265,6 +266,32 @@ export function OpeningSymbol({ f, kind, offset, width, thickness, hinge, side, 
         {jamb(pe)}
         <line x1={hingeP.x} y1={hingeP.y} x2={tip.x} y2={tip.y} className="op-leaf" />
         <path d={`M${pt(tip)}A${f2(width)} ${f2(width)} 0 0 ${sweep} ${pt(otherP)}`} className="op-arc" />
+      </g>
+    );
+  }
+
+  if (kind === 'doble') {
+    // Dos hojas de medio ancho, una en cada jamba, abiertas hacia el mismo lado; sus arcos se juntan
+    // en el centro. La exterior lleva el marco en el muro y va del color de las ventanas.
+    const half = width / 2;
+    const mid = add(f.a, mul(f.u, offset));
+    const leaf = (p: Vec) => {
+      const tip = add(p, mul(nSide, half));
+      const sweep = cross(sub(tip, p), sub(mid, p)) > 0 ? 1 : 0;
+      return (
+        <>
+          <line x1={p.x} y1={p.y} x2={tip.x} y2={tip.y} className="op-leaf" />
+          <path d={`M${pt(tip)}A${f2(half)} ${f2(half)} 0 0 ${sweep} ${pt(mid)}`} className="op-arc" />
+        </>
+      );
+    };
+    return (
+      <g className={`${cls} ${exterior ? 'op-ext' : ''}`}>
+        {exterior ? <path d={polyPath(piecePolygon(f, s, e, thickness * 0.4))} className="op-window" /> : null}
+        {jamb(ps)}
+        {jamb(pe)}
+        {leaf(ps)}
+        {leaf(pe)}
       </g>
     );
   }

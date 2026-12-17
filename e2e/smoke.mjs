@@ -2,7 +2,7 @@
 // Uso: npm run build && npm run e2e [-- ruta/a/un/plano.png]
 // Guarda capturas en e2e/out/.
 
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
@@ -331,8 +331,9 @@ try {
 
   // Superficies.
   await page.getByRole('tab', { name: 'Superficies' }).click();
-  const total = await page.locator('.surface-total strong').textContent();
-  check(/m²/.test(total), `el panel de superficies muestra el total (${total})`);
+  const [totU, totC] = await page.locator('.surface-total strong').allTextContents();
+  const num = (t) => Number(t.replace(/[^\d,]/g, '').replace(',', '.'));
+  check(/m²/.test(totU) && num(totC) > num(totU), `el panel de superficies muestra la útil y la construida (${totU} · ${totC})`);
   await shot('superficies');
 
   // Obras: quitar el tabique (derribo) y levantar otro (muro nuevo).
@@ -583,6 +584,318 @@ try {
   await page.waitForTimeout(150);
   await shot('muebles-oscuro');
   await page.evaluate(() => delete document.documentElement.dataset.theme);
+
+  // ---------------------------------------------------------------------------
+  // Fase 5: detección automática en una imagen (plano sintético dibujado en el navegador, 2 px/cm)
+  await page.getByRole('button', { name: /Proyectos/ }).click();
+  await page.getByRole('button', { name: /Nuevo proyecto/ }).click();
+  await page.getByLabel('Nombre').fill('Detección automática');
+  await page.getByRole('button', { name: 'Crear y abrir' }).click();
+  await page.getByRole('heading', { name: 'Detección automática' }).waitFor();
+  const png = await page.evaluate(() => {
+    const S = 2;
+    const c = document.createElement('canvas');
+    c.width = 900 * S;
+    c.height = 650 * S;
+    const g = c.getContext('2d');
+    g.scale(S, S);
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, 900, 650);
+    g.fillStyle = '#151515';
+    const R = (x0, y0, x1, y1) => g.fillRect(x0, y0, x1 - x0, y1 - y0);
+    R(50, 50, 850, 75);
+    R(50, 525, 150, 550);
+    R(270, 525, 850, 550);
+    R(50, 50, 75, 400);
+    R(50, 490, 75, 550);
+    R(825, 50, 850, 120);
+    R(825, 240, 850, 550);
+    R(395, 75, 405, 200);
+    R(395, 280, 405, 525);
+    R(405, 345, 600, 355);
+    R(680, 345, 825, 355);
+    g.strokeStyle = '#151515';
+    g.lineWidth = 0.9;
+    const L = (x1, y1, x2, y2) => {
+      g.beginPath();
+      g.moveTo(x1, y1);
+      g.lineTo(x2, y2);
+      g.stroke();
+    };
+    const A = (cx, cy, r, a0, a1) => {
+      g.beginPath();
+      g.arc(cx, cy, r, a0, a1);
+      g.stroke();
+    };
+    for (const y of [526, 537.5, 549]) L(150, y, 270, y);
+    for (const x of [826, 837.5, 849]) L(x, 120, x, 240);
+    L(405, 200, 485, 200);
+    A(405, 200, 80, 0, Math.PI / 2);
+    L(600, 355, 600, 435);
+    A(600, 355, 80, 0, Math.PI / 2);
+    L(75, 490, 165, 490);
+    A(75, 490, 90, -Math.PI / 2, 0);
+    g.lineWidth = 0.6;
+    g.strokeRect(110, 110, 200, 90);
+    g.strokeRect(470, 120, 150, 190);
+    g.strokeRect(500, 420, 160, 60);
+    g.font = '600 22px sans-serif';
+    g.fillText('SALÓN', 180, 330);
+    g.fillText('DORMITORIO', 560, 300);
+    g.fillText('BAÑO', 700, 470);
+    g.font = '16px sans-serif';
+    g.fillText('24,5 m²', 185, 352);
+    L(50, 610, 850, 610);
+    for (const x of [50, 400, 850]) L(x, 600, x, 620);
+    g.fillText('8,00', 440, 605);
+    return c.toDataURL('image/png');
+  });
+  const pngPath = join(out, 'plano-sintetico.png');
+  writeFileSync(pngPath, Buffer.from(png.split(',')[1], 'base64'));
+  await page.getByRole('tab', { name: 'Fondo' }).click();
+  await page.locator('[data-testid="bg-file"]').setInputFiles(pngPath);
+  await page.waitForFunction(() => !!window.__reformas.useEditor.getState().bgImage);
+  // Escala: de x = 50 a 850 cm hay 1600 px.
+  await clickWorld(await imgToWorld(100, 1200), { modifiers: ['Shift'] });
+  await clickWorld(await imgToWorld(1700, 1200), { modifiers: ['Shift'] });
+  await page.getByLabel('Medida real').fill('800');
+  await page.getByRole('button', { name: 'Aplicar' }).click();
+  await page.getByRole('button', { name: 'Detectar muros, puertas y ventanas' }).click();
+  await page.waitForFunction(() => !!window.__reformas.useEditor.getState().detection, null, { timeout: 20000 });
+  const det = await state(() => {
+    const d = window.__reformas.useEditor.getState().detection;
+    return {
+      walls: d.result.walls.map((w) => ({ id: w.id, t: w.thickness, a: w.a, b: w.b })),
+      kinds: d.result.openings.map((o) => o.kind).sort(),
+      source: d.source,
+    };
+  });
+  check(det.walls.length === 6, `detecta los muros de la imagen (${det.walls.length}: ${det.walls.map((w) => w.t).join(', ')} cm)`);
+  check(JSON.stringify(det.kinds) === JSON.stringify(['abatible', 'abatible', 'abatible', 'ventana', 'ventana']), `y las puertas y ventanas (${det.kinds.join(', ')})`);
+  await page.waitForTimeout(200);
+  await shot('deteccion-revision');
+
+  // Revisar: quitar un muro con un clic y volver a ponerlo.
+  const tw = det.walls.find((w) => w.t < 18);
+  // A un 20 % del muro, lejos de su puerta.
+  const twMid = { x: tw.a.x + (tw.b.x - tw.a.x) * 0.2, y: tw.a.y + (tw.b.y - tw.a.y) * 0.2 };
+  await clickWorld(twMid);
+  check((await state(() => window.__reformas.useEditor.getState().detection.excluded)).join() === tw.id, 'un clic quita un muro detectado');
+  await shot('deteccion-quitado');
+  await clickWorld(twMid);
+  check((await state(() => window.__reformas.useEditor.getState().detection.excluded.length)) === 0, 'otro clic lo vuelve a poner');
+
+  // Pasar al plano: las estancias salen solas; deshacer lo quita todo de una vez.
+  await page.getByRole('button', { name: 'Pasar al plano' }).click();
+  const after5 = await state(() => {
+    const { useEditor, detectRooms } = window.__reformas;
+    const p = useEditor.getState().doc.plan;
+    return { walls: Object.keys(p.walls).length, openings: Object.keys(p.openings).length, rooms: detectRooms(p).rooms.length };
+  });
+  check(after5.openings === 5 && after5.rooms === 3, `pasa al plano (${after5.walls} muros, ${after5.openings} huecos, ${after5.rooms} estancias)`);
+  await page.waitForTimeout(150);
+  await shot('deteccion-plano');
+  await page.keyboard.press('Control+z');
+  check((await counts()).walls === 0, 'deshacer quita lo detectado de una vez');
+  await page.keyboard.press('Control+y');
+
+  // PDF vectorial: el mismo plano en SVG, impreso a PDF por el navegador (muros rellenos, arcos,
+  // líneas de ventana, cotas, muebles y textos).
+  const walls5 = [
+    [50, 50, 850, 75],
+    [50, 525, 150, 550],
+    [270, 525, 850, 550],
+    [50, 50, 75, 400],
+    [50, 490, 75, 550],
+    [825, 50, 850, 120],
+    [825, 240, 850, 550],
+    [395, 75, 405, 200],
+    [395, 280, 405, 525],
+    [405, 345, 600, 355],
+    [680, 345, 825, 355],
+  ];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="650" viewBox="0 0 900 650">
+    ${walls5.map(([x0, y0, x1, y1]) => `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" fill="#202020"/>`).join('')}
+    <g stroke="#202020" stroke-width="0.9" fill="none">
+      ${[526, 537.5, 549].map((y) => `<line x1="150" y1="${y}" x2="270" y2="${y}"/>`).join('')}
+      ${[826, 837.5, 849].map((x) => `<line x1="${x}" y1="120" x2="${x}" y2="240"/>`).join('')}
+      <line x1="405" y1="200" x2="485" y2="200"/><path d="M485 200 A80 80 0 0 1 405 280"/>
+      <line x1="600" y1="355" x2="600" y2="435"/><path d="M680 355 A80 80 0 0 1 600 435"/>
+      <line x1="75" y1="490" x2="165" y2="490"/><path d="M75 400 A90 90 0 0 1 165 490"/>
+      <rect x="110" y="110" width="200" height="90" stroke-width="0.6"/><rect x="470" y="120" width="150" height="190" stroke-width="0.6"/>
+      <line x1="50" y1="610" x2="850" y2="610"/><line x1="50" y1="600" x2="50" y2="620"/><line x1="850" y1="600" x2="850" y2="620"/>
+    </g>
+    <text x="180" y="330" font-size="22" font-family="sans-serif">SALÓN</text><text x="440" y="605" font-size="16" font-family="sans-serif">8,00</text>
+  </svg>`;
+  const maker = await browser.newPage();
+  await maker.setContent(`<!doctype html><html><head><style>html,body{margin:0}svg{display:block}</style></head><body>${svg}</body></html>`);
+  const pdfPath = join(out, 'plano-sintetico.pdf');
+  writeFileSync(pdfPath, await maker.pdf({ width: '900px', height: '650px', margin: { top: 0, right: 0, bottom: 0, left: 0 }, printBackground: true, pageRanges: '1' }));
+  await maker.close();
+  await page.getByRole('tab', { name: 'Fondo' }).click();
+  await page.locator('[data-testid="bg-file"]').setInputFiles(pdfPath);
+  await page.waitForFunction(() => window.__reformas.useEditor.getState().bgImage?.source.endsWith('.pdf'), null, { timeout: 20000 });
+  check(!!(await state(() => window.__reformas.useEditor.getState().bgImage.vector)), 'del PDF vectorial se guardan también sus líneas');
+  const k5 = await state(() => window.__reformas.useEditor.getState().bgImage.widthPx / 900);
+  await clickWorld(await imgToWorld(100 * k5, 630 * k5), { modifiers: ['Shift'] });
+  await clickWorld(await imgToWorld(800 * k5, 630 * k5), { modifiers: ['Shift'] });
+  await page.getByLabel('Medida real').fill('700');
+  await page.getByRole('button', { name: 'Aplicar' }).click();
+  await page.getByRole('button', { name: 'Detectar muros, puertas y ventanas' }).click();
+  await page.waitForFunction(() => !!window.__reformas.useEditor.getState().detection, null, { timeout: 20000 });
+  const detP = await state(() => {
+    const d = window.__reformas.useEditor.getState().detection;
+    return { source: d.source, walls: d.result.walls.map((w) => w.thickness), kinds: d.result.openings.map((o) => o.kind).sort() };
+  });
+  check(detP.source === 'lineas' && detP.walls.length === 6, `detecta con las líneas del PDF (${detP.walls.length} muros: ${detP.walls.join(', ')} cm)`);
+  check(JSON.stringify(detP.kinds) === JSON.stringify(['abatible', 'abatible', 'abatible', 'ventana', 'ventana']), `y sus puertas y ventanas (${detP.kinds.join(', ')})`);
+  // Lo detectado cae sobre el dibujo del PDF: el eje del muro de arriba está a 62,5 cm del borde de la hoja.
+  const topWant = await imgToWorld(450 * k5, 62.5 * k5);
+  const topGot = await state(() => {
+    const ws = window.__reformas.useEditor.getState().detection.result.walls.filter((w) => Math.abs(w.a.y - w.b.y) < 0.5);
+    return Math.min(...ws.map((w) => w.a.y));
+  });
+  check(Math.abs(topGot - topWant.y) < 1.5, `lo detectado coincide con el PDF de fondo (eje a ${(topGot - topWant.y).toFixed(2)} cm)`);
+  await shot('deteccion-pdf');
+  await page.getByRole('radio', { name: /Sustituir/ }).check();
+  await page.getByRole('button', { name: 'Pasar al plano' }).click();
+  const afterP = await state(() => {
+    const { useEditor, detectRooms } = window.__reformas;
+    const p = useEditor.getState().doc.plan;
+    return { openings: Object.keys(p.openings).length, rooms: detectRooms(p).rooms.length };
+  });
+  check(afterP.openings === 5 && afterP.rooms === 3, `sustituye lo dibujado por lo del PDF (${afterP.openings} huecos, ${afterP.rooms} estancias)`);
+
+  // DXF: el mismo plano en milímetros (y hacia arriba), por capas: muros en contorno, carpintería con
+  // las puertas como bloque (girado, reflejado y escalado), muebles, cotas y textos.
+  const dx = (x) => Math.round(x * 10 * 100) / 100;
+  const dy = (y) => Math.round((650 - y) * 10 * 100) / 100;
+  const ents = [];
+  const E = (...p) => ents.push(p.join('\n'));
+  const rect = (layer, x0, y0, x1, y1) => E(0, 'LWPOLYLINE', 8, layer, 90, 4, 70, 1, 10, dx(x0), 20, dy(y0), 10, dx(x1), 20, dy(y0), 10, dx(x1), 20, dy(y1), 10, dx(x0), 20, dy(y1));
+  const ln = (layer, x1, y1, x2, y2) => E(0, 'LINE', 8, layer, 10, dx(x1), 20, dy(y1), 11, dx(x2), 21, dy(y2));
+  for (const [x0, y0, x1, y1] of walls5) rect('MUROS', x0, y0, x1, y1);
+  E(0, 'HATCH', 8, 'MUROS', 2, 'SOLID', 70, 1, 91, 1, 92, 1, 93, 4, 10, 500, 20, 6000, 10, 8500, 20, 6000, 10, 8500, 20, 5750, 10, 500, 20, 5750);
+  for (const y of [526, 537.5, 549]) ln('CARPINTERIA', 150, y, 270, y);
+  for (const x of [826, 837.5, 849]) ln('CARPINTERIA', x, 120, x, 240);
+  // Bloque de puerta de 800 mm: hoja hacia +x y arco hasta +y.
+  E(0, 'INSERT', 8, 'CARPINTERIA', 2, 'PUERTA', 10, dx(405), 20, dy(200), 41, 1, 42, -1);
+  E(0, 'INSERT', 8, 'CARPINTERIA', 2, 'PUERTA', 10, dx(600), 20, dy(355), 50, 270);
+  E(0, 'INSERT', 8, 'CARPINTERIA', 2, 'PUERTA', 10, dx(75), 20, dy(490), 41, 1.125, 42, 1.125);
+  rect('MOBILIARIO', 110, 110, 310, 200);
+  rect('MOBILIARIO', 470, 120, 620, 310);
+  ln('COTAS', 50, 610, 850, 610);
+  E(0, 'TEXT', 8, 'TEXTOS', 10, dx(180), 20, dy(330), 40, 220, 1, 'SALÓN');
+  const dxfText = [
+    [0, 'SECTION', 2, 'HEADER', 9, '$INSUNITS', 70, 4, 0, 'ENDSEC'].join('\n'),
+    [0, 'SECTION', 2, 'TABLES', 0, 'TABLE', 2, 'LAYER', ...['0', 'MUROS', 'CARPINTERIA', 'MOBILIARIO', 'COTAS', 'TEXTOS'].flatMap((n) => [0, 'LAYER', 2, n, 70, 0, 62, 7]), 0, 'ENDTAB', 0, 'ENDSEC'].join('\n'),
+    [0, 'SECTION', 2, 'BLOCKS', 0, 'BLOCK', 8, 0, 2, 'PUERTA', 70, 0, 10, 0, 20, 0, 0, 'LINE', 8, 0, 10, 0, 20, 0, 11, 800, 21, 0, 0, 'ARC', 8, 0, 10, 0, 20, 0, 40, 800, 50, 0, 51, 90, 0, 'ENDBLK', 0, 'ENDSEC'].join('\n'),
+    [0, 'SECTION', 2, 'ENTITIES', ...ents, 0, 'ENDSEC', 0, 'EOF'].join('\n'),
+  ].join('\n');
+  const dxfPath = join(out, 'plano-sintetico.dxf');
+  writeFileSync(dxfPath, dxfText, 'latin1');
+  await page.getByRole('tab', { name: 'Fondo' }).click();
+  await page.locator('[data-testid="bg-file"]').setInputFiles(dxfPath);
+  await page.getByRole('dialog', { name: 'Importar DXF' }).waitFor();
+  const layerState = async (name) => [await page.getByLabel(`Ver la capa ${name}`).isChecked(), await page.getByLabel(`La capa ${name} tiene muros`).isChecked()];
+  const ls = { m: await layerState('MUROS'), c: await layerState('CARPINTERIA'), f: await layerState('MOBILIARIO'), q: await layerState('COTAS') };
+  check(
+    ls.m.join() === 'true,true' && ls.c.join() === 'true,false' && !ls.f[0] && !ls.q[0],
+    'el DXF propone las capas: muros, carpintería solo para ver, sin muebles ni cotas',
+  );
+  const sizeText = await page.getByTestId('dxf-size').textContent();
+  check(/^8([,.]0+)? × 5([,.]0+)? m$/.test(sizeText.trim()), `y su tamaño con las unidades del fichero (${sizeText})`);
+  await shot('dxf-capas');
+  await page.getByRole('button', { name: 'Importar', exact: true }).click();
+  await page.waitForFunction(() => window.__reformas.useEditor.getState().bgImage?.source.endsWith('.dxf'), null, { timeout: 20000 });
+  const bgD = await state(() => {
+    const s = window.__reformas.useEditor.getState();
+    return { cal: s.doc.bg.calibrated, cmpp: s.doc.bg.cmPerPx, tool: s.tool, kind: s.bgImage.vector ? 'si' : 'no' };
+  });
+  check(bgD.cal && Math.abs(bgD.cmpp - 0.5) < 1e-9 && bgD.tool === 'select' && bgD.kind === 'si', `el DXF trae la escala (1 px = ${bgD.cmpp} cm), sin calibrar`);
+  await page.getByRole('button', { name: 'Detectar muros, puertas y ventanas' }).click();
+  await page.waitForFunction(() => !!window.__reformas.useEditor.getState().detection, null, { timeout: 20000 });
+  const detD = await state(() => {
+    const d = window.__reformas.useEditor.getState().detection;
+    const ws = d.result.walls;
+    const h = ws.filter((w) => Math.abs(w.a.y - w.b.y) < 0.5 && w.thickness > 20).map((w) => w.a.y);
+    const v = ws.filter((w) => Math.abs(w.a.x - w.b.x) < 0.5 && w.thickness > 20).map((w) => w.a.x);
+    return {
+      source: d.source,
+      walls: ws.map((w) => w.thickness),
+      kinds: d.result.openings.map((o) => o.kind).sort(),
+      dy: Math.max(...h) - Math.min(...h),
+      dx: Math.max(...v) - Math.min(...v),
+    };
+  });
+  check(detD.source === 'lineas' && detD.walls.length === 6, `detecta con las líneas del DXF (${detD.walls.length} muros: ${detD.walls.join(', ')} cm)`);
+  check(JSON.stringify(detD.kinds) === JSON.stringify(['abatible', 'abatible', 'abatible', 'ventana', 'ventana']), `y sus puertas y ventanas (${detD.kinds.join(', ')})`);
+  check(Math.abs(detD.dx - 775) < 1 && Math.abs(detD.dy - 475) < 1, `con las medidas reales sin calibrar (ejes a ${detD.dx} × ${detD.dy} cm)`);
+  await page.waitForTimeout(200);
+  await shot('deteccion-dxf');
+  await page.getByRole('radio', { name: /Sustituir/ }).check();
+  await page.getByRole('button', { name: 'Pasar al plano' }).click();
+  const afterD = await state(() => {
+    const { useEditor, detectRooms } = window.__reformas;
+    const p = useEditor.getState().doc.plan;
+    return { openings: Object.keys(p.openings).length, rooms: detectRooms(p).rooms.length };
+  });
+  check(afterD.openings === 5 && afterD.rooms === 3, `pasa al plano lo del DXF (${afterD.openings} huecos, ${afterD.rooms} estancias)`);
+
+  // Superficies en el plano: la útil es la suma de las estancias (sin muros); la construida, con los
+  // muros de fuera hasta su cara exterior: 8 × 5 m. Un clic abre Superficies y E las oculta.
+  const m2Of = async (id) => Number((await page.getByTestId(id).textContent()).match(/([\d.,]+)/)[1].replace(/\./g, '').replace(',', '.'));
+  const utilM2 = await m2Of('area-util');
+  const builtM2 = await m2Of('area-built');
+  const sumM2 = await state(() => {
+    const { useEditor, detectRooms } = window.__reformas;
+    return detectRooms(useEditor.getState().doc.plan).rooms.filter((r) => r.use !== 'exterior').reduce((a, r) => a + r.area, 0);
+  });
+  check(Math.abs(utilM2 - sumM2) < 0.006, `el plano muestra la superficie útil, sin los muros (${utilM2} m²)`);
+  check(Math.abs(builtM2 - 40) < 0.006, `y la construida, con los muros (${builtM2} m²; esperado 40)`);
+  await page.waitForTimeout(150);
+  await shot('superficie-util');
+  await page.getByTestId('area-badge').click();
+  check((await state(() => window.__reformas.useEditor.getState().panel)) === 'surfaces', 'un clic en ella abre Superficies');
+  await page.locator('.canvas').focus();
+  await page.keyboard.press('e');
+  check((await page.getByTestId('area-badge').count()) === 0, 'se oculta con las estancias (E)');
+  await page.keyboard.press('e');
+
+  // Puerta doble en la fachada de abajo: sale exterior (acristalada) sola; desde Selección pasa a interior.
+  const facade = await state(() => {
+    const p = window.__reformas.useEditor.getState().doc.plan;
+    const pos = (id) => p.nodes[id];
+    const hs = Object.values(p.walls).filter((w) => w.thickness >= 20 && Math.abs(pos(w.a).y - pos(w.b).y) < 0.5);
+    const maxY = Math.max(...hs.map((w) => pos(w.a).y));
+    const w = hs.filter((x) => Math.abs(pos(x.a).y - maxY) < 0.5).sort((a, b) => Math.max(pos(b.a).x, pos(b.b).x) - Math.max(pos(a.a).x, pos(a.b).x))[0];
+    return { x: (pos(w.a).x + pos(w.b).x) / 2, y: maxY - 3 };
+  });
+  await page.keyboard.press('p');
+  await page.getByRole('group', { name: 'Tipo de puerta' }).getByRole('button', { name: 'Doble', exact: true }).click();
+  const opsBefore = await state(() => Object.keys(window.__reformas.useEditor.getState().doc.plan.openings));
+  await clickWorld(facade);
+  const dbl = await page.evaluate((before) => {
+    const ops = window.__reformas.useEditor.getState().doc.plan.openings;
+    const o = Object.values(ops).find((x) => !before.includes(x.id));
+    return o && { id: o.id, kind: o.kind, width: o.width, head: o.head, exterior: !!o.exterior };
+  }, opsBefore);
+  check(dbl && dbl.kind === 'doble' && dbl.width === 125 && dbl.head === 215 && dbl.exterior, `en la fachada, la puerta doble sale exterior (${JSON.stringify(dbl)})`);
+  const bar = await page.locator('.options-bar').boundingBox();
+  check(bar.height < 70, `la barra de opciones cabe en una línea (${Math.round(bar.height)} px)`);
+  await page.waitForTimeout(150);
+  await shot('puerta-doble');
+  await page.keyboard.press('v');
+  await clickWorld({ x: facade.x, y: facade.y + 3 });
+  await page.getByRole('group', { name: 'Puerta doble' }).getByRole('button', { name: 'Interior' }).click();
+  const dblInt = await page.evaluate((id) => window.__reformas.useEditor.getState().doc.plan.openings[id], dbl.id);
+  check(dblInt.kind === 'doble' && !dblInt.exterior && dblInt.head === 210, 'desde Selección se cambia a puerta doble de interior (dintel 210)');
+  await page.keyboard.press('Control+z');
+  await page.getByRole('button', { name: '3D', exact: true }).click();
+  await page.locator('.l3d-layer[data-ready="1"]').waitFor({ timeout: 20000 });
+  await page.waitForTimeout(400);
+  await shot('puerta-doble-3d');
+  await page.getByRole('button', { name: '2D', exact: true }).click();
 
   check(errors.length === 0, `sin errores en la consola${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } catch (e) {

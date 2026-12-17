@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { diffWallsCached } from '../model/diff';
-import { metres, num2 } from '../model/format';
+import { metres, num2, sqm } from '../model/format';
 import { removeRoomTags } from '../model/plan';
 import { detectRooms, summarize, type AreaSummary } from '../model/rooms';
 import type { Plan, RoomUse } from '../model/types';
@@ -19,7 +19,7 @@ const useLabel = (u: RoomUse | 'none') => (u === 'none' ? 'Sin uso' : ROOM_USES[
 export function SurfacesPanel() {
   const plan = useEditor((s) => s.doc.plan);
   const versions = useEditor((s) => s.versions);
-  const { rooms, orphanTags } = detectRooms(plan);
+  const { rooms, orphanTags, built } = detectRooms(plan);
   const sum = summarize(rooms);
   const [compare, setCompare] = useState(false);
   const order = (u: RoomUse | null) => (u ? ROOM_USE_ORDER.indexOf(u) : 99);
@@ -33,13 +33,25 @@ export function SurfacesPanel() {
       ) : (
         <>
           <div className="surface-total">
-            <span className="muted small">Superficie útil interior</span>
-            <strong>{m2(sum.interior)}</strong>
+            <div className="surface-pair">
+              <div>
+                <span className="muted small">Superficie útil</span>
+                <strong>{sqm(sum.interior)}</strong>
+              </div>
+              <div>
+                <span className="muted small">Construida</span>
+                <strong>{sqm(built)}</strong>
+              </div>
+            </div>
             <span className="muted small">
-              {rooms.length} {rooms.length === 1 ? 'estancia' : 'estancias'}
-              {sum.exterior > 0 && ` · exterior ${m2(sum.exterior)}`}
+              {rooms.length} {rooms.length === 1 ? 'estancia' : 'estancias'} · muros {sqm(Math.max(0, built - sum.interior))}
+              {sum.exterior > 0 && ` · exterior ${sqm(sum.exterior)}`}
             </span>
           </div>
+          <p className="muted small">
+            La útil se mide por dentro de los muros (sin muros, tabiques ni pilares). La construida suma lo que ocupan todos los muros, los de fuera hasta su cara
+            exterior. Las terrazas y balcones (uso Exterior) van aparte.
+          </p>
           <table className="surface-table">
             <tbody>
               {USE_ROWS.filter((u) => sum.byUse[u] > 0).map((u) => (
@@ -105,6 +117,7 @@ interface Column {
   sub: string;
   plan: Plan;
   sum: AreaSummary;
+  built: number;
 }
 
 function CompareDialog({ onClose }: { onClose: () => void }) {
@@ -115,9 +128,13 @@ function CompareDialog({ onClose }: { onClose: () => void }) {
     const out: Column[] = [];
     for (const v of versions) {
       const plan = versionPlan(v.id);
-      if (plan) out.push({ key: v.id, title: `v${v.number}`, sub: v.name, plan, sum: summarize(detectRooms(plan).rooms) });
+      if (plan) {
+        const r = detectRooms(plan);
+        out.push({ key: v.id, title: `v${v.number}`, sub: v.name, plan, sum: summarize(r.rooms), built: r.built });
+      }
     }
-    out.push({ key: 'draft', title: 'Borrador', sub: 'cambios sin versión', plan: draft, sum: summarize(detectRooms(draft).rooms) });
+    const r = detectRooms(draft);
+    out.push({ key: 'draft', title: 'Borrador', sub: 'cambios sin versión', plan: draft, sum: summarize(r.rooms), built: r.built });
     return out;
     // baseJson cambia al guardar una versión; draft, al editar.
   }, [versions, draft, baseJson]);
@@ -145,7 +162,7 @@ function CompareDialog({ onClose }: { onClose: () => void }) {
         <table className="compare-table">
           <thead>
             <tr>
-              <th scope="col">Superficie útil (m²)</th>
+              <th scope="col">Superficie (m²)</th>
               {cols.map((c) => (
                 <th key={c.key} scope="col">
                   <span className="compare-col">{c.title}</span>
@@ -170,11 +187,20 @@ function CompareDialog({ onClose }: { onClose: () => void }) {
               </tr>
             ))}
             <tr className="is-total">
-              <th scope="row">Total interior</th>
+              <th scope="row">Útil interior</th>
               {cols.map((c, i) => (
                 <td key={c.key}>
                   {num2(Math.round(c.sum.interior * 100) / 100)}
                   {i > 0 && delta(c.sum.interior, ref.sum.interior)}
+                </td>
+              ))}
+            </tr>
+            <tr className="is-total">
+              <th scope="row">Construida</th>
+              {cols.map((c, i) => (
+                <td key={c.key}>
+                  {num2(Math.round(c.built * 100) / 100)}
+                  {i > 0 && delta(c.built, ref.built)}
                 </td>
               ))}
             </tr>
@@ -220,8 +246,8 @@ function CompareDialog({ onClose }: { onClose: () => void }) {
         </table>
       </div>
       <p className="muted small">
-        Diferencias y obras respecto a {ref.title} ({ref.sub}). La superficie útil se mide por dentro de los muros; lo exterior (terrazas, balcones) va aparte del
-        total.
+        Diferencias y obras respecto a {ref.title} ({ref.sub}). La útil se mide por dentro de los muros y la construida los incluye; lo exterior (terrazas,
+        balcones) va aparte.
       </p>
     </Dialog>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 
 interface Props {
   title: string;
@@ -12,6 +12,7 @@ interface Props {
 /** Ventana modal con el elemento <dialog>. Intro envía el formulario y Esc cierra. */
 export function Dialog({ title, onClose, onSubmit, children, footer, wide }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   useEffect(() => {
     const d = ref.current!;
     if (!d.open) d.showModal();
@@ -23,6 +24,7 @@ export function Dialog({ title, onClose, onSubmit, children, footer, wide }: Pro
     <dialog
       ref={ref}
       className={`dialog ${wide ? 'dialog-wide' : ''}`}
+      aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -34,7 +36,9 @@ export function Dialog({ title, onClose, onSubmit, children, footer, wide }: Pro
           onSubmit?.();
         }}
       >
-        <h2 className="dialog-title">{title}</h2>
+        <h2 className="dialog-title" id={titleId}>
+          {title}
+        </h2>
         <div className="dialog-body">{children}</div>
         <div className="dialog-foot">{footer}</div>
       </form>

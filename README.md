@@ -1,6 +1,6 @@
 # Reformas
 
-Aplicación web personal para diseñar reformas de viviendas: se importa el plano, se calca en 2D, se reestructura (muros, puertas y ventanas), se ven las estancias con su superficie, se comparan versiones (obras y m²), se amuebla con un catálogo de muebles, se guardan versiones y se ve todo en 3D.
+Aplicación web personal para diseñar reformas de viviendas: se importa el plano, se calca en 2D (o se detectan solos sus muros, puertas y ventanas), se reestructura (muros, puertas y ventanas), se ven las estancias con su superficie, se comparan versiones (obras y m²), se amuebla con un catálogo de muebles, se guardan versiones y se ve todo en 3D.
 
 Es una web estática (se publica en GitHub Pages) y no usa servidor ni IA: todo se hace en el navegador y los proyectos se guardan en una carpeta de tu disco o en el propio navegador.
 
@@ -10,15 +10,21 @@ Es una web estática (se publica en GitHub Pages) y no usa servidor ni IA: todo 
    - **En una carpeta de tu disco** (Chrome o Edge en un ordenador). Recomendado: si la carpeta está en OneDrive, tienes copia de seguridad y los proyectos en cualquier equipo.
    - **En este navegador** (cualquier navegador). Los proyectos se pierden si se borran los datos de navegación.
 2. Crea un proyecto, por ejemplo «Reforma Mayor, 1 2ºB».
-3. En **Fondo**, importa el plano (imagen o PDF) y **fija la escala**: haz clic en los dos extremos de una medida que conozcas y escribe cuánto mide.
-4. Dibuja los muros con la herramienta **Muro** (clic en cada esquina; puedes escribir la longitud en cm y pulsar Intro) y coloca **puertas** y **ventanas** sobre los muros.
-5. Edita: arrastra un muro para moverlo (los muros unidos se estiran), arrastra un nudo para moverlo o unirlo a otro, doble clic en un muro para partirlo, y cambia medidas en el panel **Selección**.
-6. Las **estancias** aparecen solas cuando los muros cierran un recinto. Haz clic dentro de una para darle nombre y uso (los colores de zona del artefacto), o doble clic para escribir el nombre. Su superficie útil se mide por dentro de los muros. Para dividir una estancia sin muro (salón y cocina abiertos), dibuja un muro de tipo **Separación**.
-7. En **Superficies** tienes el total útil, el reparto por uso y **Comparar versiones** (m² por uso y metros de muro derribado y nuevo).
-8. Con **Obras** (O) se ve qué muro se derriba (amarillo) y cuál es nuevo (rojo) respecto a una versión, por ejemplo la del estado actual.
-9. Con **3D** (arriba, o las teclas 2 y 3) ves el plano en tres dimensiones, como en el artefacto: arrastra para girar, rueda para acercar y botón derecho para desplazar. Puedes ver el borrador o cualquier versión, bajar los muros a 120 cm (**Muros bajos**), ver las obras, pasar a la vista **Cenital** y **Guardar imagen** en PNG. Un clic en un suelo selecciona la estancia.
-10. Con **Mueble** (M) se abre el catálogo (salón, comedor, dormitorio, cocina, baño, trabajo y piezas a medida). Elige uno y haz clic en el plano: se pega a la pared más cercana con la trasera contra ella, se encaja en las esquinas y se pone al lado de los muebles que ya están en esa pared (Mayús, sin imán). Arrástralo para moverlo, gíralo con el círculo de delante o con G, y cambia ancho, fondo, alto y altura desde el suelo en **Selección**. Los muebles colgados (de 100 cm para arriba) van en discontinuo. **Guardar en mis muebles** guarda un mueble con tus medidas para usarlo en cualquier proyecto.
-11. El borrador se guarda solo. Cuando quieras conservar un estado, pulsa **Guardar versión** (Ctrl+S). Puedes abrir cualquier versión y seguir trabajando a partir de ella.
+3. En **Fondo**, importa el plano (imagen, PDF o DXF) y **fija la escala**: haz clic en los dos extremos de una medida que conozcas y escribe cuánto mide. Un DXF ya trae la escala: al importarlo eliges las unidades (si el fichero no las dice, se deducen por el tamaño) y las capas que se ven y las que tienen muros; las de cotas, textos, muebles y tramas salen apagadas. Los DWG hay que guardarlos antes como DXF (desde el programa de CAD o con un conversor gratuito como ODA File Converter).
+4. Con la escala fijada, **Detectar muros, puertas y ventanas** busca en el plano de fondo los muros (con su grosor: exterior desde 20 cm, tabique por debajo), las puertas (por el arco de la hoja), las ventanas (por las líneas de la carpintería) y los pasos. Si el plano es un PDF de CAD o un DXF, usa sus líneas, que son más precisas que la imagen. Lo encontrado se ve en azul sobre el fondo: un clic en un muro, una puerta o una ventana lo quita o lo vuelve a poner, y los ajustes (grosor mínimo y máximo, umbral de oscuro en imágenes) vuelven a buscar. **Pasar al plano** lo añade a lo dibujado o lo sustituye, en un solo paso que se deshace con Ctrl+Z. No usa IA: busca bandas oscuras de grosor de muro, pares de líneas paralelas y arcos.
+   - De una imagen solo salen muros horizontales y verticales; los inclinados se dibujan a mano.
+   - En planos de líneas sin rellenar, una línea de mueble o de cota pegada a un muro puede salir como muro: se quita con un clic.
+5. Dibuja o corrige los muros con la herramienta **Muro** (clic en cada esquina; puedes escribir la longitud en cm y pulsar Intro) y coloca **puertas** y **ventanas** sobre los muros. Puertas: abatible, **doble** (dos hojas abatibles que abren hacia el mismo lado), corredera, corredera empotrada y paso sin puerta. La doble sale **exterior** (acristalada, 215 cm de alto) si el muro da a la calle o a una terraza o balcón, y de **interior** (hojas de madera) en los demás; se cambia en **Selección**.
+6. Edita: arrastra un muro para moverlo (los muros unidos se estiran), arrastra un nudo para moverlo o unirlo a otro, doble clic en un muro para partirlo, y cambia medidas en el panel **Selección**.
+7. Las **estancias** aparecen solas cuando los muros cierran un recinto. Haz clic dentro de una para darle nombre y uso (los colores de zona del artefacto), o doble clic para escribir el nombre. Su superficie útil se mide por dentro de los muros. Arriba a la derecha del plano se ven las dos superficies de la vivienda (un clic abre **Superficies**):
+   - **Útil**: lo de dentro de las estancias, descontando todos los muros, tabiques y pilares (también los muros sueltos o exentos dentro de una estancia).
+   - **Construida**: la útil más lo que ocupan los muros, los de fuera hasta su cara exterior y cada tabique una sola vez.
+   - Las estancias de uso **Exterior** (terrazas, balcones) no cuentan en ninguna de las dos y se muestran aparte. Para dividir una estancia sin muro (salón y cocina abiertos), dibuja un muro de tipo **Separación**.
+8. En **Superficies** tienes la útil, la construida y lo que ocupan los muros, el reparto por uso y **Comparar versiones** (m² útiles por uso, construida y metros de muro derribado y nuevo).
+9. Con **Obras** (O) se ve qué muro se derriba (amarillo) y cuál es nuevo (rojo) respecto a una versión, por ejemplo la del estado actual.
+10. Con **3D** (arriba, o las teclas 2 y 3) ves el plano en tres dimensiones, como en el artefacto: arrastra para girar, rueda para acercar y botón derecho para desplazar. Puedes ver el borrador o cualquier versión, bajar los muros a 120 cm (**Muros bajos**), ver las obras, pasar a la vista **Cenital** y **Guardar imagen** en PNG. Un clic en un suelo selecciona la estancia.
+11. Con **Mueble** (M) se abre el catálogo (salón, comedor, dormitorio, cocina, baño, trabajo y piezas a medida). Elige uno y haz clic en el plano: se pega a la pared más cercana con la trasera contra ella, se encaja en las esquinas y se pone al lado de los muebles que ya están en esa pared (Mayús, sin imán). Arrástralo para moverlo, gíralo con el círculo de delante o con G, y cambia ancho, fondo, alto y altura desde el suelo en **Selección**. Los muebles colgados (de 100 cm para arriba) van en discontinuo. **Guardar en mis muebles** guarda un mueble con tus medidas para usarlo en cualquier proyecto.
+12. El borrador se guarda solo. Cuando quieras conservar un estado, pulsa **Guardar versión** (Ctrl+S). Puedes abrir cualquier versión y seguir trabajando a partir de ella.
 
 ### Atajos
 
@@ -49,7 +55,8 @@ mis-muebles.json       los muebles guardados con «Guardar en mis muebles», par
 Reforma Mayor, 1 2ºB/
   proyecto.json        datos del proyecto y posición y escala del plano de fondo
   borrador.json        el plano en el que estás trabajando, con los nombres de las estancias y los muebles (se guarda solo)
-  plano.png            el plano importado (o .jpg, .webp…)
+  plano.png            el plano importado (o .jpg, .webp…; de un PDF o un DXF, su dibujo en PNG)
+  plano-trazos.json    las líneas del PDF o del DXF, en píxeles del plano, para detectar los muros con ellas
   versiones/
     v001.json          cada versión guardada, con su nombre, nota, fecha y el plano completo
 ```
@@ -80,7 +87,8 @@ npm run e2e        # prueba de extremo a extremo con Edge (necesita npm run buil
 | `src/editor` | Lienzo SVG, imán, capas de dibujo, paneles |
 | `src/three` | Vista 3D: del plano a piezas (`model3d.ts`, sin Three.js), escena con Three.js y visor |
 | `src/furniture` | Catálogo de muebles: medidas, símbolo en planta y piezas en 3D de cada uno |
-| `src/import` | Importación del plano (imagen, o PDF con pdf.js) |
+| `src/import` | Importación del plano: imagen, PDF con pdf.js (y sus líneas, `pdfVector.ts`) y DXF (`dxf.ts`) |
+| `src/import/detect` | Detección sin IA de muros, puertas y ventanas: en la imagen (`raster.ts`), en las líneas (`vector.ts`), montaje de muros y huecos (`assemble.ts`) y paso al plano (`apply.ts`) |
 | `src/ui` | Pantallas de proyectos y de elección de guardado, diálogos |
 | `tests` | Pruebas unitarias del modelo |
 | `e2e` | Prueba de extremo a extremo con Playwright y el navegador instalado |
@@ -100,7 +108,7 @@ La web es pública, pero tus proyectos no: se quedan en tu equipo.
 - [x] **Fase 2 · Estancias, superficies y obras**: estancias detectadas solas, nombre y uso, m², vista de obras (derribo y nuevo) comparando versiones, tabla de superficies.
 - [x] **Fase 3 · Vista 3D** con Three.js, como el artefacto.
 - [x] **Fase 4 · Catálogo de muebles** en 2D y 3D: unos 40 muebles por estancia, imán a paredes, esquinas y muebles vecinos, giro, medidas, muebles propios.
-- [ ] **Fase 5 · Importación automática**: DXF/DWG, PDF vectorial y detección de muros, puertas y ventanas en imágenes.
+- [x] **Fase 5 · Importación automática**: DXF con su escala y capas, líneas del PDF vectorial, detección de muros, puertas y ventanas en imágenes y líneas, y revisión antes de pasarlo al plano. Los DWG se guardan antes como DXF.
 - [ ] **Fase 6 · Extras**: mediciones y presupuesto, comprobaciones, instalaciones, acabados, exportar, aplicación instalable.
 
 ### Pendiente de la fase 1

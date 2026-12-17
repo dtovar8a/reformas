@@ -143,9 +143,9 @@ export function buildGroup(m: Model3D, mats: Materials, selectedKey: string | nu
     walls.add(mesh);
   }
   for (const l of m.leaves) {
-    const mesh = boxMesh(l, l.entry ? mats.entry : mats.door);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    const mesh = boxMesh(l, l.glass ? mats.glass : l.entry ? mats.entry : mats.door);
+    mesh.castShadow = !l.glass;
+    mesh.receiveShadow = !l.glass;
     walls.add(mesh);
   }
   for (const p of m.panes) walls.add(boxMesh(p, mats.glass));

@@ -32,6 +32,11 @@ export interface Room {
 
 export interface RoomsResult {
   rooms: Room[];
+  /**
+   * Superficie construida en m²: las estancias interiores con todos sus muros (los de fuera hasta su
+   * cara exterior, los tabiques y los pilares). Lo exterior (terrazas, balcones) no cuenta.
+   */
+  built: number;
   /** Etiquetas que no caen en ninguna estancia (por ejemplo, porque se ha borrado un muro). */
   orphanTags: Id[];
 }
@@ -107,6 +112,80 @@ function faces(plan: Plan): Face[] {
     }
   }
   return result;
+}
+
+/** Componentes conexas de muros: el número de componente de cada nudo. */
+function components(plan: Plan): Map<Id, number> {
+  const parent = new Map<Id, Id>();
+  const find = (x: Id): Id => {
+    let r = x;
+    while (parent.get(r) !== r) r = parent.get(r)!;
+    let c = x;
+    while (parent.get(c) !== r) {
+      const n = parent.get(c)!;
+      parent.set(c, r);
+      c = n;
+    }
+    return r;
+  };
+  for (const w of Object.values(plan.walls)) {
+    if (!plan.nodes[w.a] || !plan.nodes[w.b]) continue;
+    if (!parent.has(w.a)) parent.set(w.a, w.a);
+    if (!parent.has(w.b)) parent.set(w.b, w.b);
+    const ra = find(w.a);
+    const rb = find(w.b);
+    if (ra !== rb) parent.set(ra, rb);
+  }
+  const ids = new Map<Id, number>();
+  const out = new Map<Id, number>();
+  for (const n of parent.keys()) {
+    const r = find(n);
+    if (!ids.has(r)) ids.set(r, ids.size);
+    out.set(n, ids.get(r)!);
+  }
+  return out;
+}
+
+/**
+ * Área de la unión de unas caras, con los muros de su borde hasta la cara de fuera (cm²). Se recorre
+ * el borde de la unión (los lados de muro con una cara de la unión a un lado y otra cosa al otro) y
+ * cada lado se saca medio grosor de su muro. Los muros de dentro ya los cubren las caras por los ejes.
+ */
+function unionWithWalls(list: Face[], inside: boolean[], walls: Map<string, Wall>, pos: (id: Id) => Vec): number {
+  const he = new Map<string, { f: number; i: number }>();
+  list.forEach((face, f) => face.nodes.forEach((u, i) => he.set(`${u}>${face.nodes[(i + 1) % face.nodes.length]}`, { f, i })));
+  const nodeAt = (h: { f: number; i: number }, k: number) => list[h.f].nodes[(h.i + k) % list[h.f].nodes.length];
+  const isBorder = (h: { f: number; i: number }) => {
+    const twin = he.get(`${nodeAt(h, 1)}>${nodeAt(h, 0)}`);
+    return !twin || !inside[twin.f];
+  };
+  const done = new Set<string>();
+  let total = 0;
+  list.forEach((face, f) => {
+    if (!inside[f]) return;
+    face.nodes.forEach((_, i0) => {
+      const start = { f, i: i0 };
+      if (!isBorder(start) || done.has(`${f}:${i0}`)) return;
+      const ring: Id[] = [];
+      let cur = start;
+      for (let guard = 0; guard < 100000; guard++) {
+        done.add(`${cur.f}:${cur.i}`);
+        ring.push(nodeAt(cur, 0));
+        // Siguiente lado del borde: se gira alrededor del nudo cruzando las caras de la unión.
+        let next = { f: cur.f, i: (cur.i + 1) % list[cur.f].nodes.length };
+        for (let turn = 0; turn < 1000 && !isBorder(next); turn++) {
+          const twin = he.get(`${nodeAt(next, 1)}>${nodeAt(next, 0)}`)!;
+          next = { f: twin.f, i: (twin.i + 1) % list[twin.f].nodes.length };
+        }
+        cur = next;
+        if (cur.f === start.f && cur.i === start.i) break;
+      }
+      if (ring.length < 3) return;
+      const half = ring.map((id, i) => -(walls.get(`${id}|${ring[(i + 1) % ring.length]}`)?.thickness ?? 0) / 2);
+      total += signedArea(insetPolygon(ring.map(pos), half));
+    });
+  });
+  return total;
 }
 
 /** Quita los "picos" de ida y vuelta que dejan los muros sueltos (…a, b, a…). */
@@ -275,6 +354,7 @@ export function detectRooms(plan: Plan): RoomsResult {
 
   interface Raw {
     key: string;
+    face: number;
     polygon: Vec[];
     inner: Vec[];
     axisArea: number;
@@ -282,41 +362,71 @@ export function detectRooms(plan: Plan): RoomsResult {
     perimeter: number;
   }
   const raws: Raw[] = [];
-  const outers: Vec[][] = [];
-  for (const f of faces(plan)) {
+  /** Contorno de fuera de cada grupo de muros: por los ejes, su huella con el grosor y sus nudos. */
+  const outers: { axis: number; foot: number; nodes: Vec[] }[] = [];
+  const list = faces(plan);
+  const halfOf = (ids: Id[]) => ids.map((id, i) => (walls.get(`${id}|${ids[(i + 1) % ids.length]}`)?.thickness ?? 0) / 2);
+  const wallOf = (p: Id, q: Id) => walls.get(`${p}|${q}`);
+  list.forEach((f, fi) => {
     const { ids, spikes } = removeSpikes(f.nodes);
-    if (ids.length < 3) continue;
-    const polygon = ids.map(pos);
-    const a = signedArea(polygon);
-    if (a < 0) {
-      if (-a >= MIN_FACE) outers.push(polygon);
-      continue;
+    // Lo que queda de un grupo sin recintos es un solo muro (ida y vuelta): también es un pico.
+    if (ids.length === 2) spikes.push([ids[0], ids[1]]);
+    const polygon = ids.length >= 3 ? ids.map(pos) : [];
+    const a = polygon.length ? signedArea(polygon) : 0;
+    if (a <= 0) {
+      // Huella: el contorno sacado medio grosor por lado, más los muros sueltos (picos).
+      let foot = polygon.length && -a > 1e-6 ? -signedArea(insetPolygon(polygon, halfOf(ids))) : 0;
+      const seen = new Set<string>();
+      for (const [p, q] of spikes) {
+        const w = wallOf(p, q);
+        if (!w || seen.has(w.id)) continue;
+        seen.add(w.id);
+        foot += dist(pos(w.a), pos(w.b)) * w.thickness;
+      }
+      if (foot > 0 || -a >= MIN_FACE) outers.push({ axis: -a, foot, nodes: [...new Set(f.nodes)].map(pos) });
+      return;
     }
-    if (a < MIN_FACE) continue;
-    const half = ids.map((id, i) => (walls.get(`${id}|${ids[(i + 1) % ids.length]}`)?.thickness ?? 0) / 2);
-    const inner = insetPolygon(polygon, half);
+    if (a < MIN_FACE) return;
+    const inner = insetPolygon(polygon, halfOf(ids));
     let innerArea = Math.max(0, signedArea(inner));
-    // Los muros sueltos que entran en la estancia ocupan su huella.
+    // Los muros sueltos que entran en la estancia ocupan su huella: desde la cara del muro del que
+    // salen (no desde su eje) hasta su punta.
+    const onBorder = new Map<Id, Wall[]>();
+    ids.forEach((id, i) => {
+      const prev = wallOf(ids[(i - 1 + ids.length) % ids.length], id);
+      const next = wallOf(id, ids[(i + 1) % ids.length]);
+      onBorder.set(id, [prev, next].filter((w): w is Wall => !!w));
+    });
     const seen = new Set<string>();
     for (const [p, q] of spikes) {
-      const w = walls.get(`${p}|${q}`);
+      const w = wallOf(p, q);
       if (!w || seen.has(w.id)) continue;
       seen.add(w.id);
-      innerArea -= dist(pos(w.a), pos(w.b)) * w.thickness;
+      const u = norm(sub(pos(w.b), pos(w.a)));
+      let cut = 0;
+      for (const end of [w.a, w.b]) {
+        let c = 0;
+        for (const bw of onBorder.get(end) ?? []) {
+          const sin = Math.abs(cross(u, norm(sub(pos(bw.b), pos(bw.a)))));
+          if (sin > 0.05) c = Math.max(c, bw.thickness / 2 / sin);
+        }
+        cut += c;
+      }
+      innerArea -= Math.max(0, dist(pos(w.a), pos(w.b)) - cut) * w.thickness;
     }
-    raws.push({ key: [...new Set(ids)].sort().join(','), polygon, inner, axisArea: a, innerArea: Math.max(0, innerArea), perimeter: perimeterOf(inner) });
-  }
+    raws.push({ key: [...new Set(ids)].sort().join(','), face: fi, polygon, inner, axisArea: a, innerArea: Math.max(0, innerArea), perimeter: perimeterOf(inner) });
+  });
 
-  // Grupos de muros sueltos dentro de una estancia (un pilar, una isla) se restan como huecos.
+  // Grupos de muros sueltos dentro de una estancia (un pilar, una isla, un baño exento) se restan
+  // con su huella entera; las estancias que formen dentro cuentan aparte.
   for (const o of outers) {
     let host: Raw | null = null;
     for (const r of raws) {
-      if (r.axisArea > -signedArea(o) && o.every((p) => pointInPolygon(p, r.polygon)) && (!host || r.axisArea < host.axisArea)) host = r;
+      if (r.axisArea > o.axis && o.nodes.every((p) => pointInPolygon(p, r.polygon)) && (!host || r.axisArea < host.axisArea)) host = r;
     }
     if (host) {
-      const hole = -signedArea(o);
-      host.axisArea -= hole;
-      host.innerArea = Math.max(0, host.innerArea - hole);
+      host.axisArea -= o.axis;
+      host.innerArea = Math.max(0, host.innerArea - o.foot);
     }
   }
 
@@ -348,7 +458,21 @@ export function detectRooms(plan: Plan): RoomsResult {
       extraTags: ids.slice(1),
     };
   });
-  const result = { rooms, orphanTags };
+  // Construida: la unión de las caras interiores de cada grupo de muros con sus muros. No cuentan las
+  // estancias exteriores ni los grupos metidos dentro de una estancia (ya están dentro de ella).
+  const comp = components(plan);
+  const exteriorFace = new Set(raws.filter((_, i) => rooms[i].use === 'exterior').map((r) => r.face));
+  const positive = list.map((f) => signedArea(f.nodes.map(pos)) > 1e-6);
+  const hostComp = list.map((f, fi) => {
+    if (!positive[fi]) return false;
+    const c = comp.get(f.nodes[0]);
+    const pts = f.nodes.map(pos);
+    return raws.some((r) => comp.get(list[r.face].nodes[0]) !== c && pts.every((p) => pointInPolygon(p, r.polygon)));
+  });
+  const inside = list.map((_, fi) => positive[fi] && !exteriorFace.has(fi) && !hostComp[fi]);
+  const built = unionWithWalls(list, inside, walls, pos) / CM2_PER_M2;
+
+  const result = { rooms, orphanTags, built };
   cache.set(plan, result);
   return result;
 }
@@ -358,6 +482,24 @@ export function roomAt(plan: Plan, p: Vec): Room | null {
   let best: Room | null = null;
   for (const r of detectRooms(plan).rooms) if (pointInPolygon(p, r.polygon) && (!best || r.axisArea < best.axisArea)) best = r;
   return best;
+}
+
+/**
+ * ¿Da el muro afuera en ese punto (distancia desde su nudo a)? Sí si a un lado no hay estancia o la
+ * que hay es de uso exterior (terraza, balcón). Sin estancias a ningún lado, si el muro es exterior.
+ */
+export function opensToOutside(plan: Plan, wallId: Id, offset: number): boolean {
+  const w = plan.walls[wallId];
+  const a = plan.nodes[w?.a ?? ''];
+  const b = plan.nodes[w?.b ?? ''];
+  if (!w || !a || !b) return false;
+  const u = norm(sub(b, a));
+  const n = perp(u);
+  const c = add(a, mul(u, offset));
+  const d = w.thickness / 2 + 5;
+  const sides = [roomAt(plan, add(c, mul(n, d))), roomAt(plan, add(c, mul(n, -d)))];
+  if (!sides[0] && !sides[1]) return w.kind === 'exterior';
+  return sides.some((r) => !r || r.use === 'exterior');
 }
 
 export interface AreaSummary {

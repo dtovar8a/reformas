@@ -25,7 +25,7 @@ import { detectRooms, roomAt, type Room } from '../model/rooms';
 import { rotateFurniture, templateOf, updateFurniture } from '../model/furniture';
 import { catalogItem } from '../furniture/catalog';
 import type { Id, OpeningKind, RoomUse, WallKind } from '../model/types';
-import { DOOR_KINDS, OPENING_DEFAULTS, ROOM_NAMES, ROOM_USES, ROOM_USE_ORDER, WALL_DEFAULTS, WINDOW_KINDS, isSeparator, isWindowKind, useForName } from '../model/types';
+import { DOOR_KINDS, DOUBLE_EXTERIOR, OPENING_DEFAULTS, ROOM_NAMES, ROOM_USES, ROOM_USE_ORDER, WALL_DEFAULTS, WINDOW_KINDS, isSeparator, isWindowKind, useForName } from '../model/types';
 import { useEditor } from '../state/editor';
 import { NumberField } from '../ui/NumberField';
 import { FOCUS_ROOM_NAME } from './Canvas';
@@ -230,7 +230,9 @@ function OpeningProps({ id }: { id: Id }) {
           onChange={(ev) => {
             const kind = ev.target.value as OpeningKind;
             const d = OPENING_DEFAULTS[kind];
-            commit((p) => updateOpening(p, id, { kind, sill: d.sill, head: d.head, entry: isWindowKind(kind) || kind === 'paso' ? false : o.entry }));
+            commit((p) =>
+              updateOpening(p, id, { kind, sill: d.sill, head: d.head, entry: isWindowKind(kind) || kind === 'paso' ? false : o.entry, exterior: undefined }),
+            );
           }}
         >
           <optgroup label="Puertas">
@@ -249,6 +251,27 @@ function OpeningProps({ id }: { id: Id }) {
           </optgroup>
         </select>
       </label>
+      {o.kind === 'doble' && (
+        <div className="seg seg-block" role="group" aria-label="Puerta doble">
+          {([false, true] as const).map((ext) => (
+            <button
+              key={String(ext)}
+              type="button"
+              aria-pressed={!!o.exterior === ext}
+              title={ext ? 'A terraza o balcón: acristalada' : undefined}
+              onClick={() => {
+                if (!!o.exterior === ext) return;
+                // El dintel cambia con el tipo si sigue en su medida de siempre.
+                const from = ext ? OPENING_DEFAULTS.doble.head : DOUBLE_EXTERIOR.head;
+                const to = ext ? DOUBLE_EXTERIOR.head : OPENING_DEFAULTS.doble.head;
+                commit((p) => updateOpening(p, id, { exterior: ext || undefined, head: o.head === from ? Math.min(to, wall.height) : o.head, entry: ext ? false : o.entry }));
+              }}
+            >
+              {ext ? 'Exterior' : 'Interior'}
+            </button>
+          ))}
+        </div>
+      )}
       <NumberField label="Ancho" unit="cm" min={10} max={2000} value={o.width} onCommit={(w) => tryUpdate(clampOffset(f.length, w, o.offset), w)} />
       <div className="field-row">
         <NumberField label="Desde el inicio" unit="cm" min={0} max={f.length} value={Math.round(s * 10) / 10} onCommit={(v) => tryUpdate(v + o.width / 2, o.width)} />
@@ -259,21 +282,21 @@ function OpeningProps({ id }: { id: Id }) {
         <NumberField label="Altura del dintel" unit="cm" min={o.sill + 1} max={wall.height} value={o.head} onCommit={(v) => commit((p) => updateOpening(p, id, { head: v }))} />
       </div>
       {error && <p className="error small">{error}</p>}
-      {(o.kind === 'abatible' || o.kind === 'corredera') && (
+      {(o.kind === 'abatible' || o.kind === 'corredera' || (o.kind === 'doble' && !o.exterior)) && (
         <label className="check">
           <input type="checkbox" checked={!!o.entry} onChange={(ev) => commit((p) => updateOpening(p, id, { entry: ev.target.checked }))} />
           Puerta de entrada a la vivienda
         </label>
       )}
       <div className="btn-row">
-        {o.kind !== 'paso' && !isWindow && (
+        {o.kind !== 'paso' && o.kind !== 'doble' && !isWindow && (
           <button type="button" className="btn" onClick={() => commit((p) => updateOpening(p, id, { hinge: o.hinge === 'a' ? 'b' : 'a' }))}>
             {o.kind === 'abatible' ? 'Cambiar bisagras de lado' : 'Recoger hacia el otro lado'}
           </button>
         )}
-        {(o.kind === 'abatible' || o.kind === 'corredera') && (
+        {(o.kind === 'abatible' || o.kind === 'doble' || o.kind === 'corredera') && (
           <button type="button" className="btn" onClick={() => commit((p) => updateOpening(p, id, { side: o.side === 1 ? -1 : 1 }))}>
-            {o.kind === 'abatible' ? 'Abrir hacia el otro lado' : 'Pasar la hoja al otro lado'}
+            {o.kind === 'corredera' ? 'Pasar la hoja al otro lado' : 'Abrir hacia el otro lado'}
           </button>
         )}
         <DeleteButton />

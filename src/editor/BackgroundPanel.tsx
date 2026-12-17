@@ -2,10 +2,13 @@
 
 import { useRef, useState } from 'react';
 import { num2 } from '../model/format';
-import { ACCEPT, isPdf, pdfPageCount } from '../import/importPlan';
+import { ACCEPT, isDxf, isPdf, pdfPageCount, type DxfChoice } from '../import/importPlan';
+import { decodeDxf, parseDxf, type DxfDrawing } from '../import/dxf';
 import { useEditor } from '../state/editor';
 import { Confirm, Dialog } from '../ui/Dialog';
 import { NumberField } from '../ui/NumberField';
+import { DetectPanel } from './DetectPanel';
+import { DxfDialog } from './DxfDialog';
 
 export function BackgroundPanel() {
   const img = useEditor((s) => s.bgImage);
@@ -15,14 +18,26 @@ export function BackgroundPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pdf, setPdf] = useState<{ file: File; pages: number } | null>(null);
+  const [dxf, setDxf] = useState<{ file: File; drawing: DxfDrawing } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const detection = useEditor((s) => !!s.detection);
+  const detecting = useEditor((s) => s.detecting);
   const st = useEditor.getState;
 
-  const doImport = async (file: File, page = 1) => {
+  const detect = async () => {
+    setError(null);
+    try {
+      await st().detect();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const doImport = async (file: File, page = 1, choice?: DxfChoice) => {
     setBusy(true);
     setError(null);
     try {
-      await st().importBackground(file, page);
+      await st().importBackground(file, page, choice);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -32,6 +47,20 @@ export function BackgroundPanel() {
 
   const onFile = async (file: File | undefined) => {
     if (!file) return;
+    setError(null);
+    if (isDxf(file)) {
+      setBusy(true);
+      try {
+        const drawing = parseDxf(decodeDxf(await file.arrayBuffer()));
+        if (!drawing.segs.length) throw new Error('El DXF no tiene líneas que dibujar en el espacio modelo.');
+        setDxf({ file, drawing });
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     if (isPdf(file)) {
       setBusy(true);
       try {
@@ -49,6 +78,19 @@ export function BackgroundPanel() {
     }
     await doImport(file);
   };
+
+  const dxfDialog = dxf && (
+    <DxfDialog
+      name={dxf.file.name}
+      drawing={dxf.drawing}
+      onCancel={() => setDxf(null)}
+      onImport={(p) => {
+        const { file, drawing } = dxf;
+        setDxf(null);
+        void doImport(file, 1, { drawing, ...p });
+      }}
+    />
+  );
 
   const picker = (
     <input
@@ -69,19 +111,22 @@ export function BackgroundPanel() {
       <section className="panel-section">
         <h3 className="panel-title">Plano de fondo</h3>
         <p className="muted">
-          Importa el plano de la vivienda (imagen o PDF) para calcarlo. Después fija la escala marcando una medida que conozcas, y dibuja los muros, las puertas y
-          las ventanas encima.
+          Importa el plano de la vivienda (imagen, PDF o DXF) para calcarlo. Después fija la escala marcando una medida que conozcas, y dibuja los muros, las
+          puertas y las ventanas encima o deja que se detecten.
         </p>
         <button type="button" className="btn btn-primary" disabled={busy} onClick={() => fileRef.current?.click()}>
           {busy ? 'Importando…' : 'Importar plano'}
         </button>
-        <p className="muted small">PNG, JPG, WebP, GIF, BMP, SVG o PDF. De un PDF se usa una página como imagen.</p>
+        <p className="muted small">PNG, JPG, WebP, GIF, BMP, SVG, PDF o DXF. De un PDF se usa una página; de un DXF, las capas que elijas, ya con su escala.</p>
         {error && <p className="error small">{error}</p>}
         {picker}
         {pdf && <PdfPageDialog pages={pdf.pages} onCancel={() => setPdf(null)} onPick={(n) => { const f = pdf.file; setPdf(null); void doImport(f, n); }} />}
+        {dxfDialog}
       </section>
     );
   }
+
+  if (detection) return <DetectPanel />;
 
   return (
     <section className="panel-section">
@@ -90,7 +135,9 @@ export function BackgroundPanel() {
         {img.source} · {img.widthPx} × {img.heightPx} px
       </p>
       {bg.calibrated ? (
-        <p className="ok small">Escala fijada: 1 px de la imagen = {num2(bg.cmPerPx)} cm.</p>
+        <p className="ok small">
+          Escala {/\.dxf$/i.test(img.source) ? 'tomada del DXF' : 'fijada'}: 1 px de la imagen = {num2(bg.cmPerPx)} cm.
+        </p>
       ) : (
         <p className="warn small">Escala sin fijar. Las medidas no serán reales hasta que la fijes.</p>
       )}
@@ -102,6 +149,16 @@ export function BackgroundPanel() {
           Mover
         </button>
       </div>
+
+      <h4 className="panel-sub">Detección automática</h4>
+      <p className="muted small">
+        Busca en el plano de fondo los muros, las puertas y las ventanas y te los propone para pasarlos al plano.
+        {img.vector ? ' Usa las líneas del fichero, que son más precisas que la imagen.' : ''}
+      </p>
+      <button type="button" className={`btn ${bg.calibrated ? 'btn-primary' : ''}`} disabled={!bg.calibrated || detecting} onClick={() => void detect()}>
+        {detecting ? 'Detectando…' : 'Detectar muros, puertas y ventanas'}
+      </button>
+      {!bg.calibrated && <p className="muted small">Fija antes la escala: la detección mide el grosor de los muros y el ancho de los huecos.</p>}
 
       <h4 className="panel-sub">Giro</h4>
       <div className="range-row">
@@ -152,6 +209,7 @@ export function BackgroundPanel() {
       {error && <p className="error small">{error}</p>}
       {picker}
       {pdf && <PdfPageDialog pages={pdf.pages} onCancel={() => setPdf(null)} onPick={(n) => { const f = pdf.file; setPdf(null); void doImport(f, n); }} />}
+        {dxfDialog}
       {confirmRemove && (
         <Confirm
           title="Quitar el plano de fondo"

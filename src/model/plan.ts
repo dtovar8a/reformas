@@ -2,7 +2,7 @@
 import { add, clamp, cross, dist, dot, mul, norm, perp, projectOnSegment, segmentIntersection, sub } from './geometry';
 import { newId } from './ids';
 import type { Furniture, Id, Opening, OpeningKind, Plan, PlanNode, RoomTag, Vec, Wall, WallKind } from './types';
-import { isSeparator, OPENING_DEFAULTS } from './types';
+import { DOUBLE_EXTERIOR, isSeparator, OPENING_DEFAULTS } from './types';
 
 /** Tolerancia geométrica en cm. */
 export const EPS = 0.5;
@@ -382,6 +382,8 @@ export interface OpeningProps {
   width: number;
   side?: 1 | -1;
   hinge?: 'a' | 'b';
+  /** Solo en la puerta doble: exterior (acristalada, a terraza o balcón). */
+  exterior?: boolean;
 }
 
 export function addOpening(plan: Plan, props: OpeningProps): [Plan, Id] {
@@ -396,6 +398,7 @@ export function addOpening(plan: Plan, props: OpeningProps): [Plan, Id] {
     head: d.head,
     hinge: props.hinge ?? 'a',
     side: props.side ?? 1,
+    ...(props.kind === 'doble' && props.exterior ? { exterior: true, head: DOUBLE_EXTERIOR.head } : {}),
   };
   return [{ ...plan, openings: { ...plan.openings, [o.id]: o } }, o.id];
 }

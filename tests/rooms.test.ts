@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { diffWalls } from '../src/model/diff';
 import { addOpening, addWall, deleteItems, emptyPlan, moveWall, upsertRoomTag, type Target, type WallProps } from '../src/model/plan';
-import { detectRooms, pointInPolygon, roomAt, summarize } from '../src/model/rooms';
+import { detectRooms, opensToOutside, pointInPolygon, roomAt, summarize } from '../src/model/rooms';
 import type { Plan, Vec } from '../src/model/types';
 import { useForName } from '../src/model/types';
 
@@ -51,11 +51,26 @@ describe('detectRooms', () => {
     for (const r of rooms) expect(r.area).toBeCloseTo(1.95 * 2.9, 6);
   });
 
-  it('un muro suelto dentro de la estancia resta su huella', () => {
+  it('un muro suelto dentro de la estancia resta su huella desde la cara del muro del que sale', () => {
     const p = addWall(rect(400, 300), free(200, 0), free(200, 150), T).plan;
     const { rooms } = detectRooms(p);
     expect(rooms).toHaveLength(1);
-    expect(rooms[0].area).toBeCloseTo(11.31 - 0.15, 6);
+    // 150 cm hasta el eje del muro de arriba, 145 desde su cara, por 10 de grueso.
+    expect(rooms[0].area).toBeCloseTo(11.31 - 0.145, 6);
+  });
+
+  it('un muro exento dentro de la estancia también resta su huella', () => {
+    const p = addWall(rect(400, 300), free(100, 100), free(300, 100), T).plan;
+    const { rooms } = detectRooms(p);
+    expect(rooms).toHaveLength(1);
+    expect(rooms[0].area).toBeCloseTo(11.31 - 0.2, 6);
+  });
+
+  it('un pilar resta su huella entera (con el grosor de sus muros)', () => {
+    const p = poly([{ x: 185, y: 135 }, { x: 215, y: 135 }, { x: 215, y: 165 }, { x: 185, y: 165 }], T, rect(400, 300));
+    const host = roomAt(p, { x: 50, y: 50 })!;
+    // 30 × 30 por los ejes; 40 × 40 con los muros.
+    expect(host.area).toBeCloseTo(11.31 - 0.16, 6);
   });
 
   it('cada lado descuenta la mitad de su propio grosor', () => {
@@ -104,6 +119,84 @@ describe('detectRooms', () => {
     expect(s.byUse.dia).toBeCloseTo(5.51, 6);
     expect(s.exterior).toBeCloseTo(5.51, 6);
     expect(s.interior).toBeCloseTo(5.51, 6);
+  });
+});
+
+describe('superficie construida', () => {
+  it('es la útil más lo que ocupan los muros, hasta su cara de fuera', () => {
+    const r = detectRooms(rect(400, 300));
+    expect(r.built).toBeCloseTo(4.1 * 3.1, 6);
+    expect(r.rooms[0].area).toBeCloseTo(3.9 * 2.9, 6);
+  });
+
+  it('cada muro de fuera cuenta con su grosor', () => {
+    const ext: WallProps = { thickness: 30, height: 260, kind: 'exterior' };
+    expect(detectRooms(rect(400, 300, [ext, T, T, T])).built).toBeCloseTo(4.1 * 3.2, 6);
+  });
+
+  it('los tabiques de dentro cuentan una vez y no cambian la construida', () => {
+    const p = addWall(rect(400, 300), free(200, 0), free(200, 300), T).plan;
+    const r = detectRooms(p);
+    expect(r.built).toBeCloseTo(4.1 * 3.1, 6);
+    expect(summarize(r.rooms).interior).toBeCloseTo(2 * 1.9 * 2.9, 6);
+  });
+
+  it('en L suma los muros de las esquinas sin repetirlos', () => {
+    const p = poly([
+      { x: 0, y: 0 },
+      { x: 400, y: 0 },
+      { x: 400, y: 200 },
+      { x: 200, y: 200 },
+      { x: 200, y: 400 },
+      { x: 0, y: 400 },
+    ]);
+    // Área por ejes + perímetro × medio grosor + (5 esquinas salientes − 1 entrante) × (medio grosor)².
+    expect(detectRooms(p).built).toBeCloseTo((120000 + 1600 * 5 + 4 * 25) / 10000, 6);
+  });
+
+  it('no cuenta lo exterior, pero sí el muro que lo separa de la vivienda', () => {
+    let p = addWall(rect(400, 300), free(200, 0), free(200, 300), T).plan;
+    [p] = upsertRoomTag(p, { x: 300, y: 150, name: 'Terraza', use: 'exterior' });
+    expect(detectRooms(p).built).toBeCloseTo(2.1 * 3.1, 6);
+  });
+
+  it('un pilar o una isla de muros dentro no la cambian; dos edificios se suman', () => {
+    const pillar = poly([{ x: 185, y: 135 }, { x: 215, y: 135 }, { x: 215, y: 165 }, { x: 185, y: 165 }], T, rect(400, 300));
+    expect(detectRooms(pillar).built).toBeCloseTo(4.1 * 3.1, 6);
+    const two = poly([{ x: 1000, y: 0 }, { x: 1200, y: 0 }, { x: 1200, y: 200 }, { x: 1000, y: 200 }], T, rect(400, 300));
+    expect(detectRooms(two).built).toBeCloseTo(4.1 * 3.1 + 2.1 * 2.1, 6);
+  });
+
+  it('las separaciones no ocupan nada', () => {
+    const p = addWall(rect(400, 300), free(200, 0), free(200, 300), SEP).plan;
+    expect(detectRooms(p).built).toBeCloseTo(4.1 * 3.1, 6);
+  });
+});
+
+describe('opensToOutside', () => {
+  it('da afuera el muro de fachada y el que linda con una terraza; no un tabique entre estancias', () => {
+    let p = addWall(rect(400, 300), free(200, 0), free(200, 300), T).plan;
+    const wallAt = (x: number, y: number) =>
+      Object.values(p.walls).find((w) => {
+        const a = p.nodes[w.a];
+        const b = p.nodes[w.b];
+        return Math.min(a.x, b.x) <= x && x <= Math.max(a.x, b.x) && Math.min(a.y, b.y) <= y && y <= Math.max(a.y, b.y);
+      })!;
+    const offsetAt = (id: string, x: number, y: number) => Math.hypot(x - p.nodes[p.walls[id].a].x, y - p.nodes[p.walls[id].a].y);
+    const top = wallAt(100, 0).id;
+    const mid = wallAt(200, 150).id;
+    expect(opensToOutside(p, top, offsetAt(top, 100, 0))).toBe(true);
+    expect(opensToOutside(p, mid, offsetAt(mid, 200, 150))).toBe(false);
+    [p] = upsertRoomTag(p, { x: 300, y: 150, name: 'Terraza', use: 'exterior' });
+    expect(opensToOutside(p, mid, offsetAt(mid, 200, 150))).toBe(true);
+  });
+
+  it('sin estancias, lo decide el tipo de muro', () => {
+    const ext: WallProps = { thickness: 25, height: 260, kind: 'exterior' };
+    const p1 = addWall(emptyPlan(), free(0, 0), free(400, 0), ext).plan;
+    const p2 = addWall(emptyPlan(), free(0, 0), free(400, 0), T).plan;
+    expect(opensToOutside(p1, Object.keys(p1.walls)[0], 200)).toBe(true);
+    expect(opensToOutside(p2, Object.keys(p2.walls)[0], 200)).toBe(false);
   });
 });
 

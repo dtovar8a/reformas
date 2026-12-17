@@ -37,6 +37,8 @@ export interface Pane extends Box {
 export interface Leaf extends Box {
   openingId: Id;
   entry: boolean;
+  /** Vidrio de una hoja acristalada (el marco va en hojas aparte). */
+  glass?: boolean;
 }
 
 /** Pieza de un mueble: un prisma o un cilindro (elíptico), ya en coordenadas del plano. */
@@ -79,6 +81,8 @@ export interface Options {
 
 const LEAF = 4;
 const PANE = 2;
+/** Marco de las hojas acristaladas. */
+const FRAME = 6;
 
 function box(a: Vec, u: Vec, s: number, e: number, thickness: number, z0: number, z1: number): Box {
   return { c: add(a, mul(u, (s + e) / 2)), u, length: e - s, thickness, z0, z1 };
@@ -120,7 +124,25 @@ export function buildModel(plan: Plan, opts: Options): Model3D {
       const hingeAt = o.hinge === 'a' ? s : e;
       const hingeP = add(f.a, mul(f.u, hingeAt));
       const nSide = mul(f.n, o.side);
-      if (o.kind === 'abatible') {
+      if (o.kind === 'doble') {
+        // Dos hojas de medio ancho, cada una en su jamba, abiertas a 90° hacia el mismo lado. La
+        // exterior: marco y vidrio.
+        const half = width / 2;
+        for (const at of [s, e]) {
+          const inner = add(add(f.a, mul(f.u, at)), mul(nSide, w.thickness / 2));
+          const piece = (from: number, len: number, z0: number, z1: number, glass = false) =>
+            leaves.push({ c: add(inner, mul(nSide, from + len / 2)), u: nSide, length: len, thickness: glass ? PANE : LEAF, z0, z1, openingId: o.id, entry, ...(glass ? { glass } : {}) });
+          if (!o.exterior) piece(0, half, 0, leafTop);
+          else {
+            const fr = Math.min(FRAME, half / 4);
+            piece(0, fr, 0, leafTop);
+            piece(half - fr, fr, 0, leafTop);
+            piece(fr, half - 2 * fr, 0, Math.min(fr * 1.6, leafTop));
+            piece(fr, half - 2 * fr, Math.max(0, leafTop - fr), leafTop);
+            if (leafTop - fr - fr * 1.6 > 1) piece(fr, half - 2 * fr, fr * 1.6, leafTop - fr, true);
+          }
+        }
+      } else if (o.kind === 'abatible') {
         // Abierta a 90°, como en el plano: la hoja sale del muro por el lado de apertura.
         const inner = add(hingeP, mul(nSide, w.thickness / 2));
         leaves.push({ c: add(inner, mul(nSide, width / 2)), u: nSide, length: width, thickness: LEAF, z0: 0, z1: leafTop, openingId: o.id, entry });

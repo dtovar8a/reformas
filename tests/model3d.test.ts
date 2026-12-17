@@ -65,6 +65,35 @@ describe('buildModel', () => {
     expect(swing.z1).toBe(210);
   });
 
+  it('una puerta doble tiene dos hojas de medio ancho, una en cada jamba, abiertas hacia su lado', () => {
+    const r = room();
+    // Muro de arriba (y = 0, de x = 0 a 400; su normal apunta hacia y +): hueco de 150 a 275.
+    const [p, id] = addOpening(r.plan, { wallId: r.wallIds[0], kind: 'doble', offset: 212.5, width: 125, side: 1 });
+    expect(p.openings[id].head).toBe(210);
+    expect(p.openings[id].exterior).toBeUndefined();
+    const m = buildModel(p, { cut: null });
+    expect(m.leaves).toHaveLength(2);
+    expect(m.leaves.every((l) => l.length === 62.5 && l.z1 === 210 && Math.abs(l.u.x) < 1e-9 && !l.glass)).toBe(true);
+    const xs = m.leaves.map((l) => l.c.x).sort((a, b) => a - b);
+    expect(xs).toEqual([150, 275]);
+    // Abiertas hacia dentro del recinto (y +), desde la cara del muro.
+    expect(m.leaves.every((l) => Math.abs(l.c.y - (5 + 62.5 / 2)) < 1e-9)).toBe(true);
+  });
+
+  it('la puerta doble exterior es más alta y sus hojas llevan marco y vidrio', () => {
+    const r = room();
+    const [p, id] = addOpening(r.plan, { wallId: r.wallIds[0], kind: 'doble', offset: 200, width: 140, side: -1, exterior: true });
+    expect(p.openings[id]).toMatchObject({ exterior: true, head: 215 });
+    const m = buildModel(p, { cut: null });
+    const glass = m.leaves.filter((l) => l.glass);
+    expect(glass).toHaveLength(2);
+    // Cada hoja: dos montantes, dos travesaños y el vidrio.
+    expect(m.leaves).toHaveLength(10);
+    expect(Math.max(...m.leaves.map((l) => l.z1))).toBe(215);
+    // Abiertas hacia fuera (y −).
+    expect(m.leaves.every((l) => l.c.y < -5)).toBe(true);
+  });
+
   it('las separaciones no levantan muro', () => {
     const r = room();
     const p = addWall(r.plan, free(200, 0), free(200, 300), { thickness: 0, height: 260, kind: 'separacion' }).plan;

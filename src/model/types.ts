@@ -29,7 +29,7 @@ export interface Wall {
   kind: WallKind;
 }
 
-export type OpeningKind = 'abatible' | 'corredera' | 'empotrada' | 'paso' | 'ventana' | 'balconera';
+export type OpeningKind = 'abatible' | 'doble' | 'corredera' | 'empotrada' | 'paso' | 'ventana' | 'balconera';
 
 export interface Opening {
   id: Id;
@@ -48,6 +48,8 @@ export interface Opening {
   side: 1 | -1;
   /** Puerta de entrada a la vivienda. */
   entry?: boolean;
+  /** Puerta doble exterior (a una terraza o un balcón): hojas acristaladas. */
+  exterior?: boolean;
 }
 
 export type RoomUse = 'dia' | 'noche' | 'trabajo' | 'agua' | 'paso' | 'exterior';
@@ -116,6 +118,8 @@ export interface BgImage {
   visible: boolean;
   /** Nombre del fichero que importó el usuario. */
   source: string;
+  /** Fichero con las líneas del PDF o DXF (para detectar los muros con más precisión). */
+  vector?: string;
 }
 
 export type Background = BgImage & BgPlacement;
@@ -216,6 +220,7 @@ export const WALL_HEIGHT = 260;
 /** short: nombre corto para la barra de opciones, donde no cabe el largo. */
 export const OPENING_DEFAULTS: Record<OpeningKind, { width: number; sill: number; head: number; label: string; short?: string }> = {
   abatible: { width: 80, sill: 0, head: 210, label: 'Abatible' },
+  doble: { width: 125, sill: 0, head: 210, label: 'Abatible doble', short: 'Doble' },
   corredera: { width: 80, sill: 0, head: 210, label: 'Corredera' },
   empotrada: { width: 80, sill: 0, head: 210, label: 'Corredera empotrada', short: 'Empotrada' },
   paso: { width: 90, sill: 0, head: 210, label: 'Paso sin puerta', short: 'Sin puerta' },
@@ -223,7 +228,10 @@ export const OPENING_DEFAULTS: Record<OpeningKind, { width: number; sill: number
   balconera: { width: 140, sill: 0, head: 215, label: 'Balconera' },
 };
 
-export const DOOR_KINDS: OpeningKind[] = ['abatible', 'corredera', 'empotrada', 'paso'];
+export const DOOR_KINDS: OpeningKind[] = ['abatible', 'doble', 'corredera', 'empotrada', 'paso'];
+
+/** Puerta doble exterior (a la calle, una terraza o un balcón): más alta que la de interior. */
+export const DOUBLE_EXTERIOR = { head: 215 } as const;
 export const WINDOW_KINDS: OpeningKind[] = ['ventana', 'balconera'];
 
 export function isWindowKind(kind: OpeningKind): boolean {

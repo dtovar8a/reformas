@@ -10,11 +10,33 @@ import { newId as newFurnitureId } from '../model/ids';
 import { duplicateFurniture, type FurnitureTemplate, type MyFurniture } from '../model/furniture';
 import type { BgImage, BgPlacement, Draft, Id, OpeningKind, Plan, ProjectMeta, Vec, Version, VersionInfo, WallKind } from '../model/types';
 import { FORMAT, OPENING_DEFAULTS, WALL_DEFAULTS } from '../model/types';
-import { importPlanFile } from '../import/importPlan';
+import { importPlanFile, type DxfChoice } from '../import/importPlan';
+import { applyDetection } from '../import/detect/apply';
+import { detectRaster, detectVector, vectorSegs, type VectorData } from '../import/detect/detect';
+import { loadGray, loadVector } from '../import/detect/load';
+import type { Raster } from '../import/detect/raster';
+import { DEFAULT_DETECT, type DetectParams, type Detection } from '../import/detect/types';
+import { filledWalls } from '../import/detect/vector';
 import { planJson, type Repository } from '../storage/repository';
 import { bgCorners, fitRect, MAX_ZOOM, MIN_ZOOM, screenToWorld, type View, type Viewport } from './viewMath';
 
-export type Tool = 'select' | 'wall' | 'door' | 'window' | 'furniture' | 'measure' | 'pan' | 'calibrate' | 'moveBg';
+export type Tool = 'select' | 'wall' | 'door' | 'window' | 'furniture' | 'measure' | 'pan' | 'calibrate' | 'moveBg' | 'detect';
+
+/** De dónde sale la detección: los píxeles de la imagen o las líneas del PDF o DXF. */
+export type DetectSource = 'imagen' | 'lineas';
+
+/** Resultado de la detección automática, pendiente de revisar. */
+export interface DetectionState {
+  result: Detection;
+  /** Muros y huecos que el usuario ha quitado. */
+  excluded: string[];
+  source: DetectSource;
+  /** Hay líneas de un PDF o DXF para elegir. */
+  hasVector: boolean;
+  params: DetectParams;
+  /** Umbral de oscuro usado con la imagen (el automático si no se ha tocado). */
+  threshold: number | null;
+}
 export type Panel = 'selection' | 'furniture' | 'surfaces' | 'background' | 'versions';
 export type ViewMode = '2d' | '3d';
 
@@ -87,6 +109,8 @@ export interface EditorState {
   notice: string | null;
   /** Dos puntos marcados para fijar la escala, a falta de la medida real. */
   calibration: { a: Vec; b: Vec } | null;
+  detection: DetectionState | null;
+  detecting: boolean;
 }
 
 export interface EditorActions {
@@ -110,7 +134,7 @@ export interface EditorActions {
   setView(view: View): void;
   zoomAt(screen: Vec, factor: number): void;
   fitView(): void;
-  importBackground(file: File, pdfPage?: number): Promise<void>;
+  importBackground(file: File, pdfPage?: number, dxf?: DxfChoice): Promise<void>;
   removeBackground(): Promise<void>;
   setBgView(patch: Partial<Pick<BgImage, 'opacity' | 'visible'>>): void;
   setBgPlacement(patch: Partial<BgPlacement>, live?: boolean): void;
@@ -134,6 +158,13 @@ export interface EditorActions {
   duplicateSelection(): void;
   addMyFurniture(template: FurnitureTemplate): Promise<void>;
   removeMyFurniture(id: Id): Promise<void>;
+  /** Detecta muros, puertas y ventanas en el plano de fondo (o repite con otros ajustes). */
+  detect(opts?: { params?: Partial<DetectParams>; source?: DetectSource }): Promise<void>;
+  /** Quita o vuelve a poner un muro o hueco detectado. */
+  toggleDetected(id: string): void;
+  /** Pasa lo detectado al plano; replace quita antes los muros que hubiera. */
+  applyDetected(replace: boolean): void;
+  cancelDetection(): void;
 }
 
 const initial = (): EditorState => ({
@@ -173,7 +204,21 @@ const initial = (): EditorState => ({
   panel: 'selection',
   notice: null,
   calibration: null,
+  detection: null,
+  detecting: false,
 });
+
+/** Fichero con las líneas del plano de fondo (PDF vectorial o DXF). */
+const VECTOR_FILE = 'plano-trazos.json';
+
+/** Datos ya leídos para detectar, para no volver a leerlos al cambiar los ajustes. */
+let rasterCache: { key: string; gray: Raster; factor: number } | null = null;
+let vectorCache: { key: string; data: VectorData } | null = null;
+/** Al cambiar el plano de fondo: los ficheros nuevos se llaman igual que los de antes. */
+const clearDetectCaches = () => {
+  rasterCache = null;
+  vectorCache = null;
+};
 
 /** Planos de las versiones ya leídas, por id. */
 const versionPlans = new Map<Id, Plan>();
@@ -219,7 +264,7 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
       const blob = await repo.readFile(dir, m.file);
       if (blob) {
         bgUrl = URL.createObjectURL(blob);
-        bgImage = { file: m.file, widthPx: m.widthPx, heightPx: m.heightPx, opacity: m.opacity, visible: m.visible, source: m.source ?? m.file };
+        bgImage = { file: m.file, widthPx: m.widthPx, heightPx: m.heightPx, opacity: m.opacity, visible: m.visible, source: m.source ?? m.file, ...(m.vector ? { vector: m.vector } : {}) };
         bg = { cx: m.cx, cy: m.cy, cmPerPx: m.cmPerPx, rotation: m.rotation, calibrated: m.calibrated };
       }
     }
@@ -380,6 +425,94 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
     set({ myFurniture: list });
   },
 
+  async detect(opts = {}) {
+    const s = get();
+    if (!s.repo || !s.dir || !s.bgImage || !s.doc.bg || s.detecting) return;
+    const { repo, dir, bgImage } = s;
+    const bg = s.doc.bg;
+    const prev = s.detection;
+    const params: DetectParams = { ...DEFAULT_DETECT, ...prev?.params, ...opts.params };
+    const hasVector = !!bgImage.vector;
+    set({ detecting: true });
+    // Deja que se pinte el aviso de «Detectando…» antes de ponerse a calcular.
+    await new Promise((r) => setTimeout(r, 30));
+    try {
+      const vector = async (): Promise<VectorData> => {
+        const key = `${dir}/${bgImage.vector}`;
+        if (vectorCache?.key !== key) {
+          const blob = await repo.readFile(dir, bgImage.vector!);
+          if (!blob) throw new Error('No se encuentran las líneas guardadas del plano.');
+          vectorCache = { key, data: await loadVector(blob) };
+        }
+        return vectorCache.data;
+      };
+      const raster = async () => {
+        const key = `${dir}/${bgImage.file}/${bg.cmPerPx}`;
+        if (rasterCache?.key !== key) {
+          const blob = await repo.readFile(dir, bgImage.file);
+          if (!blob) throw new Error('No se encuentra la imagen del plano.');
+          rasterCache = { key, ...(await loadGray(blob, bgImage.widthPx, bgImage.heightPx, bg.cmPerPx)) };
+        }
+        const r = detectRaster(rasterCache.gray, rasterCache.factor, bgImage.widthPx, bgImage.heightPx, bg, params);
+        return { result: r.detection, threshold: r.threshold };
+      };
+      let source: DetectSource;
+      let result: Detection;
+      let threshold: number | null = null;
+      if (opts.source ?? prev?.source) {
+        source = hasVector ? (opts.source ?? prev!.source) : 'imagen';
+        if (source === 'lineas') result = detectVector(await vector(), bg, params);
+        else ({ result, threshold } = await raster());
+      } else if (hasVector) {
+        // Primera vez con líneas: de un DXF, siempre las líneas; de un PDF, las líneas si los muros son
+        // rellenos y, si no, lo que encuentre más muros.
+        const v = await vector();
+        source = 'lineas';
+        result = detectVector(v, bg, params);
+        if (v.kind === 'pdf' && !filledWalls(vectorSegs(v, bg))) {
+          const r = await raster();
+          if (r.result.walls.length >= result.walls.length) ({ source, result, threshold } = { source: 'imagen', ...r });
+        }
+      } else {
+        source = 'imagen';
+        ({ result, threshold } = await raster());
+      }
+      set({
+        detection: { result, excluded: [], source, hasVector, params, threshold },
+        detecting: false,
+        tool: 'detect',
+        panel: 'background',
+        mode: '2d',
+        notice: null,
+        calibration: null,
+        placing: null,
+        selection: emptySelection(),
+      });
+    } catch (e) {
+      set({ detecting: false });
+      throw e;
+    }
+  },
+
+  toggleDetected(id) {
+    const d = get().detection;
+    if (!d) return;
+    const excluded = d.excluded.includes(id) ? d.excluded.filter((x) => x !== id) : [...d.excluded, id];
+    set({ detection: { ...d, excluded } });
+  },
+
+  applyDetected(replace) {
+    const d = get().detection;
+    if (!d) return;
+    const excluded = new Set(d.excluded);
+    get().commitPlan((p) => applyDetection(p, d.result, excluded, replace));
+    set({ detection: null, tool: 'select', selection: emptySelection() });
+  },
+
+  cancelDetection() {
+    set({ detection: null, tool: get().tool === 'detect' ? 'select' : get().tool });
+  },
+
   setPanel(panel) {
     set({ panel });
   },
@@ -430,35 +563,44 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
     set({ view: fitRect(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), viewport) });
   },
 
-  async importBackground(file, pdfPage = 1) {
+  async importBackground(file, pdfPage = 1, dxf) {
     const s = get();
     if (!s.repo || !s.dir) return;
-    const img = await importPlanFile(file, pdfPage);
+    const img = await importPlanFile(file, pdfPage, dxf);
+    clearDetectCaches();
     const name = `plano.${img.ext}`;
     await s.repo.writeFile(s.dir, name, img.blob);
     if (s.bgImage && s.bgImage.file !== name) await s.repo.removeFile(s.dir, s.bgImage.file).catch(() => undefined);
+    let vector: string | undefined;
+    if (img.vector) {
+      vector = VECTOR_FILE;
+      await s.repo.writeFile(s.dir, vector, new Blob([JSON.stringify(img.vector)], { type: 'application/json' }));
+    } else if (s.bgImage?.vector) await s.repo.removeFile(s.dir, s.bgImage.vector).catch(() => undefined);
     if (s.bgUrl) URL.revokeObjectURL(s.bgUrl);
     const b = planBounds(s.doc.plan);
     const span = b ? Math.max(b.maxX - b.minX, b.maxY - b.minY) : 1200;
-    const cmPerPx = span / Math.max(img.width, img.height);
+    // Un DXF trae la escala; una imagen o un PDF, no (hay que fijarla).
+    const known = img.cmPerPx;
+    const cmPerPx = known ?? span / Math.max(img.width, img.height);
     const bg: BgPlacement = {
       cx: b ? (b.minX + b.maxX) / 2 : (img.width * cmPerPx) / 2,
       cy: b ? (b.minY + b.maxY) / 2 : (img.height * cmPerPx) / 2,
       cmPerPx,
       rotation: 0,
-      calibrated: false,
+      calibrated: !!known,
     };
     // El historial se vacía: los pasos anteriores se refieren a otra imagen.
     set({
-      bgImage: { file: name, widthPx: img.width, heightPx: img.height, opacity: 0.6, visible: true, source: img.source },
+      bgImage: { file: name, widthPx: img.width, heightPx: img.height, opacity: 0.6, visible: true, source: img.source, ...(vector ? { vector } : {}) },
       bgUrl: URL.createObjectURL(img.blob),
       doc: { ...s.doc, bg },
       past: [],
       future: [],
-      tool: 'calibrate',
+      tool: known ? 'select' : 'calibrate',
       panel: 'background',
-      notice: CALIBRATE_NOTICE,
+      notice: known ? null : CALIBRATE_NOTICE,
       calibration: null,
+      detection: null,
     });
     get().fitView();
   },
@@ -467,8 +609,10 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
     const s = get();
     if (!s.repo || !s.dir || !s.bgImage) return;
     await s.repo.removeFile(s.dir, s.bgImage.file).catch(() => undefined);
+    if (s.bgImage.vector) await s.repo.removeFile(s.dir, s.bgImage.vector).catch(() => undefined);
     if (s.bgUrl) URL.revokeObjectURL(s.bgUrl);
-    set({ bgImage: null, bgUrl: null, doc: { ...s.doc, bg: null }, past: [], future: [], tool: s.tool === 'calibrate' || s.tool === 'moveBg' ? 'select' : s.tool, notice: null });
+    clearDetectCaches();
+    set({ bgImage: null, bgUrl: null, doc: { ...s.doc, bg: null }, past: [], future: [], tool: s.tool === 'calibrate' || s.tool === 'moveBg' || s.tool === 'detect' ? 'select' : s.tool, notice: null, detection: null });
   },
 
   setBgView(patch) {
