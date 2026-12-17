@@ -112,6 +112,11 @@ export interface FurnitureSnap {
   rotation: number;
   /** Muro contra el que queda, si se ha pegado a uno. */
   wall: Id | null;
+  /**
+   * Con la trasera contra la pared y encajado en una esquina: a qué lado del mueble (izquierda, x = 0,
+   * o derecha, x = ancho) queda el muro perpendicular. Para reflejar los muebles de rincón.
+   */
+  corner?: 'left' | 'right';
 }
 
 export interface SnapOptions {
@@ -121,6 +126,11 @@ export interface SnapOptions {
   backToWall?: boolean;
   /** Muebles que no cuentan (los que se están moviendo). */
   exclude?: Set<Id>;
+  /**
+   * Centrarlo en el muro, atravesándolo, en vez de apoyarlo en una cara (chimeneas de doble cara).
+   * Así también se pega a las separaciones, que no tienen cara.
+   */
+  center?: boolean;
 }
 
 /**
@@ -136,7 +146,7 @@ export function snapFurniture(plan: Plan, f: Footprint, opts: SnapOptions): Furn
   let best: Best | null = null;
 
   for (const w of Object.values(plan.walls)) {
-    if (isSeparator(w)) continue;
+    if (isSeparator(w) && !opts.center) continue;
     const fr = wallFrame(plan, w);
     const rel = sub(c, fr.a);
     const along = dot(rel, fr.u);
@@ -145,10 +155,12 @@ export function snapFurniture(plan: Plan, f: Footprint, opts: SnapOptions): Furn
     const s = off >= 0 ? 1 : -1;
     // Giro con el frente mirando hacia fuera de la pared.
     const facing = normDeg((Math.atan2(-(s * fr.n.x), s * fr.n.y) * 180) / Math.PI);
-    const k = opts.backToWall ? 0 : Math.round(normDeg(f.rotation - facing) / 90) % 4;
+    let k = opts.backToWall ? 0 : Math.round(normDeg(f.rotation - facing) / 90) % 4;
+    // Centrado, va a lo largo del muro: de cara a un lado o al otro, nunca de costado.
+    if (opts.center && k % 2) k = (k + 1) % 4;
     const half = (k % 2 === 0 ? f.depth : f.width) / 2;
     const along2 = (k % 2 === 0 ? f.width : f.depth) / 2;
-    const want = w.thickness / 2 + half;
+    const want = opts.center ? 0 : w.thickness / 2 + half;
     const gap = Math.abs(Math.abs(off) - want);
     if (gap <= opts.tol && (!best || gap < best.gap)) best = { wallId: w.id, gap, a: fr.a, u: fr.u, n: fr.n, s, along, rot: normDeg(facing + 90 * k), even: k % 2 === 0, half, along2, want, t: w.thickness };
   }
@@ -160,9 +172,14 @@ export function snapFurniture(plan: Plan, f: Footprint, opts: SnapOptions): Furn
   const nHi = b.s * b.want + b.half;
   let shift = 0;
   let bestShift = Infinity;
-  const consider = (target: number) => {
+  /** Lado (a lo largo de la pared) del muro perpendicular que da el encaje; 0 si es un mueble. */
+  let cornerSide = 0;
+  const consider = (target: number, side = 0) => {
     const d = target - b.along;
-    if (Math.abs(d) <= opts.tol && Math.abs(d) < Math.abs(bestShift)) bestShift = d;
+    if (Math.abs(d) <= opts.tol && Math.abs(d) < Math.abs(bestShift)) {
+      bestShift = d;
+      cornerSide = side;
+    }
   };
   for (const w of Object.values(plan.walls)) {
     if (w.id === b.wallId || isSeparator(w)) continue;
@@ -172,9 +189,9 @@ export function snapFurniture(plan: Plan, f: Footprint, opts: SnapOptions): Furn
     const n1 = dot(sub(fr.a, b.a), b.n);
     const n2 = dot(sub(fr.b, b.a), b.n);
     if (Math.max(n1, n2) < Math.min(nLo, nHi) || Math.min(n1, n2) > Math.max(nLo, nHi)) continue;
-    consider(q > b.along ? q - w.thickness / 2 - b.along2 : q + w.thickness / 2 + b.along2);
+    consider(q > b.along ? q - w.thickness / 2 - b.along2 : q + w.thickness / 2 + b.along2, q > b.along ? 1 : -1);
   }
-  for (const o of Object.values(plan.furniture)) {
+  for (const o of opts.center ? [] : Object.values(plan.furniture)) {
     if (opts.exclude?.has(o.id) || Math.abs(normDeg(o.rotation - b.rot)) > 0.5) continue;
     const rel = sub({ x: o.x, y: o.y }, b.a);
     const oOff = dot(rel, b.n);
@@ -188,7 +205,13 @@ export function snapFurniture(plan: Plan, f: Footprint, opts: SnapOptions): Furn
   if (Number.isFinite(bestShift)) shift = bestShift;
 
   const p = add(add(b.a, mul(b.u, b.along + shift)), mul(b.n, b.s * b.want));
-  return { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, rotation: b.rot, wall: b.wallId };
+  const out: FurnitureSnap = { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, rotation: b.rot, wall: b.wallId };
+  // El eje x del mueble va hacia su derecha: si apunta hacia el muro de la esquina, la esquina queda a la derecha.
+  if (cornerSide && b.even && Math.abs(dot(furnitureAxes(b.rot).ux, b.u)) > 0.99) {
+    const backToWall = dot(furnitureAxes(b.rot).uy, mul(b.n, b.s)) > 0;
+    if (backToWall) out.corner = dot(furnitureAxes(b.rot).ux, b.u) * cornerSide > 0 ? 'right' : 'left';
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------

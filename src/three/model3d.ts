@@ -106,6 +106,48 @@ function box(a: Vec, u: Vec, s: number, e: number, thickness: number, z0: number
   return { c: add(a, mul(u, (s + e) / 2)), u, length: e - s, thickness, z0, z1 };
 }
 
+/** Trozo de muro: de `s` a `e` a lo largo y de `z0` a `z1` de alto. */
+type Piece = [number, number, number, number];
+
+/** Quita un hueco de los trozos de un muro. */
+function cutPieces(pieces: Piece[], [hs, he, hz0, hz1]: Piece): Piece[] {
+  const out: Piece[] = [];
+  for (const p of pieces) {
+    const [s, e, z0, z1] = p;
+    if (he <= s || hs >= e || hz1 <= z0 || hz0 >= z1) {
+      out.push(p);
+      continue;
+    }
+    if (hs > s) out.push([s, hs, z0, z1]);
+    if (he < e) out.push([he, e, z0, z1]);
+    const ms = Math.max(s, hs);
+    const me = Math.min(e, he);
+    if (hz0 > z0) out.push([ms, me, z0, hz0]);
+    if (hz1 < z1) out.push([ms, me, hz1, z1]);
+  }
+  return out;
+}
+
+/**
+ * Huecos que abren en un muro los muebles que lo atraviesan centrados en él (chimeneas de doble cara):
+ * todo su ancho y su alto, que ocupa su cuerpo. Así el hogar se ve de lado a lado y las caras del mueble
+ * no coinciden con las del muro.
+ */
+function throughHoles(plan: Plan, f: ReturnType<typeof wallFrame>): Piece[] {
+  const out: Piece[] = [];
+  for (const m of Object.values(plan.furniture)) {
+    if (!catalogItem(m.type).through) continue;
+    const rel = { x: m.x - f.a.x, y: m.y - f.a.y };
+    const along = rel.x * f.u.x + rel.y * f.u.y;
+    const off = rel.x * f.n.x + rel.y * f.n.y;
+    const { ux } = furnitureAxes(m.rotation);
+    const dir = ux.x * f.u.x + ux.y * f.u.y;
+    if (Math.abs(off) > 1 || along < 0 || along > f.length || Math.abs(dir) < 0.99) continue;
+    out.push([along - m.width / 2, along + m.width / 2, m.elevation, m.elevation + m.height]);
+  }
+  return out;
+}
+
 export function buildModel(plan: Plan, opts: Options): Model3D {
   const walls: WallPart[] = [];
   const panes: Pane[] = [];
@@ -119,7 +161,9 @@ export function buildModel(plan: Plan, opts: Options): Model3D {
     const h = clip(w.height);
     top = Math.max(top, h);
     const carga = w.kind === 'carga';
-    for (const [s, e] of wallPieces(plan, w)) if (e - s > 0.1) walls.push({ ...box(f.a, f.u, s, e, w.thickness, 0, h), wallId: w.id, kind: 'wall', carga });
+    let pieces: Piece[] = wallPieces(plan, w).map(([s, e]) => [s, e, 0, h]);
+    for (const hole of throughHoles(plan, f)) pieces = cutPieces(pieces, hole);
+    for (const [s, e, z0, z1] of pieces) if (e - s > 0.1 && z1 - z0 > 0.1) walls.push({ ...box(f.a, f.u, s, e, w.thickness, z0, z1), wallId: w.id, kind: 'wall', carga });
 
     for (const o of openingsOfWall(plan, w.id)) {
       const [s0, e0] = openingRange(o);

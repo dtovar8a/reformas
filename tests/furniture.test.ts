@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CATALOG, catalogItem } from '../src/furniture/catalog';
+import { CATALOG, catalogItem, planOrder } from '../src/furniture/catalog';
 import { addFurniture, duplicateFurniture, furnitureAt, rotateFurniture, snapFurniture, updateFurniture } from '../src/model/furniture';
 import { addWall, deleteItems, emptyPlan, sanitizePlan, scalePlan, type Target, type WallProps } from '../src/model/plan';
 
@@ -31,6 +31,45 @@ describe('snapFurniture', () => {
   it('lo encaja en la esquina', () => {
     const s = snapFurniture(room(), { ...bed, x: 84, y: 108 }, { tol: 20 });
     expect(s).toMatchObject({ x: 80, y: 105, rotation: 0 });
+  });
+
+  it('centra en el muro las chimeneas de doble cara, también en las separaciones', () => {
+    // Tabique suelto en x = 200, de y = 50 a 250.
+    let p = addWall(room(), free(200, 50), free(200, 250), T).plan;
+    const fire = { width: 120, depth: 60, rotation: 0 };
+    const right = snapFurniture(p, { ...fire, x: 215, y: 150 }, { tol: 20, backToWall: true, center: true });
+    const left = snapFurniture(p, { ...fire, x: 185, y: 150 }, { tol: 20, backToWall: true, center: true });
+    expect(right).toMatchObject({ x: 200, y: 150 });
+    expect(left).toMatchObject({ x: 200, y: 150 });
+    // A lo largo del muro, de cara al lado del cursor.
+    expect(right.rotation % 180).toBe(90);
+    expect(Math.abs(right.rotation - left.rotation)).toBe(180);
+    // Arrastrándolo de costado, se queda a lo largo del muro.
+    expect(snapFurniture(p, { ...fire, x: 215, y: 150, rotation: 0 }, { tol: 20, center: true }).rotation % 180).toBe(90);
+    // En una separación (sin grosor) también se centra; un mueble normal no se pega a ella.
+    const sep = Object.values(p.walls).find((w) => w.thickness === 10 && p.nodes[w.a].x === 200 && p.nodes[w.b].x === 200)!;
+    p = { ...p, walls: { ...p.walls, [sep.id]: { ...sep, kind: 'separacion', thickness: 0 } } };
+    expect(snapFurniture(p, { ...fire, x: 215, y: 150 }, { tol: 20, backToWall: true, center: true })).toMatchObject({ x: 200, y: 150, wall: sep.id });
+    expect(snapFurniture(p, { ...fire, x: 215, y: 150 }, { tol: 20, backToWall: true }).wall).toBeNull();
+  });
+
+  it('dice a qué lado queda la esquina, para reflejar los muebles de rincón', () => {
+    const corner = { width: 90, depth: 90, rotation: 0 };
+    // Pared de arriba (y = 5): esquina izquierda en x = 5, derecha en x = 395.
+    expect(snapFurniture(room(), { ...corner, x: 52, y: 52 }, { tol: 20, backToWall: true })).toMatchObject({ x: 50, y: 50, rotation: 0, corner: 'left' });
+    expect(snapFurniture(room(), { ...corner, x: 348, y: 52 }, { tol: 20, backToWall: true })).toMatchObject({ x: 350, y: 50, rotation: 0, corner: 'right' });
+    // Pared de abajo, girado 180°: su derecha mira hacia x pequeñas.
+    expect(snapFurniture(room(), { ...corner, x: 52, y: 248 }, { tol: 20, backToWall: true })).toMatchObject({ x: 50, y: 250, rotation: 180, corner: 'right' });
+    // En medio de la pared no hay esquina.
+    expect(snapFurniture(room(), { ...corner, x: 200, y: 52 }, { tol: 20, backToWall: true }).corner).toBeUndefined();
+    // Los muebles de esquina de cocina son de rincón y dibujan una L.
+    for (const id of ['esquina-baja', 'esquina-alta']) {
+      const item = catalogItem(id);
+      expect(item.id).toBe(id);
+      expect(item.corner).toBe(true);
+      expect(item.plan(item.w, item.d)[0].k).toBe('poly');
+      expect(item.body(item.w, item.d, item.h)).toHaveLength(2);
+    }
   });
 
   it('respeta el costado contra la pared si ya estaba girado así', () => {
@@ -105,6 +144,66 @@ describe('catálogo', () => {
       const nums = [...prims, ...parts].flatMap((x) => Object.values(x).filter((v) => typeof v === 'number'));
       expect(nums.every(Number.isFinite)).toBe(true);
     }
+  });
+
+  it('trae muebles de despensa en la cocina', () => {
+    const pantry = CATALOG.filter((i) => /despensa/i.test(i.name));
+    expect(pantry.map((i) => i.id)).toEqual(['columna-despensa', 'despensa-extraible', 'estanteria-despensa', 'esquina-despensa']);
+    expect(pantry.every((i) => i.cat === 'cocina')).toBe(true);
+    // La columna lleva un tirador, o dos desde 80 cm de ancho.
+    const col = catalogItem('columna-despensa');
+    expect(col.body(60, 60, 220).filter((p) => p.m === 'dark')).toHaveLength(1);
+    expect(col.body(90, 60, 220).filter((p) => p.m === 'dark')).toHaveLength(2);
+    // La estantería en esquina es de rincón: baldas en L que no se salen de los brazos de 40 cm.
+    const ell = catalogItem('esquina-despensa');
+    expect(ell.corner).toBe(true);
+    const parts = ell.body(120, 120, 200);
+    expect(parts.length).toBeGreaterThan(10);
+    for (const p of parts) {
+      if (p.k !== 'box') throw new Error('se esperaban cajas');
+      expect(p.x).toBeGreaterThanOrEqual(0);
+      expect(p.y).toBeGreaterThanOrEqual(0);
+      expect(p.x + p.w).toBeLessThanOrEqual(120);
+      expect(p.y + p.d).toBeLessThanOrEqual(120);
+      // Nada en el hueco de la L (x e y más allá de 40 a la vez).
+      expect(p.x >= 40 && p.y >= 40).toBe(false);
+      expect(p.z0 + p.h).toBeLessThanOrEqual(200);
+    }
+  });
+
+  it('trae chimeneas en el salón, dos de ellas de doble cara', () => {
+    const fires = CATALOG.filter((i) => /chimenea|estufa/i.test(i.name));
+    expect(fires.map((i) => i.id)).toEqual(['chimenea-obra', 'chimenea-empotrada', 'chimenea-doble', 'bioetanol-doble', 'estufa-lena', 'chimenea-suspendida']);
+    expect(fires.every((i) => i.cat === 'salon')).toBe(true);
+    expect(fires.filter((i) => i.through).map((i) => i.id)).toEqual(['chimenea-doble', 'bioetanol-doble']);
+    // Las de doble cara tienen el hogar de cristal de cara a cara, y ninguna pasa del alto.
+    for (const i of fires) {
+      const parts = i.body(i.w, i.d, i.h);
+      for (const p of parts) expect(p.z0 + p.h).toBeLessThanOrEqual(i.h + 1e-9);
+      if (i.through) expect(parts.some((p) => p.k === 'box' && p.m === 'glass' && p.y === 0 && p.d === i.d)).toBe(true);
+    }
+  });
+
+  it('trae lavabo de doble seno en el baño', () => {
+    const item = catalogItem('lavabo-doble');
+    expect(item.id).toBe('lavabo-doble');
+    expect(item.cat).toBe('bano');
+    expect(item.plan(item.w, item.d).filter((p) => p.k === 'ellipse' && p.rx > 5)).toHaveLength(2);
+    expect(item.body(item.w, item.d, item.h).filter((p) => p.k === 'cyl')).toHaveLength(2);
+  });
+
+  it('dibuja primero lo más bajo: el asiento de la silla queda bajo el tablero de la mesa', () => {
+    const at = (type: string, elevation = 0) => {
+      const i = catalogItem(type);
+      return { type, width: i.w, depth: i.d, height: i.h, elevation };
+    };
+    const list = [at('mueble-alto', 150), at('silla'), at('isla'), at('mesa-comedor'), at('taburete'), at('alfombra'), at('silla-oficina'), at('escritorio'), at('archivador')];
+    expect(planOrder(list).map((f) => f.type)).toEqual(['alfombra', 'silla', 'silla-oficina', 'taburete', 'archivador', 'mesa-comedor', 'escritorio', 'isla', 'mueble-alto']);
+    // (La mesa y el escritorio miden lo mismo de alto: el más grande, debajo.)
+    // La silla es más alta que la mesa por el respaldo, pero lo que se mete debajo es el asiento.
+    expect(catalogItem('silla').h).toBeGreaterThan(catalogItem('mesa-comedor').h);
+    // Una silla baja (40 cm) no pasa de su alto.
+    expect(planOrder([{ ...at('mesa-centro'), height: 43 }, { ...at('silla'), height: 40 }]).map((f) => f.type)).toEqual(['silla', 'mesa-centro']);
   });
 
   it('un tipo desconocido se dibuja como mueble a medida', () => {

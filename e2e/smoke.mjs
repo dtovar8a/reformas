@@ -525,7 +525,7 @@ try {
   await page.keyboard.press('m');
   await page.getByLabel('Buscar muebles').fill('');
   await page.getByRole('button', { name: 'Cocina', exact: true }).click();
-  await page.getByRole('button', { name: /^Mueble bajo/ }).click();
+  await page.getByRole('button', { name: /^Mueble bajo \d/ }).click();
   await clickWorld({ x: kx - 10, y: ky + 3 });
   await page.getByRole('button', { name: /^Fregadero/ }).click();
   await clickWorld({ x: kx - 30 - 40 - 8, y: ky + 4 });
@@ -1091,6 +1091,175 @@ try {
   });
   check(/^297mm × 210mm, @page 297mm 210mm$/.test(await frameSvg.jsonValue()), `imprime la hoja a tamaño real (${await frameSvg.jsonValue()})`);
   await exp.getByRole('button', { name: 'Cerrar' }).click();
+
+  // ---------------------------------------------------------------------------
+  // Mueble bajo de esquina: en L, y reflejado solo cuando la esquina queda a la derecha.
+  const corners = await state(() => {
+    const { useEditor, detectRooms } = window.__reformas;
+    const r = detectRooms(useEditor.getState().doc.plan).rooms.sort((a, b) => b.area - a.area)[0];
+    const xs = r.inner.map((p) => p.x);
+    const ys = r.inner.map((p) => p.y);
+    return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+  });
+  await page.keyboard.press('f');
+  await page.keyboard.press('m');
+  await page.getByLabel('Buscar muebles').fill('esquina');
+  await page.getByRole('button', { name: /^Mueble bajo de esquina/ }).click();
+  await clickWorld({ x: corners.x0 + 48, y: corners.y0 + 47 });
+  await clickWorld({ x: corners.x1 - 48, y: corners.y0 + 47 });
+  await page.keyboard.press('Escape');
+  const cornerUnits = (await state(() => Object.values(window.__reformas.useEditor.getState().doc.plan.furniture)))
+    .filter((f) => f.type === 'esquina-baja')
+    .sort((a, b) => a.x - b.x);
+  check(
+    cornerUnits.length === 2 &&
+      Math.abs(cornerUnits[0].x - (corners.x0 + 45)) < 0.2 &&
+      Math.abs(cornerUnits[0].y - (corners.y0 + 45)) < 0.2 &&
+      !cornerUnits[0].mirror &&
+      Math.abs(cornerUnits[1].x - (corners.x1 - 45)) < 0.2 &&
+      cornerUnits[1].mirror,
+    `el mueble de esquina encaja en el rincón y se refleja en la esquina derecha (${cornerUnits.map((f) => `${f.x},${f.y}${f.mirror ? ' reflejado' : ''}`).join(' · ')})`,
+  );
+
+  // Despensa: columna y extraíble entre los rinconeros, y estantería en L en el rincón de abajo.
+  await page.keyboard.press('m');
+  await page.getByLabel('Buscar muebles').fill('despensa');
+  check((await page.locator('.fu-card .fu-name').allTextContents()).filter((t) => /despensa/i.test(t)).length === 4, 'el catálogo trae cuatro muebles de despensa');
+  await page.getByRole('button', { name: /^Columna despensa/ }).click();
+  await clickWorld({ x: corners.x0 + 90 + 33, y: corners.y0 + 32 });
+  await page.getByRole('button', { name: /^Despensa extraíble/ }).click();
+  await clickWorld({ x: corners.x0 + 150 + 18, y: corners.y0 + 32 });
+  await page.getByRole('button', { name: /^Estantería de despensa en esquina/ }).click();
+  await clickWorld({ x: corners.x1 - 58, y: corners.y1 - 57 });
+  await page.keyboard.press('Escape');
+  const pantry = Object.fromEntries(
+    (await state(() => Object.values(window.__reformas.useEditor.getState().doc.plan.furniture))).map((f) => [f.type, f]),
+  );
+  const col = pantry['columna-despensa'];
+  const ext = pantry['despensa-extraible'];
+  const ell = pantry['esquina-despensa'];
+  check(
+    col && ext && ell &&
+      Math.abs(col.x - (corners.x0 + 120)) < 0.2 &&
+      Math.abs(ext.x - (corners.x0 + 165)) < 0.2 &&
+      Math.abs(ell.x - (corners.x1 - 60)) < 0.2 &&
+      Math.abs(ell.y - (corners.y1 - 60)) < 0.2,
+    `coloca la despensa junto a los muebles y la estantería en el rincón (${[col, ext, ell].map((f) => f && `${f.x},${f.y} ${f.rotation}°${f.mirror ? ' reflejado' : ''}`).join(' · ')})`,
+  );
+  await page.waitForTimeout(150);
+  await shot('esquina-cocina');
+  await page.getByRole('button', { name: '3D', exact: true }).click();
+  await page.locator('.l3d-layer[data-ready="1"]').waitFor({ timeout: 20000 });
+  await page.waitForTimeout(400);
+  await shot('esquina-cocina-3d');
+  await page.getByRole('button', { name: '2D', exact: true }).click();
+
+  {
+    // Chimeneas: la de doble cara se centra en el tabique entre las dos estancias de la derecha.
+    const RF = await state(() => {
+      const { useEditor, detectRooms } = window.__reformas;
+      const box = (r) => {
+        const xs = r.inner.map((p) => p.x);
+        const ys = r.inner.map((p) => p.y);
+        return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+      };
+      const rooms = detectRooms(useEditor.getState().doc.plan).rooms.sort((a, b) => b.area - a.area);
+      return { top: box(rooms[1]), low: box(rooms[2]) };
+    });
+    const axisY = (RF.top.y1 + RF.low.y0) / 2;
+    await page.keyboard.press('f');
+    await page.keyboard.press('m');
+    await page.getByLabel('Buscar muebles').fill('chimenea');
+    check((await page.locator('.fu-card .fu-name').allTextContents()).length === 5, 'el catálogo trae cinco chimeneas, dos de doble cara');
+    await shot('chimeneas-catalogo');
+    await page.getByRole('button', { name: /^Chimenea de doble cara/ }).click();
+    await clickWorld({ x: RF.top.x0 + 90, y: axisY + 14 });
+    await page.getByRole('button', { name: /^Chimenea de obra/ }).click();
+    await clickWorld({ x: RF.top.x0 + 250, y: RF.top.y0 + 33 });
+    await page.getByRole('button', { name: /^Chimenea suspendida/ }).click();
+    await clickWorld({ x: RF.top.x0 + 110, y: RF.top.y0 + 130 });
+    await page.getByLabel('Buscar muebles').fill('estufa');
+    await page.getByRole('button', { name: /^Estufa de leña/ }).click();
+    await clickWorld({ x: RF.top.x1 - 50, y: RF.top.y0 + 28 });
+    await page.getByLabel('Buscar muebles').fill('doble seno');
+    await page.getByRole('button', { name: /^Lavabo de doble seno/ }).click();
+    await clickWorld({ x: RF.low.x1 - 28, y: RF.low.y0 + 85 });
+    await page.keyboard.press('Escape');
+    const placed = Object.fromEntries(
+      (await state(() => Object.values(window.__reformas.useEditor.getState().doc.plan.furniture))).map((f) => [f.type, f]),
+    );
+    const dbl = placed['chimenea-doble'];
+    check(
+      dbl && Math.abs(dbl.y - axisY) < 0.2 && Math.abs(dbl.x - (RF.top.x0 + 90)) < 0.6 && dbl.rotation % 180 === 0,
+      `la chimenea de doble cara se centra en el tabique (${dbl && `${dbl.x},${dbl.y} ${dbl.rotation}°`}; eje en y = ${axisY})`,
+    );
+    const obra = placed['chimenea-obra'];
+    const sink2 = placed['lavabo-doble'];
+    check(
+      obra && Math.abs(obra.y - (RF.top.y0 + 30)) < 0.2 && obra.rotation === 0 && placed['estufa-lena'] && placed['chimenea-suspendida'] &&
+        sink2 && Math.abs(sink2.x - (RF.low.x1 - 25)) < 0.2,
+      `coloca la chimenea de obra, la estufa, la suspendida y el lavabo doble (${['chimenea-obra', 'estufa-lena', 'chimenea-suspendida', 'lavabo-doble'].map((t) => placed[t] && `${placed[t].x},${placed[t].y} ${placed[t].rotation}°`).join(' · ')})`,
+    );
+    // Va dentro del tabique a propósito: no sale en los avisos.
+    await page.keyboard.press('a');
+    const notes = await page.getByRole('region', { name: 'Comprobaciones' }).innerText();
+    check(!/Chimenea de doble cara/.test(notes), 'la chimenea de doble cara no sale en los avisos de muebles dentro de un muro');
+    await page.getByRole('region', { name: 'Comprobaciones' }).getByRole('button', { name: 'Cerrar' }).click();
+    await page.waitForTimeout(150);
+    await shot('chimeneas');
+    await page.getByRole('button', { name: '3D', exact: true }).click();
+    await page.locator('.l3d-layer[data-ready="1"]').waitFor({ timeout: 20000 });
+    await page.waitForTimeout(400);
+    await shot('chimeneas-3d');
+    // De cerca: la de doble cara se ve de lado a lado por el hueco que abre en el tabique.
+    const cv = await page.locator('.v3d-canvas').boundingBox();
+    await page.mouse.move(680, 395);
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(cv.x + cv.width / 2, cv.y + cv.height / 2, { steps: 10 });
+    await page.mouse.up({ button: 'right' });
+    for (let i = 0; i < 5; i++) {
+      await page.mouse.wheel(0, -240);
+      await page.waitForTimeout(120);
+    }
+    await page.waitForTimeout(600);
+    await shot('chimenea-doble-3d');
+    await page.getByRole('button', { name: '2D', exact: true }).click();
+  }
+
+  // Sillas metidas bajo la mesa: el tablero tapa el asiento (sin imán, con Mayús).
+  {
+    const tx = corners.x0 + 170;
+    const ty = corners.y0 + 230;
+    const shiftClick = async (p) => {
+      await page.keyboard.down('Shift');
+      await clickWorld(p);
+      await page.keyboard.up('Shift');
+    };
+    await page.keyboard.press('m');
+    await page.getByLabel('Buscar muebles').fill('mesa de comedor');
+    await page.getByRole('button', { name: /^Mesa de comedor/ }).click();
+    await shiftClick({ x: tx, y: ty });
+    await page.getByLabel('Buscar muebles').fill('silla');
+    await page.getByRole('button', { name: /^Silla 45/ }).click();
+    // Abajo, de cara a la mesa (girada 180°), y arriba, con el respaldo hacia fuera.
+    await page.keyboard.press('g');
+    await page.keyboard.press('g');
+    await shiftClick({ x: tx - 40, y: ty + 45 + 10 });
+    await page.keyboard.press('g');
+    await page.keyboard.press('g');
+    await shiftClick({ x: tx + 40, y: ty - 45 - 10 });
+    await page.keyboard.press('Escape');
+    const order = await page.locator('.furniture g[data-furniture]').evaluateAll((gs) => gs.map((g) => g.getAttribute('data-furniture')));
+    const all = await state(() => Object.values(window.__reformas.useEditor.getState().doc.plan.furniture));
+    const table = all.find((m) => m.type === 'mesa-comedor');
+    const chairs = all.filter((m) => m.type === 'silla');
+    check(
+      table && chairs.length === 2 && chairs.every((c) => order.indexOf(c.id) < order.indexOf(table.id)),
+      `la mesa se dibuja encima de las sillas que se meten debajo (giros ${chairs.map((c) => c.rotation).join(' y ')})`,
+    );
+    await page.waitForTimeout(150);
+    await shot('sillas-bajo-mesa');
+  }
 
   // ---------------------------------------------------------------------------
   // Fase 6: aplicación instalable y sin conexión.

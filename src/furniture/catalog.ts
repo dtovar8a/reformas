@@ -10,7 +10,8 @@ export type Fill = 'paper' | 'none' | 'dark' | 'glass';
 export type Prim =
   | { k: 'rect'; x: number; y: number; w: number; h: number; r?: number; fill?: Fill; dash?: boolean }
   | { k: 'line'; x1: number; y1: number; x2: number; y2: number; dash?: boolean }
-  | { k: 'ellipse'; cx: number; cy: number; rx: number; ry: number; fill?: Fill; dash?: boolean };
+  | { k: 'ellipse'; cx: number; cy: number; rx: number; ry: number; fill?: Fill; dash?: boolean }
+  | { k: 'poly'; pts: [number, number][]; fill?: Fill; dash?: boolean };
 
 export type Mat = 'furn' | 'dark' | 'glass';
 
@@ -40,6 +41,22 @@ export interface CatalogItem {
   h: number;
   /** Altura a la que se cuelga (muebles altos, campana). */
   z0?: number;
+  /**
+   * Mueble de rincón en L, con un brazo en la trasera y otro en el costado izquierdo: al encajarlo en
+   * una esquina con la pared a la derecha se refleja solo.
+   */
+  corner?: true;
+  /**
+   * Se pone atravesando un muro o una separación, con una cara a cada lado (chimeneas de doble cara):
+   * el imán lo centra en el muro, no avisa de que se mete en él ni de que ocupa un paso, y en 3D quita el
+   * muro en su ancho y su alto (su cuerpo ocupa ese trozo y el hogar se ve de lado a lado).
+   */
+  through?: true;
+  /**
+   * Altura de lo que se mete debajo de otros muebles, para decidir qué tapa a qué en el plano: el asiento
+   * de una silla, que queda bajo el tablero de la mesa aunque el respaldo sea más alto. Sin ella, el alto.
+   */
+  top?(h: number): number;
   plan(w: number, d: number): Prim[];
   body(w: number, d: number, h: number): Part[];
 }
@@ -66,6 +83,87 @@ const legs = (w: number, d: number, h: number, s = 5, inset = 3): Part[] => [
 
 /** Mesa de patas: tablero de 4 cm. */
 const tableBody = (w: number, d: number, h: number): Part[] => [box(0, 0, w, d, h - 4, 4), ...legs(w, d, h - 4, 6, 4)];
+
+/** Alturas de las baldas de una estantería de `h` cm, una cada `gap` cm más o menos (suelo y techo incluidos). */
+const shelfLevels = (h: number, gap = 38): number[] => {
+  const n = Math.max(2, Math.round(h / gap));
+  return Array.from({ length: n + 1 }, (_, i) => Math.min(h - 2, (h / n) * i));
+};
+
+/** Estantería abierta: costados, trasera y baldas. */
+const shelving = (gap = 38) => ({
+  plan: (w: number, d: number): Prim[] => [rect(0, 0, w, d), rect(2, 2, w - 4, d - 4, { fill: 'none' })],
+  body(w: number, d: number, h: number): Part[] {
+    const out: Part[] = [box(0, 0, 2, d, 0, h), box(w - 2, 0, 2, d, 0, h), box(0, 0, w, 1.5, 0, h)];
+    for (const z of shelfLevels(h, gap)) out.push(box(2, 0, w - 4, d, z, 2));
+    return out;
+  },
+});
+
+/**
+ * Mueble de rincón en L: un brazo a lo largo de la trasera y otro por el costado izquierdo, los dos de
+ * `arm` cm de fondo (sin pasar de las medidas del mueble). `doors` dibuja el frente de las puertas;
+ * `shelves` lo hace estantería abierta, con baldas en L.
+ */
+const cornerUnit = (arm: number, kind: 'doors' | 'plain' | 'shelves') => {
+  const a = (w: number, d: number) => Math.max(10, Math.min(arm, w - 10, d - 10));
+  const ell = (w: number, d: number, t: number, i = 0): [number, number][] => [[i, i], [w - i, i], [w - i, t - i], [t - i, t - i], [t - i, d - i], [i, d - i]];
+  return {
+    corner: true as const,
+    plan(w: number, d: number): Prim[] {
+      const t = a(w, d);
+      // El alto de esquina, como el mueble alto: en discontinuo y sin tapar lo de debajo.
+      const out: Prim[] = [{ k: 'poly', pts: ell(w, d, t), ...(kind === 'plain' ? { fill: 'none' as const, dash: true } : {}) }];
+      if (kind === 'doors') out.push(line(w, t - 3, t - 3, t - 3), line(t - 3, t - 3, t - 3, d), line(0, 0, t - 3, t - 3, true));
+      if (kind === 'shelves') out.push({ k: 'poly', pts: ell(w, d, t, 2), fill: 'none' });
+      return out;
+    },
+    body(w: number, d: number, h: number): Part[] {
+      const t = a(w, d);
+      if (kind !== 'shelves') return [box(0, 0, w, t, 0, h), box(0, t, t, d - t, 0, h)];
+      // Traseras en las dos paredes, costados en los extremos de los brazos y baldas en L.
+      const out: Part[] = [box(0, 0, w, 1.5, 0, h), box(0, 1.5, 1.5, d - 1.5, 0, h), box(w - 2, 0, 2, t, 0, h), box(0, d - 2, t, 2, 0, h)];
+      for (const z of shelfLevels(h)) out.push(box(1.5, 1.5, w - 3.5, t - 1.5, z, 2), box(1.5, t, t - 1.5, d - t - 2, z, 2));
+      return out;
+    },
+  };
+};
+
+/**
+ * Chimenea de doble cara: bancada, hogar de cristal que se ve de cara a cara con las brasas dentro y
+ * campana encima. `base` y `fire` son la altura de la bancada y del hogar en partes del alto.
+ */
+const doubleSided = (base: number, fire: number) => ({
+  through: true as const,
+  plan: (w: number, d: number): Prim[] => [rect(0, 0, w, d), rect(w * 0.15, 0, w * 0.7, d, { fill: 'glass' }), rect(w * 0.2, d * 0.35, w * 0.6, d * 0.3, { fill: 'dark', r: 2 })],
+  body(w: number, d: number, h: number): Part[] {
+    const z = Math.min(45, h * base);
+    const fh = Math.min(55, h * fire);
+    const m = w * 0.15;
+    return [
+      box(0, 0, w, d, 0, z),
+      box(0, 0, m, d, z, fh),
+      box(w - m, 0, m, d, z, fh),
+      box(m, 0, w - 2 * m, d, z, fh, 'glass'),
+      box(m + 4, d * 0.3, w - 2 * m - 8, d * 0.4, z, 5, 'dark'),
+      box(0, 0, w, d, z + fh, h - z - fh),
+    ];
+  },
+});
+
+/** Columna de despensa: una puerta, o dos desde 80 cm de ancho, con su tirador. */
+const pantryColumn = {
+  plan(w: number, d: number): Prim[] {
+    const out: Prim[] = [rect(0, 0, w, d), line(0, d - 3, w, d - 3), line(0, 0, w, d - 3, true), line(w, 0, 0, d - 3, true)];
+    if (w >= 80) out.push(line(w / 2, d - 3, w / 2, d));
+    return out;
+  },
+  body(w: number, d: number, h: number): Part[] {
+    const z = Math.min(95, h * 0.45);
+    const bar = (x: number) => box(x, d - 0.5, 1.5, 1.5, z, Math.min(40, h * 0.2), 'dark');
+    return [box(0, 0, w, d, 0, h), ...(w >= 80 ? [bar(w / 2 - 5), bar(w / 2 + 3.5)] : [bar(w - 6)])];
+  },
+};
 
 /** Mueble de caja sencillo con una línea en el frente (cajones, puertas). */
 const cabinet = (front = true) => ({
@@ -200,12 +298,98 @@ export const CATALOG: CatalogItem[] = [
     w: 100,
     d: 35,
     h: 200,
-    plan: (w, d) => [rect(0, 0, w, d), rect(2, 2, w - 4, d - 4, { fill: 'none' })],
-    body: (w, d, h) => {
-      const out: Part[] = [box(0, 0, 2, d, 0, h), box(w - 2, 0, 2, d, 0, h), box(0, 0, w, 1.5, 0, h)];
-      const n = Math.max(2, Math.round(h / 38));
-      for (let i = 0; i <= n; i++) out.push(box(2, 0, w - 4, d, Math.min(h - 2, (h / n) * i), 2));
-      return out;
+    ...shelving(),
+  },
+
+  // Chimeneas (llegan al techo: 260 cm, la altura de los muros nuevos)
+  {
+    id: 'chimenea-obra',
+    name: 'Chimenea de obra',
+    cat: 'salon',
+    w: 140,
+    d: 60,
+    h: 260,
+    // Solera de piedra delante, jambas, boca del hogar con la leña, repisa y campana hasta el techo.
+    plan(w, d) {
+      const dm = d - 12;
+      const jw = w * 0.22;
+      const fb = dm * 0.35;
+      return [
+        rect(0, 0, w, d),
+        { k: 'poly', pts: [[0, 0], [w, 0], [w, dm], [w - jw, dm], [w - jw, fb], [jw, fb], [jw, dm], [0, dm]] },
+        rect(jw + 4, fb + 3, w - 2 * jw - 8, (dm - fb) * 0.5, { fill: 'dark', r: 2 }),
+      ];
+    },
+    body(w, d, h) {
+      const dm = d - 12;
+      const jw = w * 0.22;
+      const fb = dm * 0.35;
+      const zt = Math.min(115, h * 0.45);
+      const oh = (zt - 6) * 0.72;
+      return [
+        box(0, 0, w, d, 0, 6),
+        box(0, 0, jw, dm, 6, zt - 6),
+        box(w - jw, 0, jw, dm, 6, zt - 6),
+        box(jw, 0, w - 2 * jw, fb, 6, zt - 6),
+        box(jw, fb, w - 2 * jw, dm - fb, 6 + oh, zt - 6 - oh),
+        box(jw, fb - 0.5, w - 2 * jw, 1, 6, oh, 'dark'),
+        box(jw + 6, fb + 4, w - 2 * jw - 12, (dm - fb) * 0.45, 6, 8, 'dark'),
+        box(0, 0, w, Math.min(d, dm + 5), zt, 6),
+        box(w * 0.14, 0, w * 0.72, dm * 0.8, zt + 6, h - zt - 6),
+      ];
+    },
+  },
+  {
+    id: 'chimenea-empotrada',
+    name: 'Chimenea empotrada de cristal',
+    cat: 'salon',
+    w: 120,
+    d: 50,
+    h: 260,
+    // Frente de pladur hasta el techo con el hogar de cristal.
+    plan: (w, d) => [rect(0, 0, w, d), rect(w * 0.15, d - 5, w * 0.7, 3, { fill: 'glass' })],
+    body: (w, d, h) => [box(0, 0, w, d, 0, h), box(w * 0.15, d - 0.5, w * 0.7, 1.5, Math.min(45, h * 0.2), Math.min(55, h * 0.25), 'dark')],
+  },
+  { id: 'chimenea-doble', name: 'Chimenea de doble cara', cat: 'salon', w: 120, d: 60, h: 260, ...doubleSided(0.2, 0.25) },
+  { id: 'bioetanol-doble', name: 'Chimenea de bioetanol de doble cara', cat: 'salon', w: 150, d: 40, h: 110, ...doubleSided(0.45, 0.35) },
+  {
+    id: 'estufa-lena',
+    name: 'Estufa de leña',
+    cat: 'salon',
+    w: 55,
+    d: 50,
+    h: 260,
+    plan: (w, d) => [rect(0, 0, w, d, { r: 4 }), rect(w * 0.18, d - 4, w * 0.64, 3, { fill: 'glass' }), circle(w / 2, d * 0.35, lim(w, d) * 0.13)],
+    body(w, d, h) {
+      const zs = Math.min(100, h * 0.4);
+      const r = lim(w, d) * 0.13;
+      return [
+        ...legs(w, d, 10, 4, 3),
+        box(0, 0, w, d, 10, zs - 10),
+        box(w * 0.18, d - 0.5, w * 0.64, 1.5, 10 + (zs - 10) * 0.25, (zs - 10) * 0.5, 'dark'),
+        cyl(w / 2, d * 0.35, r, r, zs, h - zs, 'dark'),
+      ];
+    },
+  },
+  {
+    id: 'chimenea-suspendida',
+    name: 'Chimenea suspendida central',
+    cat: 'salon',
+    w: 80,
+    d: 80,
+    h: 260,
+    // Placa en el suelo, cuenco con la boca abierta, campana y tubo hasta el techo.
+    plan: (w, d) => [ellipse(w / 2, d / 2, w / 2, d / 2), ellipse(w / 2, d / 2, w * 0.4, d * 0.4, { fill: 'none', dash: true }), circle(w / 2, d / 2, 9)],
+    body(w, d, h) {
+      const z = Math.min(70, h * 0.3);
+      const fh = Math.min(70, h * 0.3);
+      return [
+        cyl(w / 2, d / 2, w / 2, d / 2, 0, 2),
+        cyl(w / 2, d / 2, w / 2, d / 2, z, fh * 0.35),
+        cyl(w / 2, d / 2, w * 0.4, d * 0.4, z + fh * 0.35, fh * 0.4, 'dark'),
+        cyl(w / 2, d / 2, w / 2, d / 2, z + fh * 0.75, fh * 0.25),
+        cyl(w / 2, d / 2, 9, 9, z + fh, h - z - fh, 'dark'),
+      ];
     },
   },
   {
@@ -249,6 +433,7 @@ export const CATALOG: CatalogItem[] = [
     w: 45,
     d: 50,
     h: 85,
+    top: (h) => lim(45, h),
     plan: (w, d) => [rect(0, 8, w, d - 8, { r: 3 }), rect(0, 0, w, 7, { r: 2 })],
     body: (w, d, h) => [box(0, 6, w, d - 6, 0, lim(45, h)), box(0, 0, w, 6, 0, h)],
   },
@@ -305,6 +490,7 @@ export const CATALOG: CatalogItem[] = [
 
   // Cocina
   { id: 'mueble-bajo', name: 'Mueble bajo', cat: 'cocina', w: 60, d: 60, h: 90, ...cabinet() },
+  { id: 'esquina-baja', name: 'Mueble bajo de esquina', cat: 'cocina', w: 90, d: 90, h: 90, ...cornerUnit(60, 'doors') },
   {
     id: 'fregadero',
     name: 'Fregadero',
@@ -348,6 +534,22 @@ export const CATALOG: CatalogItem[] = [
     plan: (w, d) => [rect(0, 0, w, d), line(0, 0, w, d), line(w, 0, 0, d)],
     body: (w, d, h) => [box(0, 0, w, d, 0, h), box(w * 0.1, d - 0.5, w * 0.8, 1.5, 85, 55, 'dark')],
   },
+
+  // Despensa
+  { id: 'columna-despensa', name: 'Columna despensa', cat: 'cocina', w: 60, d: 60, h: 220, ...pantryColumn },
+  {
+    id: 'despensa-extraible',
+    name: 'Despensa extraíble',
+    cat: 'cocina',
+    w: 30,
+    d: 60,
+    h: 220,
+    // La flecha dice hacia dónde sale.
+    plan: (w, d) => [rect(0, 0, w, d), line(0, d - 3, w, d - 3), line(w / 2, 5, w / 2, d - 5), line(w / 2 - 4, d - 11, w / 2, d - 5), line(w / 2 + 4, d - 11, w / 2, d - 5)],
+    body: (w, d, h) => [box(0, 0, w, d, 0, h), box(w * 0.25, d - 0.5, w * 0.5, 1.5, h - 20, 2, 'dark')],
+  },
+  { id: 'estanteria-despensa', name: 'Estantería de despensa', cat: 'cocina', w: 100, d: 40, h: 200, ...shelving(35) },
+  { id: 'esquina-despensa', name: 'Estantería de despensa en esquina', cat: 'cocina', w: 120, d: 120, h: 200, ...cornerUnit(40, 'shelves') },
   {
     id: 'lavavajillas',
     name: 'Lavavajillas',
@@ -369,6 +571,7 @@ export const CATALOG: CatalogItem[] = [
     plan: (w, d) => [rect(0, 0, w, d, { fill: 'none', dash: true })],
     body: (w, d, h) => [box(0, 0, w, d, 0, h)],
   },
+  { id: 'esquina-alta', name: 'Mueble alto de esquina', cat: 'cocina', w: 65, d: 65, h: 70, z0: 150, ...cornerUnit(35, 'plain') },
   {
     id: 'campana',
     name: 'Campana',
@@ -433,6 +636,17 @@ export const CATALOG: CatalogItem[] = [
     body: (w, d, h) => [box(0, 0, w, d, 0, h), cyl(w / 2, d * 0.15, 1.5, 1.5, h, 22)],
   },
   {
+    id: 'lavabo-doble',
+    name: 'Lavabo de doble seno con mueble',
+    cat: 'bano',
+    w: 140,
+    d: 50,
+    h: 85,
+    // Un seno y un grifo en cada mitad.
+    plan: (w, d) => [rect(0, 0, w, d, { r: 2 }), ...[0.25, 0.75].flatMap((k) => [ellipse(w * k, d * 0.55, w * 0.16, d * 0.3), circle(w * k, d * 0.15, 2)])],
+    body: (w, d, h) => [box(0, 0, w, d, 0, h), ...[0.25, 0.75].map((k) => cyl(w * k, d * 0.15, 1.5, 1.5, h, 22))],
+  },
+  {
     id: 'ducha',
     name: 'Plato de ducha',
     cat: 'bano',
@@ -481,6 +695,7 @@ export const CATALOG: CatalogItem[] = [
     w: 60,
     d: 60,
     h: 100,
+    top: (h) => lim(50, h),
     plan: (w, d) => [ellipse(w / 2, d / 2 + 4, w * 0.38, d * 0.36), rect(w * 0.2, 0, w * 0.6, 9, { r: 4 })],
     body: (w, d, h) => [
       cyl(w / 2, d / 2, w * 0.45, d * 0.45, 0, 4, 'dark'),
@@ -524,6 +739,17 @@ export const CATALOG: CatalogItem[] = [
     body: (w, d, h) => [box(0, 0, w, d, 0, h)],
   },
 ];
+
+/** Altura de lo que se ve desde arriba de un mueble colocado (ver `top`). */
+export const seenTop = (f: { type: string; height: number; elevation: number }): number => f.elevation + (catalogItem(f.type).top?.(f.height) ?? f.height);
+
+/**
+ * Orden para dibujar los muebles en el plano: lo más bajo primero, para que lo más alto lo tape (la
+ * alfombra bajo la mesa, el asiento de la silla bajo el tablero). A la misma altura, los grandes debajo.
+ */
+export function planOrder<T extends { type: string; height: number; elevation: number; width: number; depth: number }>(list: T[]): T[] {
+  return [...list].sort((a, b) => seenTop(a) - seenTop(b) || b.width * b.depth - a.width * a.depth);
+}
 
 const BY_ID = new Map(CATALOG.map((i) => [i.id, i]));
 

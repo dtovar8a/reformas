@@ -27,6 +27,7 @@ import {
 import { newId } from '../model/ids';
 import { addFurniture, furnitureAt, moveFurniture, normDeg, rotateFurniture, snapFurniture } from '../model/furniture';
 import { FurnitureHighlight, FurnitureLayer, FurnitureSymbol, rotateHandle } from './FurnitureLayer';
+import { catalogItem } from '../furniture/catalog';
 import { isTyping } from '../ui/keys';
 import { DetectionLayer } from './DetectionLayer';
 import { detectedAt } from '../import/detect/apply';
@@ -78,7 +79,7 @@ type Hover =
   | null;
 
 /** Vista previa del mueble que se va a colocar. */
-type Ghost = Pick<Furniture, 'x' | 'y' | 'rotation'>;
+type Ghost = Pick<Furniture, 'x' | 'y' | 'rotation'> & { mirror?: boolean };
 
 /** Pide al panel de propiedades que ponga el foco en el nombre de la estancia. */
 export const FOCUS_ROOM_NAME = 'reformas:nombre-estancia';
@@ -274,8 +275,10 @@ export function Canvas() {
     if (!t) return null;
     const cand = { x: world.x, y: world.y, rotation: ghostRot.current, width: t.width, depth: t.depth };
     if (shift) return { x: Math.round(world.x), y: Math.round(world.y), rotation: ghostRot.current };
-    const sn = snapFurniture(s.doc.plan, cand, { tol: furnitureTol() * 2, backToWall: true });
-    return { x: sn.x, y: sn.y, rotation: sn.rotation };
+    const sn = snapFurniture(s.doc.plan, cand, { tol: furnitureTol() * 2, backToWall: true, center: !!catalogItem(t.type).through });
+    // Un mueble de rincón se refleja solo para que su brazo vaya por la pared de la esquina.
+    const mirror = catalogItem(t.type).corner && sn.corner ? sn.corner === 'right' : undefined;
+    return { x: sn.x, y: sn.y, rotation: sn.rotation, ...(mirror !== undefined ? { mirror } : {}) };
   };
 
   const hitTest = (world: Vec, rooms = true): Hover => {
@@ -645,8 +648,9 @@ export function Canvas() {
           const f = base.furniture[it.id];
           const o = it.origins[it.id];
           const cand = { ...f, x: o.x + d.x, y: o.y + d.y };
-          const sn = e.shiftKey ? { x: Math.round(cand.x), y: Math.round(cand.y), rotation: f.rotation } : snapFurniture(base, cand, { tol: furnitureTol(), exclude: new Set([f.id]) });
-          s.livePlan((p) => ({ ...p, furniture: { ...p.furniture, [f.id]: { ...f, x: sn.x, y: sn.y, rotation: sn.rotation } } }));
+          const sn = e.shiftKey ? { x: Math.round(cand.x), y: Math.round(cand.y), rotation: f.rotation } : snapFurniture(base, cand, { tol: furnitureTol(), exclude: new Set([f.id]), center: !!catalogItem(f.type).through });
+          const mirror = 'corner' in sn && sn.corner && catalogItem(f.type).corner ? sn.corner === 'right' : f.mirror;
+          s.livePlan((p) => ({ ...p, furniture: { ...p.furniture, [f.id]: { ...f, x: sn.x, y: sn.y, rotation: sn.rotation, mirror } } }));
         } else {
           s.livePlan((p) => moveFurniture(p, it.origins, { x: Math.round(d.x), y: Math.round(d.y) }));
         }

@@ -199,7 +199,16 @@ function furnitureShape(f: Plan['furniture'][string], shrink = 1.5): Vec[] {
 }
 
 /** `nameOf` da el nombre de catálogo de un tipo de mueble (el modelo no carga el catálogo). */
-export function runChecks(plan: Plan, rules: CheckRules = DEFAULT_RULES, nameOf: (type: string) => string = () => 'Un mueble'): Issue[] {
+/**
+ * Avisos del plano. `nameOf` da el nombre de un tipo de mueble; `inWall` dice si un tipo va a propósito
+ * dentro de un muro o en un paso (chimeneas de doble cara).
+ */
+export function runChecks(
+  plan: Plan,
+  rules: CheckRules = DEFAULT_RULES,
+  nameOf: (type: string) => string = () => 'Un mueble',
+  inWall: (type: string) => boolean = () => false,
+): Issue[] {
   const out: Issue[] = [];
   const { rooms } = detectRooms(plan);
   const light = lightByRoom(plan, rooms);
@@ -291,7 +300,7 @@ export function runChecks(plan: Plan, rules: CheckRules = DEFAULT_RULES, nameOf:
       if (!DOOR_KINDS.includes(o.kind)) continue;
       const zones = doorClearance(plan, o);
       for (const f of furniture) {
-        if (f.elevation >= o.head) continue;
+        if (f.elevation >= o.head || (o.kind === 'paso' && inWall(f.type))) continue;
         const shape = furnitureShape(f);
         if (zones.some((z) => convexOverlap(z, shape))) {
           out.push({
@@ -309,6 +318,7 @@ export function runChecks(plan: Plan, rules: CheckRules = DEFAULT_RULES, nameOf:
     // Muebles que atraviesan un muro (los huecos no cuentan: ya avisa lo de las puertas).
     const segs = solidSegments(plan);
     for (const f of furniture) {
+      if (inWall(f.type)) continue;
       const shape = furnitureShape(f, 2);
       const hit = segs.some((g) => {
         const u = norm(sub(g.b, g.a));

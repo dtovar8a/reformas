@@ -9,10 +9,11 @@ import { Dialog } from '../ui/Dialog';
 import { NumberField } from '../ui/NumberField';
 
 const nameOf = (type: string) => catalogItem(type).name;
+const inWall = (type: string) => !!catalogItem(type).through;
 
 /** Avisos del plano con las reglas del usuario, solo si se están mirando. */
 export function useIssues(on: boolean, plan: Plan, rules: CheckRules): Issue[] {
-  return useMemo(() => (on ? runChecks(plan, rules, nameOf) : []), [on, plan, rules]);
+  return useMemo(() => (on ? runChecks(plan, rules, nameOf, inWall) : []), [on, plan, rules]);
 }
 
 export function ChecksLayer({ issues, px }: { issues: Issue[]; px: number }) {

@@ -57,6 +57,21 @@ describe('comprobaciones', () => {
     expect(kinds(p, { ...DEFAULT_RULES, lightPct: 15, livingMin: 10 })).toEqual(['ventana:aviso', 'luz:nota']);
   });
 
+  it('no avisa de las chimeneas de doble cara metidas en un muro o en un paso', () => {
+    let { plan: p, tab } = flat();
+    const fire = (q: Plan) => runChecks(q, DEFAULT_RULES, () => 'Chimenea', (t) => t === 'chimenea-doble').filter((i) => i.kind.startsWith('mueble'));
+    const plain = (q: Plan) => runChecks(q).filter((i) => i.kind.startsWith('mueble')).map((i) => i.kind);
+    // Centrada en el tabique de x = 300.
+    [p] = addFurniture(p, { type: 'chimenea-doble', x: 300, y: 100, width: 120, depth: 60, height: 260, rotation: 90 });
+    expect(plain(p)).toEqual(['mueble-muro']);
+    expect(fire(p)).toEqual([]);
+    // En un paso abierto en el tabique.
+    [p] = addOpening(p, { wallId: tab, kind: 'paso', offset: 300, width: 120 });
+    [p] = addFurniture(p, { type: 'chimenea-doble', x: 300, y: 300, width: 120, depth: 60, height: 260, rotation: 90 });
+    expect(plain(p)).toContain('mueble-puerta');
+    expect(fire(p)).toEqual([]);
+  });
+
   it('puertas estrechas, muebles en el barrido de la hoja y dentro de los muros', () => {
     let { plan: p, tab } = flat();
     let door: string;

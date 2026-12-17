@@ -20,6 +20,28 @@ function room() {
 }
 
 describe('buildModel', () => {
+  it('la chimenea de doble cara quita el muro en que se centra en su ancho y su alto', () => {
+    const { plan, wallIds } = room();
+    const topWall = (p: typeof plan) => buildModel(p, { cut: null }).walls.filter((w) => w.wallId === wallIds[0]);
+    const at = (parts: ReturnType<typeof topWall>, x: number, z: number) => parts.some((w) => Math.abs(x - w.c.x) <= w.length / 2 && z > w.z0 && z < w.z1);
+    // En el muro de arriba (y = 0), centrada en x = 200 y hasta el techo: sin muro de 140 a 260.
+    const [p] = addFurniture(plan, { type: 'chimenea-doble', x: 200, y: 0, width: 120, depth: 60, height: 260, rotation: 0 });
+    const full = topWall(p);
+    expect(full).toHaveLength(2);
+    expect([70, 200].some((z) => at(full, 200, z))).toBe(false);
+    expect(at(full, 145, 70)).toBe(false);
+    expect(at(full, 135, 70)).toBe(true);
+    expect(at(full, 265, 70)).toBe(true);
+    // La de bioetanol, de 110 de alto, deja el muro por encima.
+    const [q] = addFurniture(plan, { type: 'bioetanol-doble', x: 200, y: 0, width: 150, depth: 40, height: 110, rotation: 0 });
+    const low = topWall(q);
+    expect(at(low, 200, 70)).toBe(false);
+    expect(at(low, 200, 200)).toBe(true);
+    // Apoyada contra el muro (sin centrar), no lo abre.
+    const [r] = addFurniture(plan, { type: 'chimenea-doble', x: 200, y: 35, width: 120, depth: 60, height: 260, rotation: 0 });
+    expect(topWall(r)).toHaveLength(1);
+  });
+
   it('un muro sin huecos es un solo prisma de su altura', () => {
     const m = buildModel(room().plan, { cut: null });
     expect(m.walls).toHaveLength(4);
