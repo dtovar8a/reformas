@@ -441,6 +441,149 @@ try {
   await page.waitForTimeout(1000);
   await shot('3d-oscuro-obras');
 
+  // ---------------------------------------------------------------------------
+  // Fase 4: muebles
+  await page.evaluate(() => delete document.documentElement.dataset.theme);
+  await page.keyboard.press('2');
+  await page.locator('.canvas').waitFor();
+  await page.keyboard.press('o');
+  await page.keyboard.press('m');
+  check((await page.getByRole('tab', { name: 'Muebles' }).getAttribute('aria-selected')) === 'true', 'la tecla M abre el catálogo de muebles');
+  const nCards = await page.locator('.fu-card').count();
+  check(nCards >= 35, `el catálogo trae ${nCards} muebles`);
+  const furn = () => state(() => Object.values(window.__reformas.useEditor.getState().doc.plan.furniture));
+  const selFurn = () =>
+    state(() => {
+      const s = window.__reformas.useEditor.getState();
+      return s.selection.furniture.map((id) => s.doc.plan.furniture[id]);
+    });
+  /** Grosor del muro que pasa por el punto dado (horizontal o vertical). */
+  const wallAt = (p) =>
+    page.evaluate((p) => {
+      const pl = window.__reformas.useEditor.getState().doc.plan;
+      const w = Object.values(pl.walls).find((w) => {
+        const a = pl.nodes[w.a];
+        const b = pl.nodes[w.b];
+        const l = Math.hypot(b.x - a.x, b.y - a.y);
+        const t = ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / (l * l);
+        const d = Math.abs((p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x)) / l;
+        return t >= 0 && t <= 1 && d < 1 && w.kind !== 'separacion';
+      });
+      return w ? w.thickness : null;
+    }, p);
+
+  // Cama contra la pared de abajo: se pega a ella con el cabecero detrás.
+  await page.getByLabel('Buscar muebles').fill('matrimonio');
+  await page.getByRole('button', { name: /Cama de matrimonio/ }).click();
+  const tB = await wallAt({ x: 540, y: P.d.y });
+  const bedY = P.d.y - tB / 2 - 100;
+  await clickWorld({ x: 540, y: bedY - 7 });
+  let F = await furn();
+  check(F.length === 1 && Math.abs(F[0].y - bedY) < 0.2 && F[0].rotation === 180, `coloca la cama pegada a la pared (giro ${F[0]?.rotation}°)`);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('v');
+
+  // Arrastrarla a lo largo de la pared: sigue pegada.
+  await clickWorld({ x: 540, y: bedY });
+  const b0 = await toPage({ x: 540, y: bedY });
+  const b1 = await toPage({ x: 620, y: bedY - 9 });
+  await page.mouse.move(b0.x, b0.y);
+  await page.mouse.down();
+  await page.mouse.move((b0.x + b1.x) / 2, (b0.y + b1.y) / 2, { steps: 4 });
+  await page.mouse.move(b1.x, b1.y, { steps: 4 });
+  await page.mouse.up();
+  F = await furn();
+  check(Math.abs(F[0].x - 620) < 1.5 && Math.abs(F[0].y - bedY) < 0.2, 'al arrastrarla se desliza por la pared sin despegarse');
+  await page.keyboard.press('g');
+  check((await furn())[0].rotation === 270, 'G gira el mueble 90°');
+  await page.keyboard.press('Control+z');
+  check((await furn())[0].rotation === 180, 'deshacer deshace el giro');
+
+  // Medidas desde el panel, duplicar y borrar.
+  await page.getByRole('tab', { name: 'Selección' }).click();
+  await page.getByLabel('Ancho').fill('160');
+  await page.getByLabel('Ancho').press('Enter');
+  check((await furn())[0].width === 160, 'cambia el ancho de la cama a 160 cm');
+  await page.keyboard.press('Control+d');
+  F = await furn();
+  const copy = (await selFurn())[0];
+  check(F.length === 2 && copy && Math.abs(copy.x - F.find((f) => f.id !== copy.id).x - 20) < 0.01, 'Ctrl+D duplica el mueble');
+  await page.keyboard.press('Delete');
+  check((await furn()).length === 1, 'Supr borra la copia');
+  await clickWorld({ x: 620, y: bedY });
+  await page.getByRole('button', { name: 'Guardar en mis muebles' }).click();
+  await page.waitForFunction(() => window.__reformas.useEditor.getState().myFurniture.length === 1);
+  check(true, 'guarda la cama de 160 en mis muebles');
+  await shot('muebles-cama');
+
+  // Cocina en la pared de arriba: un módulo en la esquina con el tabique y otro al lado.
+  const tT = await wallAt({ x: 540, y: P.a.y });
+  const tV = await wallAt({ x: tabX + 160, y: P.d.y / 2 });
+  const kx = tabX + 160 - tV / 2 - 30;
+  const ky = P.a.y + tT / 2 + 30;
+  await page.keyboard.press('m');
+  await page.getByLabel('Buscar muebles').fill('');
+  await page.getByRole('button', { name: 'Cocina', exact: true }).click();
+  await page.getByRole('button', { name: /^Mueble bajo/ }).click();
+  await clickWorld({ x: kx - 10, y: ky + 3 });
+  await page.getByRole('button', { name: /^Fregadero/ }).click();
+  await clickWorld({ x: kx - 30 - 40 - 8, y: ky + 4 });
+  await page.keyboard.press('Escape');
+  F = (await furn()).filter((f) => f.type !== 'cama-150');
+  const mb = F.find((f) => f.type === 'mueble-bajo');
+  const fr = F.find((f) => f.type === 'fregadero');
+  check(mb && Math.abs(mb.x - kx) < 0.2 && Math.abs(mb.y - ky) < 0.2 && mb.rotation === 0, `el mueble bajo se encaja en la esquina (${mb && [mb.x, mb.y, mb.rotation].join(', ')}; esperado ${kx}, ${ky}, 0)`);
+  check(fr && Math.abs(fr.x + fr.width / 2 - (mb.x - 30)) < 0.2 && Math.abs(fr.y + fr.depth / 2 - (ky + 30)) < 0.2, 'el fregadero se pone al lado, alineado');
+  await page.keyboard.press('v');
+  await shot('muebles-cocina');
+
+  // Mis muebles y muebles del plano siguen ahí al recargar.
+  const nF = (await furn()).length;
+  await page.waitForFunction(() => window.__reformas.useEditor.getState().saveState === 'saved');
+  await page.reload();
+  await page.getByRole('heading', { name: 'Reforma Mayor, 1 2ºB' }).waitFor();
+  await page.waitForFunction(() => window.__reformas.useEditor.getState().myFurniture.length === 1);
+  check((await furn()).length === nF, `al recargar se conservan los muebles (${nF}) y mis muebles`);
+  await page.keyboard.press('m');
+  await page.getByRole('button', { name: 'Mis muebles', exact: true }).click();
+  check((await page.locator('.fu-card').count()) === 1, 'el catálogo muestra mis muebles');
+
+  // En 3D.
+  await page.keyboard.press('3');
+  await page.locator('.l3d-layer[data-ready="1"]').waitFor({ timeout: 20000 });
+  await page.getByRole('button', { name: 'General' }).click();
+  await page.waitForTimeout(1000);
+  const sample = () =>
+    page.evaluate(() => {
+      const c = document.querySelector('.v3d-canvas');
+      const t = document.createElement('canvas');
+      t.width = 96;
+      t.height = 96;
+      const g = t.getContext('2d');
+      g.drawImage(c, 0, 0, 96, 96);
+      return Array.from(g.getImageData(0, 0, 96, 96).data);
+    });
+  const withF = await sample();
+  await shot('3d-muebles');
+  await page.getByRole('checkbox', { name: 'Muebles' }).uncheck();
+  await page.waitForTimeout(300);
+  const withoutF = await sample();
+  let diff = 0;
+  for (let i = 0; i < withF.length; i += 4) if (Math.abs(withF[i] - withoutF[i]) + Math.abs(withF[i + 1] - withoutF[i + 1]) + Math.abs(withF[i + 2] - withoutF[i + 2]) > 30) diff++;
+  check(diff > 20, `la vista 3D dibuja los muebles (${diff} píxeles cambian al ocultarlos)`);
+  await page.getByRole('checkbox', { name: 'Muebles' }).check();
+  await page.getByRole('checkbox', { name: 'Muros bajos' }).check();
+  await page.waitForTimeout(300);
+  await shot('3d-muebles-muros-bajos');
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+  await page.waitForTimeout(300);
+  await shot('3d-muebles-oscuro');
+  await page.keyboard.press('2');
+  await page.locator('.canvas').waitFor();
+  await page.waitForTimeout(150);
+  await shot('muebles-oscuro');
+  await page.evaluate(() => delete document.documentElement.dataset.theme);
+
   check(errors.length === 0, `sin errores en la consola${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } catch (e) {
   await shot('fallo').catch(() => undefined);

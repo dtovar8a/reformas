@@ -8,6 +8,8 @@ import { add, mul } from '../model/geometry';
 import { diffWalls } from '../model/diff';
 import { openingRange, openingsOfWall, planBounds, wallFrame, wallPieces, type Bounds } from '../model/plan';
 import { detectRooms } from '../model/rooms';
+import { furnitureAxes } from '../model/furniture';
+import { catalogItem, type Mat } from '../furniture/catalog';
 import type { Id, Plan, RoomUse, Vec } from '../model/types';
 import { isSeparator, isWindowKind } from '../model/types';
 
@@ -37,6 +39,12 @@ export interface Leaf extends Box {
   entry: boolean;
 }
 
+/** Pieza de un mueble: un prisma o un cilindro (elíptico), ya en coordenadas del plano. */
+export type FurniturePart = { furnitureId: Id; m: Mat } & (
+  | { shape: 'box'; box: Box }
+  | { shape: 'cyl'; c: Vec; rx: number; ry: number; /** Giro del eje rx, en radianes. */ angle: number; z0: number; z1: number }
+);
+
 export interface Floor {
   key: string;
   polygon: Vec[];
@@ -51,6 +59,7 @@ export interface Model3D {
   panes: Pane[];
   leaves: Leaf[];
   floors: Floor[];
+  furniture: FurniturePart[];
   /** Obras respecto al plano de referencia, si se ha dado. */
   demolished: Box[];
   added: Box[];
@@ -64,6 +73,8 @@ export interface Options {
   cut: number | null;
   /** Plano con el que comparar para mostrar las obras. */
   ref?: Plan | null;
+  /** Incluir los muebles (por defecto, sí). */
+  furniture?: boolean;
 }
 
 const LEAF = 4;
@@ -126,6 +137,32 @@ export function buildModel(plan: Plan, opts: Options): Model3D {
 
   const floors: Floor[] = detectRooms(plan).rooms.map((r) => ({ key: r.key, polygon: r.polygon, use: r.use, name: r.name, area: r.area, labelAt: r.labelAt }));
 
+  const furniture: FurniturePart[] = [];
+  if (opts.furniture !== false) {
+    for (const f of Object.values(plan.furniture)) {
+      const { ux, uy } = furnitureAxes(f.rotation);
+      const at = (lx: number, ly: number): Vec => {
+        const x = (f.mirror ? -1 : 1) * (lx - f.width / 2);
+        const y = ly - f.depth / 2;
+        return { x: f.x + ux.x * x + uy.x * y, y: f.y + ux.y * x + uy.y * y };
+      };
+      for (const p of catalogItem(f.type).body(f.width, f.depth, f.height)) {
+        const z0 = f.elevation + p.z0;
+        let z1 = z0 + p.h;
+        if (opts.cut !== null) {
+          if (z0 >= opts.cut) continue;
+          z1 = Math.min(z1, opts.cut);
+        }
+        top = Math.max(top, z1);
+        if (p.k === 'box') {
+          furniture.push({ furnitureId: f.id, m: p.m, shape: 'box', box: { c: at(p.x + p.w / 2, p.y + p.d / 2), u: ux, length: p.w, thickness: p.d, z0, z1 } });
+        } else {
+          furniture.push({ furnitureId: f.id, m: p.m, shape: 'cyl', c: at(p.cx, p.cy), rx: p.rx, ry: p.ry, angle: Math.atan2(ux.y, ux.x), z0, z1 });
+        }
+      }
+    }
+  }
+
   let demolished: Box[] = [];
   let added: Box[] = [];
   if (opts.ref) {
@@ -144,5 +181,5 @@ export function buildModel(plan: Plan, opts: Options): Model3D {
     added = d.added.map(toBox(() => curTop));
   }
 
-  return { walls, panes, leaves, floors, demolished, added, bounds: planBounds(plan), top };
+  return { walls, panes, leaves, floors, furniture, demolished, added, bounds: planBounds(plan), top };
 }

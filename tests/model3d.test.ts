@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addOpening, addWall, deleteItems, emptyPlan, type Target, type WallProps } from '../src/model/plan';
 import { buildModel, CUT_HEIGHT } from '../src/three/model3d';
+import { addFurniture } from '../src/model/furniture';
 
 const T: WallProps = { thickness: 10, height: 260, kind: 'tabique' };
 const free = (x: number, y: number): Target => ({ kind: 'free', point: { x, y } });
@@ -78,5 +79,30 @@ describe('buildModel', () => {
     expect(m.demolished).toHaveLength(1);
     expect(m.demolished[0].length).toBeCloseTo(300, 6);
     expect(m.added).toHaveLength(0);
+  });
+});
+
+describe('muebles en 3D', () => {
+  it('coloca las piezas giradas con el mueble y respeta el reflejo', () => {
+    // Silla de 45 × 50 girada 90°: su respaldo (trasera, y local 0…6) queda a la izquierda en pantalla.
+    let [p] = addFurniture(emptyPlan(), { type: 'silla', x: 100, y: 100, width: 45, depth: 50, height: 85, rotation: 90 });
+    let m = buildModel(p, { cut: null });
+    const back = m.furniture.find((f) => f.shape === 'box' && f.box.z1 === 85)!;
+    expect(back.shape === 'box' && back.box.c.x).toBeCloseTo(100 + 25 - 3, 6);
+    expect(back.shape === 'box' && back.box.c.y).toBeCloseTo(100, 6);
+    // Reflejado, la chaise longue pasa de la derecha a la izquierda.
+    [p] = addFurniture(emptyPlan(), { type: 'sofa-chaise', x: 0, y: 0, width: 260, depth: 160, height: 80, mirror: true });
+    m = buildModel(p, { cut: null });
+    const chaise = m.furniture.filter((f) => f.shape === 'box').find((f) => f.shape === 'box' && f.box.thickness === 160)!;
+    expect(chaise.shape === 'box' && chaise.box.c.x).toBeLessThan(0);
+  });
+
+  it('con muros bajos no se ven los muebles colgados y el resto se recorta', () => {
+    let [p] = addFurniture(emptyPlan(), { type: 'mueble-alto', x: 0, y: 0, width: 60, depth: 35, height: 70, elevation: 150 });
+    [p] = addFurniture(p, { type: 'armario', x: 200, y: 0, width: 200, depth: 60, height: 230 });
+    const m = buildModel(p, { cut: CUT_HEIGHT });
+    expect(m.furniture).toHaveLength(1);
+    expect(m.furniture[0].shape === 'box' && m.furniture[0].box.z1).toBe(120);
+    expect(buildModel(p, { cut: null, furniture: false }).furniture).toHaveLength(0);
   });
 });

@@ -7,6 +7,7 @@ import {
   addOpening,
   addWall,
   clampOffset,
+  emptySelection,
   fitsOpening,
   mergeNodes,
   moveNodes,
@@ -24,9 +25,12 @@ import {
   type Target,
 } from '../model/plan';
 import { newId } from '../model/ids';
+import { addFurniture, furnitureAt, moveFurniture, normDeg, rotateFurniture, snapFurniture } from '../model/furniture';
+import { FurnitureHighlight, FurnitureLayer, FurnitureSymbol, rotateHandle } from './FurnitureLayer';
+import { isTyping } from '../ui/keys';
 import { detectRooms, roomAt, type Room } from '../model/rooms';
 import { diffWallsCached } from '../model/diff';
-import type { Id, OpeningKind, Vec } from '../model/types';
+import type { Furniture, Id, OpeningKind, Vec } from '../model/types';
 import { isSeparator, WALL_HEIGHT } from '../model/types';
 import { useEditor } from '../state/editor';
 import { screenToWorld, type View } from '../state/viewMath';
@@ -61,7 +65,13 @@ type Hover =
   /** Etiqueta de una estancia (o una etiqueta suelta, fuera de toda estancia, con room null). */
   | { kind: 'label'; room: Room | null; tagId: Id | null; at: Vec }
   | { kind: 'room'; room: Room }
+  | { kind: 'furniture'; id: Id }
+  /** Tirador de giro del mueble seleccionado. */
+  | { kind: 'rotate'; id: Id }
   | null;
+
+/** Vista previa del mueble que se va a colocar. */
+type Ghost = Pick<Furniture, 'x' | 'y' | 'rotation'>;
 
 /** Pide al panel de propiedades que ponga el foco en el nombre de la estancia. */
 export const FOCUS_ROOM_NAME = 'reformas:nombre-estancia';
@@ -75,6 +85,8 @@ type Interaction =
   | { kind: 'bg'; start: Vec; cx: number; cy: number; startClient: Vec; started: boolean }
   | { kind: 'marquee'; start: Vec; startClient: Vec; additive: boolean; started: boolean }
   | { kind: 'label'; tagId: Id; grab: Vec; startClient: Vec; started: boolean }
+  | { kind: 'furniture'; id: Id; start: Vec; origins: Record<Id, Vec>; startClient: Vec; started: boolean }
+  | { kind: 'rotate'; id: Id; startClient: Vec; started: boolean }
   | { kind: 'click'; startClient: Vec };
 
 interface Chain {
@@ -101,16 +113,13 @@ const HINTS: Record<string, string> = {
   wall: 'Clic para empezar y en cada esquina · escribe la longitud en cm y pulsa Intro · Esc o doble clic para terminar · Mayús: sin imán',
   door: 'Clic sobre un muro para poner la puerta · el lado del cursor decide hacia dónde abre',
   window: 'Clic sobre un muro para poner la ventana',
+  furniture: 'Elige un mueble en el catálogo y haz clic para colocarlo · se pega a las paredes · G lo gira · Mayús: sin imán · Esc termina',
   measure: 'Clic en dos puntos para medir · Esc borra la medida',
   pan: 'Arrastra para desplazar el plano · rueda para acercar o alejar',
   calibrate: 'Clic en los dos extremos de una medida que conozcas · Mayús: sin imán',
   moveBg: 'Arrastra para mover el plano de fondo',
 };
 
-const isTyping = (t: EventTarget | null): boolean => {
-  const el = t as HTMLElement | null;
-  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
-};
 
 export function Canvas() {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -124,6 +133,8 @@ export function Canvas() {
   const selection = useEditor((s) => s.selection);
   const showDims = useEditor((s) => s.showDims);
   const showRooms = useEditor((s) => s.showRooms);
+  const showFurniture = useEditor((s) => s.showFurniture);
+  const placing = useEditor((s) => s.placing);
   const obrasPlan = useEditor((s) => s.obrasPlan);
   const calibration = useEditor((s) => s.calibration);
   const notice = useEditor((s) => s.notice);
@@ -157,6 +168,9 @@ export function Canvas() {
     setCalibAState(p);
   };
   const [marquee, setMarquee] = useState<{ a: Vec; b: Vec } | null>(null);
+  const [ghost, setGhost] = useState<Ghost | null>(null);
+  /** Giro elegido con G para el mueble que se va a colocar (cuando no lo decide una pared). */
+  const ghostRot = useRef(0);
   const [dragInfo, setDragInfo] = useState<{ text: string; at: Vec } | null>(null);
   const [guides, setGuides] = useState<Guide[]>([]);
   const [panning, setPanning] = useState(false);
@@ -188,7 +202,13 @@ export function Canvas() {
     setSnap(null);
     setHover(null);
     setGuides([]);
+    setGhost(null);
   }, [tool]);
+
+  useEffect(() => {
+    ghostRot.current = 0;
+    setGhost(null);
+  }, [placing]);
 
   useEffect(() => {
     if (!calibration) setCalibA(null);
@@ -219,15 +239,36 @@ export function Canvas() {
     [doSnap],
   );
 
+  /** Imán de muebles: a unos 12 px, sin pasar de 30 cm. */
+  const furnitureTol = () => Math.min(30, 12 / useEditor.getState().view.zoom);
+
+  const computeGhost = (world: Vec, shift: boolean): Ghost | null => {
+    const s = useEditor.getState();
+    const t = s.placing;
+    if (!t) return null;
+    const cand = { x: world.x, y: world.y, rotation: ghostRot.current, width: t.width, depth: t.depth };
+    if (shift) return { x: Math.round(world.x), y: Math.round(world.y), rotation: ghostRot.current };
+    const sn = snapFurniture(s.doc.plan, cand, { tol: furnitureTol() * 2, backToWall: true });
+    return { x: sn.x, y: sn.y, rotation: sn.rotation };
+  };
+
   const hitTest = (world: Vec, rooms = true): Hover => {
     const s = useEditor.getState();
     const tol = HIT_PX / s.view.zoom;
+    if (s.showFurniture && s.selection.furniture.length === 1) {
+      const f = s.doc.plan.furniture[s.selection.furniture[0]];
+      if (f && dist(world, rotateHandle(f, 1 / s.view.zoom).handle) < tol * 1.3) return { kind: 'rotate', id: f.id };
+    }
     const o = openingAt(s.doc.plan, world, tol);
     if (o) return { kind: 'opening', id: o.id };
     const n = nearestNode(s.doc.plan, world, tol);
     if (n) return { kind: 'node', id: n.id };
     const w = nearestWall(s.doc.plan, world, tol);
     if (w) return { kind: 'wall', id: w.wall.id };
+    if (s.showFurniture) {
+      const m = furnitureAt(s.doc.plan, world, tol / 2);
+      if (m) return { kind: 'furniture', id: m.id };
+    }
     if (!rooms || !s.showRooms) return null;
     // Etiquetas de las estancias y, por debajo de todo, la propia estancia.
     const px = 1 / s.view.zoom;
@@ -311,6 +352,20 @@ export function Canvas() {
         if (newId) s.select({ openings: [newId] });
         break;
       }
+      case 'furniture': {
+        const t = s.placing;
+        const g = computeGhost(world, shift);
+        if (!t || !g) break;
+        let id: Id | null = null;
+        s.commitPlan((p) => {
+          const [np, nid] = addFurniture(p, { ...t, ...g });
+          id = nid;
+          return np;
+        });
+        // Queda seleccionado, pero el catálogo sigue a la vista para poner más.
+        if (id) useEditor.setState({ selection: { ...emptySelection(), furniture: [id] } });
+        break;
+      }
       case 'measure': {
         const m = measureRef.current;
         const sn = doSnap(world, m && !m.b ? m.a : null, shift);
@@ -356,6 +411,28 @@ export function Canvas() {
         if (!hit || hit.kind === 'room') {
           // Un clic sin arrastrar en una estancia la selecciona (al soltar).
           inter.current = { kind: 'marquee', start: world, startClient: l, additive: e.shiftKey, started: false };
+          return;
+        }
+        if (hit.kind === 'rotate') {
+          inter.current = { kind: 'rotate', id: hit.id, startClient: l, started: false };
+          return;
+        }
+        if (hit.kind === 'furniture') {
+          let ids = sel.furniture;
+          if (e.shiftKey) {
+            ids = toggle(sel.furniture, hit.id);
+            s.select({ ...sel, furniture: ids });
+          } else if (!sel.furniture.includes(hit.id)) {
+            ids = [hit.id];
+            s.select({ furniture: ids });
+          }
+          if (!ids.includes(hit.id)) return;
+          const origins: Record<Id, Vec> = {};
+          for (const id of ids) {
+            const m = s.doc.plan.furniture[id];
+            if (m) origins[id] = { x: m.x, y: m.y };
+          }
+          inter.current = { kind: 'furniture', id: hit.id, start: world, origins, startClient: l, started: false };
           return;
         }
         if (hit.kind === 'label') {
@@ -482,6 +559,44 @@ export function Canvas() {
         s.livePlan((base) => upsertRoomTag(base, { id: it.tagId, ...at })[0]);
         return;
       }
+      case 'furniture': {
+        if (!it.started) {
+          if (!moved(it.startClient)) return;
+          it.started = true;
+          s.beginGesture();
+        }
+        const base = useEditor.getState().gestureBase!.plan;
+        const d = sub(world, it.start);
+        const ids = Object.keys(it.origins);
+        if (ids.length === 1 && base.furniture[it.id]) {
+          // Uno solo: con imán a las paredes y a los muebles vecinos.
+          const f = base.furniture[it.id];
+          const o = it.origins[it.id];
+          const cand = { ...f, x: o.x + d.x, y: o.y + d.y };
+          const sn = e.shiftKey ? { x: Math.round(cand.x), y: Math.round(cand.y), rotation: f.rotation } : snapFurniture(base, cand, { tol: furnitureTol(), exclude: new Set([f.id]) });
+          s.livePlan((p) => ({ ...p, furniture: { ...p.furniture, [f.id]: { ...f, x: sn.x, y: sn.y, rotation: sn.rotation } } }));
+        } else {
+          s.livePlan((p) => moveFurniture(p, it.origins, { x: Math.round(d.x), y: Math.round(d.y) }));
+        }
+        return;
+      }
+      case 'rotate': {
+        if (!it.started) {
+          if (!moved(it.startClient)) return;
+          it.started = true;
+          s.beginGesture();
+        }
+        const base = useEditor.getState().gestureBase!.plan;
+        const f = base.furniture[it.id];
+        if (!f) return;
+        // El tirador está delante del frente (eje y del mueble), que va 90° por detrás del giro.
+        let deg = (Math.atan2(world.y - f.y, world.x - f.x) * 180) / Math.PI - 90;
+        deg = e.shiftKey ? Math.round(deg) : Math.round(deg / 15) * 15;
+        const rotation = normDeg(deg);
+        s.livePlan((p) => ({ ...p, furniture: { ...p.furniture, [f.id]: { ...f, rotation } } }));
+        setDragInfo({ text: `${rotation}°`, at: world });
+        return;
+      }
       case 'bg': {
         if (!it.started) {
           if (!moved(it.startClient)) return;
@@ -515,6 +630,9 @@ export function Canvas() {
       case 'window':
         setPreview(computePreview(world));
         break;
+      case 'furniture':
+        setGhost(computeGhost(world, e.shiftKey));
+        break;
       case 'measure': {
         const m = measureRef.current;
         const sn = doSnap(world, m && !m.b ? m.a : null, e.shiftKey);
@@ -546,6 +664,8 @@ export function Canvas() {
       case 'wall':
       case 'opening':
       case 'bg':
+      case 'furniture':
+      case 'rotate':
         if (it.started) s.endGesture();
         return;
       case 'label': {
@@ -590,8 +710,14 @@ export function Canvas() {
         const p = s.doc.plan;
         const walls = Object.values(p.walls).filter((w) => inside(p.nodes[w.a]) && inside(p.nodes[w.b])).map((w) => w.id);
         const openings = Object.values(p.openings).filter((o) => inside(openingCenter(p, o))).map((o) => o.id);
-        const prev = it.additive ? s.selection : { walls: [], openings: [], nodes: [], room: null };
-        s.select({ walls: [...new Set([...prev.walls, ...walls])], openings: [...new Set([...prev.openings, ...openings])], nodes: prev.nodes });
+        const furniture = s.showFurniture ? Object.values(p.furniture).filter((m) => inside(m)).map((m) => m.id) : [];
+        const prev = it.additive ? s.selection : emptySelection();
+        s.select({
+          walls: [...new Set([...prev.walls, ...walls])],
+          openings: [...new Set([...prev.openings, ...openings])],
+          nodes: prev.nodes,
+          furniture: [...new Set([...prev.furniture, ...furniture])],
+        });
         return;
       }
       case 'click':
@@ -707,6 +833,17 @@ export function Canvas() {
       if ((e.key === 'Delete' || e.key === 'Backspace') && s.tool === 'select') {
         e.preventDefault();
         s.deleteSelection();
+        return;
+      }
+      if (e.key === 'g' || e.key === 'G') {
+        const step = e.shiftKey ? -90 : 90;
+        if (s.tool === 'furniture' && s.placing) {
+          ghostRot.current = normDeg(ghostRot.current + step);
+          setGhost(computeGhost(toWorld(lastLocal.current), false));
+        } else if (s.tool === 'select' && s.selection.furniture.length) {
+          const ids = s.selection.furniture;
+          s.commitPlan((p) => rotateFurniture(p, ids, step));
+        }
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -790,11 +927,20 @@ export function Canvas() {
           {hoverRoom && <RoomHighlight room={hoverRoom} className="hover-room" px={px} />}
           {selRoom && <RoomHighlight room={selRoom} className="sel-room" px={px} />}
           {obras && <DemolishedLayer segs={obras.demolished} px={px} />}
+          {showFurniture && <FurnitureLayer plan={plan} px={px} />}
           <WallsLayer plan={plan} />
           <SeparatorsLayer plan={plan} px={px} />
           {obras && <AddedLayer segs={obras.added} />}
           {hoverWall && <WallHighlight plan={plan} ids={hoverWall} className="hover-wall" px={px} />}
           {selWalls.length > 0 && <WallHighlight plan={plan} ids={selWalls} className="sel-wall" px={px} />}
+          {showFurniture &&
+            selection.furniture.map(
+              (id) => plan.furniture[id] && <FurnitureHighlight key={id} f={plan.furniture[id]} px={px} className="sel-furniture" handle={selection.furniture.length === 1 && tool === 'select'} />,
+            )}
+          {showFurniture && tool === 'select' && hover?.kind === 'furniture' && !selection.furniture.includes(hover.id) && plan.furniture[hover.id] && (
+            <FurnitureHighlight f={plan.furniture[hover.id]} px={px} className="hover-furniture" />
+          )}
+          {tool === 'furniture' && placing && ghost && <FurnitureSymbol f={{ ...placing, ...ghost }} className="fu-ghost" />}
           <OpeningsLayer plan={plan} px={px} />
           {roomsResult && <RoomLabels rooms={roomsResult.rooms} orphans={roomsResult.orphanTags} plan={plan} px={px} />}
           {selection.openings.map((id) => plan.openings[id] && <OpeningHighlight key={id} plan={plan} opening={plan.openings[id]} px={px} />)}

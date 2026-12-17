@@ -64,11 +64,36 @@ export interface RoomTag {
   use: RoomUse | null;
 }
 
+/**
+ * Mueble colocado en el plano. Sus medidas son las reales (no cambian al fijar la escala).
+ * Ejes propios: x a lo ancho y, a lo hondo, de la trasera (la que va contra la pared) al frente.
+ */
+export interface Furniture {
+  id: Id;
+  /** Tipo del catálogo (cama-doble, sofa-3…). */
+  type: string;
+  /** Nombre propio; vacío para usar el del catálogo. */
+  label: string;
+  /** Centro en planta. */
+  x: number;
+  y: number;
+  /** Giro en grados, en el sentido de las agujas del reloj en pantalla. */
+  rotation: number;
+  width: number;
+  depth: number;
+  height: number;
+  /** Altura a la que empieza (muebles altos de cocina, campana…). */
+  elevation: number;
+  /** Reflejado de izquierda a derecha (chaise longue a la izquierda…). */
+  mirror: boolean;
+}
+
 export interface Plan {
   nodes: Record<Id, PlanNode>;
   walls: Record<Id, Wall>;
   openings: Record<Id, Opening>;
   rooms: Record<Id, RoomTag>;
+  furniture: Record<Id, Furniture>;
 }
 
 /** Posición y escala del plano de fondo (forma parte del deshacer). */
@@ -188,11 +213,12 @@ export function useForName(name: string): RoomUse | null {
 
 export const WALL_HEIGHT = 260;
 
-export const OPENING_DEFAULTS: Record<OpeningKind, { width: number; sill: number; head: number; label: string }> = {
+/** short: nombre corto para la barra de opciones, donde no cabe el largo. */
+export const OPENING_DEFAULTS: Record<OpeningKind, { width: number; sill: number; head: number; label: string; short?: string }> = {
   abatible: { width: 80, sill: 0, head: 210, label: 'Abatible' },
   corredera: { width: 80, sill: 0, head: 210, label: 'Corredera' },
-  empotrada: { width: 80, sill: 0, head: 210, label: 'Corredera empotrada' },
-  paso: { width: 90, sill: 0, head: 210, label: 'Paso sin puerta' },
+  empotrada: { width: 80, sill: 0, head: 210, label: 'Corredera empotrada', short: 'Empotrada' },
+  paso: { width: 90, sill: 0, head: 210, label: 'Paso sin puerta', short: 'Sin puerta' },
   ventana: { width: 120, sill: 90, head: 215, label: 'Ventana' },
   balconera: { width: 140, sill: 0, head: 215, label: 'Balconera' },
 };

@@ -19,6 +19,9 @@ export interface Palette {
   demo: string;
   added: string;
   accent: string;
+  furn: string;
+  furnDark: string;
+  furnLine: string;
   zones: Record<ZoneKey, string>;
 }
 
@@ -37,6 +40,9 @@ export function readPalette(): Palette {
     demo: css(s, '--demo', '#e2ac08'),
     added: css(s, '--new', '#cc3226'),
     accent: css(s, '--accent', '#23527c'),
+    furn: css(s, '--furn3d', '#ffffff'),
+    furnDark: css(s, '--dark3d', '#2a3138'),
+    furnLine: css(s, '--furn', '#8995a0'),
     zones: {
       dia: css(s, '--z-dia', '#f4e4c9'),
       noche: css(s, '--z-noche', '#dee5f4'),
@@ -62,6 +68,9 @@ export class Materials {
   ground = std(1);
   demo = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.4, roughness: 1, metalness: 0, depthWrite: false });
   added = std(0.9);
+  furn = std(0.85);
+  furnDark = std(0.5);
+  furnLine = new THREE.LineBasicMaterial();
   zones = Object.fromEntries(ZONES.map((z) => [z, std(1)])) as Record<ZoneKey, THREE.MeshStandardMaterial>;
   selected = Object.fromEntries(ZONES.map((z) => [z, std(1)])) as Record<ZoneKey, THREE.MeshStandardMaterial>;
   /** Caras de un prisma de BoxGeometry: +x, −x, +y (la tapa), −y, +z, −z. */
@@ -77,6 +86,9 @@ export class Materials {
     this.ground.color.set(p.ground);
     this.demo.color.set(p.demo);
     this.added.color.set(p.added);
+    this.furn.color.set(p.furn);
+    this.furnDark.color.set(p.furnDark);
+    this.furnLine.color.set(p.furnLine);
     const accent = new THREE.Color(p.accent);
     for (const z of ZONES) {
       this.zones[z].color.set(p.zones[z]);
@@ -85,7 +97,7 @@ export class Materials {
   }
 
   dispose(): void {
-    const all = [this.wall, this.cap, this.door, this.entry, this.glass, this.ground, this.demo, this.added, ...Object.values(this.zones), ...Object.values(this.selected)];
+    const all = [this.wall, this.cap, this.door, this.entry, this.glass, this.ground, this.demo, this.added, this.furn, this.furnDark, this.furnLine, ...Object.values(this.zones), ...Object.values(this.selected)];
     for (const m of all) m.dispose();
   }
 }
@@ -139,6 +151,29 @@ export function buildGroup(m: Model3D, mats: Materials, selectedKey: string | nu
   for (const p of m.panes) walls.add(boxMesh(p, mats.glass));
   root.add(walls);
 
+  if (m.furniture.length) {
+    // Muebles como en el artefacto: blancos con un contorno fino gris; el vidrio, sin sombra.
+    const furn = new THREE.Group();
+    furn.name = 'muebles';
+    for (const part of m.furniture) {
+      const mat = part.m === 'glass' ? mats.glass : part.m === 'dark' ? mats.furnDark : mats.furn;
+      let mesh: THREE.Mesh;
+      if (part.shape === 'box') {
+        mesh = boxMesh(part.box, mat);
+        if (part.m === 'furn') mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), mats.furnLine));
+      } else {
+        mesh = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 28), mat);
+        mesh.scale.set(part.rx, part.z1 - part.z0, part.ry);
+        mesh.position.set(part.c.x, (part.z0 + part.z1) / 2, part.c.y);
+        mesh.rotation.y = -part.angle;
+      }
+      mesh.castShadow = part.m !== 'glass';
+      mesh.receiveShadow = part.m !== 'glass';
+      furn.add(mesh);
+    }
+    root.add(furn);
+  }
+
   if (m.demolished.length || m.added.length) {
     const obras = new THREE.Group();
     obras.name = 'obras';
@@ -152,6 +187,6 @@ export function buildGroup(m: Model3D, mats: Materials, selectedKey: string | nu
 
 export function disposeGroup(g: THREE.Object3D): void {
   g.traverse((o) => {
-    if (o instanceof THREE.Mesh) o.geometry.dispose();
+    if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) o.geometry.dispose();
   });
 }

@@ -1,0 +1,229 @@
+// Muebles en el plano: operaciones puras e imán a las paredes.
+//
+// Cada mueble tiene sus propios ejes: x a lo ancho y, a lo hondo, de la trasera al frente. Girado
+// θ grados (en el sentido de las agujas del reloj en pantalla, con y hacia abajo):
+//   ux = (cos θ, sin θ)   uy = (−sin θ, cos θ)
+
+import { add, dot, mul, sub } from './geometry';
+import { newId } from './ids';
+import { wallFrame } from './plan';
+import type { Furniture, Id, Plan, Vec } from './types';
+import { isSeparator } from './types';
+
+export const normDeg = (d: number): number => {
+  const r = ((d % 360) + 360) % 360;
+  return Math.abs(r - 360) < 1e-9 ? 0 : r;
+};
+
+export function furnitureAxes(rotation: number): { ux: Vec; uy: Vec } {
+  const t = (rotation * Math.PI) / 180;
+  const c = Math.cos(t);
+  const s = Math.sin(t);
+  return { ux: { x: c, y: s }, uy: { x: -s, y: c } };
+}
+
+type Footprint = Pick<Furniture, 'x' | 'y' | 'rotation' | 'width' | 'depth'>;
+
+/** Esquinas en planta: trasera izquierda, trasera derecha, frente derecha, frente izquierda. */
+export function furnitureCorners(f: Footprint): Vec[] {
+  const { ux, uy } = furnitureAxes(f.rotation);
+  const c = { x: f.x, y: f.y };
+  const hw = f.width / 2;
+  const hd = f.depth / 2;
+  const at = (a: number, b: number) => add(c, add(mul(ux, a), mul(uy, b)));
+  return [at(-hw, -hd), at(hw, -hd), at(hw, hd), at(-hw, hd)];
+}
+
+/** Punto del plano en los ejes del mueble (desde su centro). */
+export function toLocal(f: Footprint, p: Vec): Vec {
+  const { ux, uy } = furnitureAxes(f.rotation);
+  const d = sub(p, { x: f.x, y: f.y });
+  return { x: dot(d, ux), y: dot(d, uy) };
+}
+
+export function pointInFurniture(f: Footprint, p: Vec, tol = 0): boolean {
+  const l = toLocal(f, p);
+  return Math.abs(l.x) <= f.width / 2 + tol && Math.abs(l.y) <= f.depth / 2 + tol;
+}
+
+/** Mueble bajo el punto; si hay varios, el más pequeño (una mesilla sobre una alfombra). */
+export function furnitureAt(plan: Plan, p: Vec, tol = 0): Furniture | null {
+  let best: Furniture | null = null;
+  for (const f of Object.values(plan.furniture)) {
+    if (!pointInFurniture(f, p, tol)) continue;
+    if (!best || f.width * f.depth < best.width * best.depth) best = f;
+  }
+  return best;
+}
+
+export type FurnitureInput = Omit<Furniture, 'id' | 'label' | 'elevation' | 'mirror' | 'rotation'> & Partial<Pick<Furniture, 'label' | 'elevation' | 'mirror' | 'rotation'>>;
+
+export function addFurniture(plan: Plan, input: FurnitureInput): [Plan, Id] {
+  const id = newId('m');
+  const f: Furniture = { label: '', elevation: 0, mirror: false, rotation: 0, ...input, id };
+  f.rotation = normDeg(f.rotation);
+  return [{ ...plan, furniture: { ...plan.furniture, [id]: f } }, id];
+}
+
+/** Cambia varios muebles a la vez, con un parche fijo o calculado para cada uno. */
+export function updateFurniture(plan: Plan, ids: Id[], patch: Partial<Furniture> | ((f: Furniture) => Partial<Furniture>)): Plan {
+  const furniture = { ...plan.furniture };
+  let changed = false;
+  for (const id of ids) {
+    const f = furniture[id];
+    if (!f) continue;
+    const p = typeof patch === 'function' ? patch(f) : patch;
+    const next = { ...f, ...p, id };
+    next.rotation = normDeg(next.rotation);
+    furniture[id] = next;
+    changed = true;
+  }
+  return changed ? { ...plan, furniture } : plan;
+}
+
+export function moveFurniture(plan: Plan, origins: Record<Id, Vec>, delta: Vec): Plan {
+  return updateFurniture(plan, Object.keys(origins), (f) => ({ x: origins[f.id].x + delta.x, y: origins[f.id].y + delta.y }));
+}
+
+/** Gira los muebles alrededor de su propio centro. */
+export function rotateFurniture(plan: Plan, ids: Id[], degrees: number): Plan {
+  return updateFurniture(plan, ids, (f) => ({ rotation: f.rotation + degrees }));
+}
+
+export function duplicateFurniture(plan: Plan, ids: Id[], offset: Vec): [Plan, Id[]] {
+  const furniture = { ...plan.furniture };
+  const out: Id[] = [];
+  for (const id of ids) {
+    const f = plan.furniture[id];
+    if (!f) continue;
+    const nid = newId('m');
+    furniture[nid] = { ...f, id: nid, x: f.x + offset.x, y: f.y + offset.y };
+    out.push(nid);
+  }
+  return [{ ...plan, furniture }, out];
+}
+
+// ---------------------------------------------------------------------------
+// Imán
+
+export interface FurnitureSnap {
+  x: number;
+  y: number;
+  rotation: number;
+  /** Muro contra el que queda, si se ha pegado a uno. */
+  wall: Id | null;
+}
+
+export interface SnapOptions {
+  /** Distancia de imán, en cm. */
+  tol: number;
+  /** Ponerlo siempre de espaldas a la pared (al colocarlo desde el catálogo). */
+  backToWall?: boolean;
+  /** Muebles que no cuentan (los que se están moviendo). */
+  exclude?: Set<Id>;
+}
+
+/**
+ * Pega un mueble a la pared más cercana: lo alinea con ella, lo apoya en su cara y, a lo largo de la
+ * pared, lo encaja contra un muro perpendicular (una esquina) o junto a otro mueble alineado.
+ * Conserva el lado que da a la pared (la trasera, un costado…) salvo con backToWall.
+ */
+export function snapFurniture(plan: Plan, f: Footprint, opts: SnapOptions): FurnitureSnap {
+  const c = { x: f.x, y: f.y };
+  const free: FurnitureSnap = { x: Math.round(f.x), y: Math.round(f.y), rotation: normDeg(f.rotation), wall: null };
+  /** even: la trasera (o el frente) da a la pared; si no, un costado. */
+  type Best = { wallId: Id; gap: number; a: Vec; u: Vec; n: Vec; s: number; along: number; rot: number; even: boolean; half: number; along2: number; want: number; t: number };
+  let best: Best | null = null;
+
+  for (const w of Object.values(plan.walls)) {
+    if (isSeparator(w)) continue;
+    const fr = wallFrame(plan, w);
+    const rel = sub(c, fr.a);
+    const along = dot(rel, fr.u);
+    if (along < 0 || along > fr.length) continue;
+    const off = dot(rel, fr.n);
+    const s = off >= 0 ? 1 : -1;
+    // Giro con el frente mirando hacia fuera de la pared.
+    const facing = normDeg((Math.atan2(-(s * fr.n.x), s * fr.n.y) * 180) / Math.PI);
+    const k = opts.backToWall ? 0 : Math.round(normDeg(f.rotation - facing) / 90) % 4;
+    const half = (k % 2 === 0 ? f.depth : f.width) / 2;
+    const along2 = (k % 2 === 0 ? f.width : f.depth) / 2;
+    const want = w.thickness / 2 + half;
+    const gap = Math.abs(Math.abs(off) - want);
+    if (gap <= opts.tol && (!best || gap < best.gap)) best = { wallId: w.id, gap, a: fr.a, u: fr.u, n: fr.n, s, along, rot: normDeg(facing + 90 * k), even: k % 2 === 0, half, along2, want, t: w.thickness };
+  }
+  if (!best) return free;
+
+  // A lo largo de la pared: esquinas y muebles vecinos.
+  const b = best;
+  const nLo = b.s * b.want - b.half;
+  const nHi = b.s * b.want + b.half;
+  let shift = 0;
+  let bestShift = Infinity;
+  const consider = (target: number) => {
+    const d = target - b.along;
+    if (Math.abs(d) <= opts.tol && Math.abs(d) < Math.abs(bestShift)) bestShift = d;
+  };
+  for (const w of Object.values(plan.walls)) {
+    if (w.id === b.wallId || isSeparator(w)) continue;
+    const fr = wallFrame(plan, w);
+    if (Math.abs(dot(fr.u, b.u)) > 0.02) continue; // solo muros perpendiculares
+    const q = dot(sub(fr.a, b.a), b.u);
+    const n1 = dot(sub(fr.a, b.a), b.n);
+    const n2 = dot(sub(fr.b, b.a), b.n);
+    if (Math.max(n1, n2) < Math.min(nLo, nHi) || Math.min(n1, n2) > Math.max(nLo, nHi)) continue;
+    consider(q > b.along ? q - w.thickness / 2 - b.along2 : q + w.thickness / 2 + b.along2);
+  }
+  for (const o of Object.values(plan.furniture)) {
+    if (opts.exclude?.has(o.id) || Math.abs(normDeg(o.rotation - b.rot)) > 0.5) continue;
+    const rel = sub({ x: o.x, y: o.y }, b.a);
+    const oOff = dot(rel, b.n);
+    if (Math.sign(oOff) !== b.s) continue;
+    const oHalf = (b.even ? o.depth : o.width) / 2;
+    if (Math.abs(Math.abs(oOff) - oHalf - b.t / 2) > 2) continue; // no está contra la misma pared
+    const oAlong = dot(rel, b.u);
+    const oAlong2 = (b.even ? o.width : o.depth) / 2;
+    consider(oAlong > b.along ? oAlong - oAlong2 - b.along2 : oAlong + oAlong2 + b.along2);
+  }
+  if (Number.isFinite(bestShift)) shift = bestShift;
+
+  const p = add(add(b.a, mul(b.u, b.along + shift)), mul(b.n, b.s * b.want));
+  return { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, rotation: b.rot, wall: b.wallId };
+}
+
+// ---------------------------------------------------------------------------
+// Plantillas: lo que se coloca desde el catálogo o desde «mis muebles»
+
+export type FurnitureTemplate = Pick<Furniture, 'type' | 'label' | 'width' | 'depth' | 'height' | 'elevation' | 'mirror'>;
+
+/** Mueble guardado por el usuario para reutilizarlo en cualquier proyecto. */
+export interface MyFurniture extends FurnitureTemplate {
+  id: Id;
+}
+
+export const templateOf = (f: Furniture): FurnitureTemplate => ({
+  type: f.type,
+  label: f.label,
+  width: f.width,
+  depth: f.depth,
+  height: f.height,
+  elevation: f.elevation,
+  mirror: f.mirror,
+});
+
+export function sanitizeMyFurniture(input: unknown): MyFurniture[] {
+  if (!Array.isArray(input)) return [];
+  const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : d);
+  return input
+    .filter((m): m is MyFurniture => !!m && typeof m === 'object' && typeof (m as MyFurniture).id === 'string' && typeof (m as MyFurniture).type === 'string')
+    .map((m) => ({
+      id: m.id,
+      type: m.type,
+      label: typeof m.label === 'string' ? m.label : '',
+      width: Math.max(1, num(m.width, 60)),
+      depth: Math.max(1, num(m.depth, 60)),
+      height: Math.max(1, num(m.height, 80)),
+      elevation: num(m.elevation, 0),
+      mirror: !!m.mirror,
+    }));
+}

@@ -22,6 +22,8 @@ import {
   wallsAtNode,
 } from '../model/plan';
 import { detectRooms, roomAt, type Room } from '../model/rooms';
+import { rotateFurniture, templateOf, updateFurniture } from '../model/furniture';
+import { catalogItem } from '../furniture/catalog';
 import type { Id, OpeningKind, RoomUse, WallKind } from '../model/types';
 import { DOOR_KINDS, OPENING_DEFAULTS, ROOM_NAMES, ROOM_USES, ROOM_USE_ORDER, WALL_DEFAULTS, WINDOW_KINDS, isSeparator, isWindowKind, useForName } from '../model/types';
 import { useEditor } from '../state/editor';
@@ -31,9 +33,11 @@ import { FOCUS_ROOM_NAME } from './Canvas';
 export function PropertiesPanel() {
   const sel = useEditor((s) => s.selection);
   const plan = useEditor((s) => s.doc.plan);
-  const total = sel.walls.length + sel.openings.length + sel.nodes.length;
+  const total = sel.walls.length + sel.openings.length + sel.nodes.length + sel.furniture.length;
   const room = total === 0 && sel.room ? roomAt(plan, sel.room) : null;
   if (room) return <RoomProps room={room} />;
+  if (sel.furniture.length === 1 && total === 1 && plan.furniture[sel.furniture[0]]) return <FurnitureProps id={sel.furniture[0]} />;
+  if (sel.furniture.length > 1 && sel.furniture.length === total) return <FurnitureGroupProps ids={sel.furniture} />;
 
   if (sel.openings.length === 1 && total === 1 && plan.openings[sel.openings[0]]) return <OpeningProps id={sel.openings[0]} />;
   if (sel.walls.length > 0 && sel.walls.length === total) return <WallProps ids={sel.walls} />;
@@ -68,13 +72,14 @@ function Help() {
   const doors = ops.filter((o) => !isWindowKind(o.kind)).length;
   const windows = ops.length - doors;
   const rooms = detectRooms(plan).rooms.length;
+  const furniture = Object.keys(plan.furniture).length;
   return (
     <section className="panel-section">
       <h3 className="panel-title">Nada seleccionado</h3>
       <p className="muted">
         {plural(walls, 'muro', 'muros')}
         {seps > 0 && ` · ${plural(seps, 'separación', 'separaciones')}`} · {plural(doors, 'puerta o paso', 'puertas y pasos')} · {plural(windows, 'ventana', 'ventanas')} ·{' '}
-        {plural(rooms, 'estancia', 'estancias')}
+        {plural(rooms, 'estancia', 'estancias')} · {plural(furniture, 'mueble', 'muebles')}
       </p>
       <p className="muted small">Haz clic dentro de una estancia para ponerle nombre y uso, o doble clic para escribir el nombre directamente.</p>
       <h4 className="panel-sub">Atajos</h4>
@@ -87,6 +92,12 @@ function Help() {
         <dd>Puerta</dd>
         <dt>N</dt>
         <dd>Ventana</dd>
+        <dt>M</dt>
+        <dd>Muebles (catálogo)</dd>
+        <dt>G · Mayús+G</dt>
+        <dd>Girar el mueble 90°</dd>
+        <dt>Ctrl+D</dt>
+        <dd>Duplicar los muebles seleccionados</dd>
         <dt>R</dt>
         <dd>Medir</dd>
         <dt>H o espacio</dt>
@@ -415,6 +426,101 @@ function RoomProps({ room }: { room: Room }) {
       <p className="muted small">
         Arrastra el nombre para moverlo dentro de la estancia. Para dividirla sin muro (salón y cocina abiertos), dibuja una separación: muro de tipo Separación.
       </p>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function FurnitureProps({ id }: { id: Id }) {
+  const plan = useEditor((s) => s.doc.plan);
+  const commit = useEditor.getState().commitPlan;
+  const f = plan.furniture[id];
+  const item = catalogItem(f.type);
+  const [label, setLabel] = useState(f.label);
+  const [saved, setSaved] = useState<string | null>(null);
+  useEffect(() => {
+    setLabel(f.label);
+    setSaved(null);
+  }, [f.label, id]);
+  const set = (patch: Parameters<typeof updateFurniture>[2]) => commit((p) => updateFurniture(p, [id], patch));
+  const commitLabel = () => {
+    if (label.trim() !== f.label) set({ label: label.trim() });
+  };
+  const save = async () => {
+    try {
+      await useEditor.getState().addMyFurniture(templateOf(f));
+      setSaved(`Guardado en mis muebles como «${f.label || item.name}».`);
+    } catch (e) {
+      setSaved(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <section className="panel-section">
+      {f.label && <span className="eyebrow">{item.name}</span>}
+      <h3 className="panel-title">{f.label || item.name}</h3>
+      <label className="field">
+        <span className="field-label">Nombre propio</span>
+        <input
+          type="text"
+          value={label}
+          placeholder={item.name}
+          maxLength={60}
+          onChange={(e) => setLabel(e.target.value)}
+          onBlur={commitLabel}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+          }}
+        />
+      </label>
+      <div className="field-row">
+        <NumberField label="Ancho" unit="cm" min={1} max={2000} value={f.width} onCommit={(v) => set({ width: v })} />
+        <NumberField label="Fondo" unit="cm" min={1} max={2000} value={f.depth} onCommit={(v) => set({ depth: v })} />
+      </div>
+      <div className="field-row">
+        <NumberField label="Alto" unit="cm" min={1} max={500} value={f.height} onCommit={(v) => set({ height: v })} />
+        <NumberField label="Desde el suelo" unit="cm" min={0} max={400} value={f.elevation} onCommit={(v) => set({ elevation: v })} />
+      </div>
+      <NumberField label="Giro" unit="°" min={-360} max={360} value={Math.round(f.rotation * 10) / 10} onCommit={(v) => set({ rotation: v })} />
+      <div className="btn-row">
+        <button type="button" className="btn" title="G (Mayús+G al revés)" onClick={() => commit((p) => rotateFurniture(p, [id], 90))}>
+          Girar 90°
+        </button>
+        <button type="button" className="btn" onClick={() => set({ mirror: !f.mirror })}>
+          Reflejar
+        </button>
+        <button type="button" className="btn" title="Ctrl+D" onClick={() => useEditor.getState().duplicateSelection()}>
+          Duplicar
+        </button>
+      </div>
+      <div className="btn-row">
+        <button type="button" className="btn" onClick={() => void save()}>
+          Guardar en mis muebles
+        </button>
+        <DeleteButton />
+      </div>
+      {saved && <p className="muted small">{saved}</p>}
+      <p className="muted small">Arrástralo para moverlo: se pega a las paredes y a los muebles de al lado (Mayús, sin imán). El círculo de delante lo gira de 15 en 15°.</p>
+    </section>
+  );
+}
+
+function FurnitureGroupProps({ ids }: { ids: Id[] }) {
+  const commit = useEditor.getState().commitPlan;
+  return (
+    <section className="panel-section">
+      <h3 className="panel-title">{ids.length} muebles</h3>
+      <div className="btn-row">
+        <button type="button" className="btn" onClick={() => commit((p) => rotateFurniture(p, ids, 90))}>
+          Girar 90°
+        </button>
+        <button type="button" className="btn" onClick={() => useEditor.getState().duplicateSelection()}>
+          Duplicar
+        </button>
+        <DeleteButton />
+      </div>
+      <p className="muted small">Arrástralos para moverlos juntos. Cada uno gira sobre su propio centro.</p>
     </section>
   );
 }

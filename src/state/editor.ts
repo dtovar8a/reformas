@@ -6,14 +6,16 @@ import { dist } from '../model/geometry';
 import { newId } from '../model/ids';
 import { deleteItems, emptyPlan, emptySelection, planBounds, removeRoomTags, scalePlan, type Selection } from '../model/plan';
 import { roomAt } from '../model/rooms';
+import { newId as newFurnitureId } from '../model/ids';
+import { duplicateFurniture, type FurnitureTemplate, type MyFurniture } from '../model/furniture';
 import type { BgImage, BgPlacement, Draft, Id, OpeningKind, Plan, ProjectMeta, Vec, Version, VersionInfo, WallKind } from '../model/types';
 import { FORMAT, OPENING_DEFAULTS, WALL_DEFAULTS } from '../model/types';
 import { importPlanFile } from '../import/importPlan';
 import { planJson, type Repository } from '../storage/repository';
 import { bgCorners, fitRect, MAX_ZOOM, MIN_ZOOM, screenToWorld, type View, type Viewport } from './viewMath';
 
-export type Tool = 'select' | 'wall' | 'door' | 'window' | 'measure' | 'pan' | 'calibrate' | 'moveBg';
-export type Panel = 'selection' | 'surfaces' | 'background' | 'versions';
+export type Tool = 'select' | 'wall' | 'door' | 'window' | 'furniture' | 'measure' | 'pan' | 'calibrate' | 'moveBg';
+export type Panel = 'selection' | 'furniture' | 'surfaces' | 'background' | 'versions';
 export type ViewMode = '2d' | '3d';
 
 export interface View3DOptions {
@@ -69,6 +71,11 @@ export interface EditorState {
   obrasPlan: Plan | null;
   mode: ViewMode;
   v3d: View3DOptions;
+  /** Mueble que se va a colocar con la herramienta de muebles. */
+  placing: FurnitureTemplate | null;
+  showFurniture: boolean;
+  /** Muebles guardados por el usuario (comunes a todos los proyectos). */
+  myFurniture: MyFurniture[];
   v3dRequest: View3DRequest | null;
   versions: VersionInfo[];
   baseVersion: Id | null;
@@ -120,6 +127,13 @@ export interface EditorActions {
   setMode(mode: ViewMode): void;
   setV3d(patch: Partial<View3DOptions>): void;
   request3d(kind: View3DRequest['kind']): void;
+  /** Elige un mueble para colocarlo (pasa a la herramienta de muebles). */
+  startPlacing(template: FurnitureTemplate): void;
+  setShowFurniture(on: boolean): void;
+  /** Duplica los muebles seleccionados, un poco desplazados, y selecciona las copias. */
+  duplicateSelection(): void;
+  addMyFurniture(template: FurnitureTemplate): Promise<void>;
+  removeMyFurniture(id: Id): Promise<void>;
 }
 
 const initial = (): EditorState => ({
@@ -147,6 +161,9 @@ const initial = (): EditorState => ({
   obrasPlan: null,
   mode: '2d',
   v3d: { source: 'draft', cut: false, labels: true },
+  placing: null,
+  showFurniture: true,
+  myFurniture: [],
   v3dRequest: null,
   versions: [],
   baseVersion: null,
@@ -180,6 +197,7 @@ export function validSelection(sel: Selection, plan: Plan): Selection {
     walls: sel.walls.filter((id) => plan.walls[id]),
     openings: sel.openings.filter((id) => plan.openings[id]),
     nodes: sel.nodes.filter((id) => plan.nodes[id]),
+    furniture: sel.furniture.filter((id) => plan.furniture[id]),
     room: sel.room && roomAt(plan, sel.room) ? sel.room : null,
   };
 }
@@ -205,11 +223,12 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
         bg = { cx: m.cx, cy: m.cy, cmPerPx: m.cmPerPx, rotation: m.rotation, calibrated: m.calibrated };
       }
     }
+    const myFurniture = await repo.loadMyFurniture().catch(() => []);
+    const base = bundle.versions.find((v) => v.id === bundle.draft.baseVersion);
     if (seq !== loadSeq) {
       if (bgUrl) URL.revokeObjectURL(bgUrl);
       return;
     }
-    const base = bundle.versions.find((v) => v.id === bundle.draft.baseVersion);
     set({
       ...initial(),
       viewport: get().viewport,
@@ -222,6 +241,7 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
       versions: bundle.versions.map(info),
       baseVersion: base?.id ?? null,
       baseJson: planJson(base?.plan ?? emptyPlan()),
+      myFurniture,
     });
     get().fitView();
   },
@@ -293,13 +313,13 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
 
   select(sel) {
     const selection = { ...emptySelection(), ...sel };
-    const any = selection.walls.length + selection.openings.length + selection.nodes.length > 0 || selection.room !== null;
+    const any = selection.walls.length + selection.openings.length + selection.nodes.length + selection.furniture.length > 0 || selection.room !== null;
     set(any ? { selection, panel: 'selection' } : { selection });
   },
 
   deleteSelection() {
     const { selection } = get();
-    if (!selection.walls.length && !selection.openings.length && !selection.nodes.length) {
+    if (!selection.walls.length && !selection.openings.length && !selection.nodes.length && !selection.furniture.length) {
       // Con una estancia seleccionada, Suprimir le quita el nombre (los muros se quedan).
       const room = selection.room && roomAt(get().doc.plan, selection.room);
       if (room?.tagId) get().commitPlan((p) => removeRoomTags(p, [room.tagId!, ...room.extraTags]));
@@ -311,7 +331,53 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
 
   setTool(tool) {
     // Las herramientas dibujan en el plano: si se elige una desde la vista 3D, se vuelve a 2D.
-    set({ tool, notice: tool === 'calibrate' ? CALIBRATE_NOTICE : null, calibration: null, mode: '2d' });
+    // La de muebles enseña el catálogo.
+    set({
+      tool,
+      notice: tool === 'calibrate' ? CALIBRATE_NOTICE : null,
+      calibration: null,
+      mode: '2d',
+      ...(tool === 'furniture' ? { panel: 'furniture' as Panel } : { placing: null }),
+    });
+    // Al dejar de colocar muebles, el panel pasa a la selección (el último mueble colocado).
+    const s = get();
+    if (tool === 'select' && s.panel === 'furniture' && s.selection.furniture.length) set({ panel: 'selection' });
+  },
+
+  startPlacing(template) {
+    set({ tool: 'furniture', placing: template, panel: 'furniture', mode: '2d', notice: null, calibration: null });
+  },
+
+  setShowFurniture(on) {
+    set({ showFurniture: on });
+  },
+
+  duplicateSelection() {
+    const ids = get().selection.furniture;
+    if (!ids.length) return;
+    let copies: Id[] = [];
+    get().commitPlan((p) => {
+      const [np, out] = duplicateFurniture(p, ids, { x: 20, y: 20 });
+      copies = out;
+      return np;
+    });
+    get().select({ furniture: copies });
+  },
+
+  async addMyFurniture(template) {
+    const s = get();
+    if (!s.repo) return;
+    const list = [...s.myFurniture, { ...template, id: newFurnitureId('mm') }];
+    await s.repo.saveMyFurniture(list);
+    set({ myFurniture: list });
+  },
+
+  async removeMyFurniture(id) {
+    const s = get();
+    if (!s.repo) return;
+    const list = s.myFurniture.filter((m) => m.id !== id);
+    await s.repo.saveMyFurniture(list);
+    set({ myFurniture: list });
   },
 
   setPanel(panel) {

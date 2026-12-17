@@ -61,9 +61,13 @@ export default function View3D() {
   const selection = useEditor((s) => s.selection);
   const request = useEditor((s) => s.v3dRequest);
   const versions = useEditor((s) => s.versions);
+  const showFurniture = useEditor((s) => s.showFurniture);
 
   const plan = useMemo(() => (v3d.source === 'draft' ? draft : (versionPlan(v3d.source) ?? draft)), [v3d.source, draft, versions]);
-  const model: Model3D = useMemo(() => buildModel(plan, { cut: v3d.cut ? CUT_HEIGHT : null, ref: obrasPlan }), [plan, v3d.cut, obrasPlan]);
+  const model: Model3D = useMemo(
+    () => buildModel(plan, { cut: v3d.cut ? CUT_HEIGHT : null, ref: obrasPlan, furniture: showFurniture }),
+    [plan, v3d.cut, obrasPlan, showFurniture],
+  );
   const selectedKey = v3d.source === 'draft' && selection.room ? (roomAt(draft, selection.room)?.key ?? null) : null;
 
   // Escena, cámara, luces y bucle de dibujo: una vez por montaje.

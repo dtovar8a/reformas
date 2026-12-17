@@ -1,14 +1,14 @@
 // Operaciones sobre el plano. Todas son puras: reciben un plano y devuelven otro nuevo.
 import { add, clamp, cross, dist, dot, mul, norm, perp, projectOnSegment, segmentIntersection, sub } from './geometry';
 import { newId } from './ids';
-import type { Id, Opening, OpeningKind, Plan, PlanNode, RoomTag, Vec, Wall, WallKind } from './types';
+import type { Furniture, Id, Opening, OpeningKind, Plan, PlanNode, RoomTag, Vec, Wall, WallKind } from './types';
 import { isSeparator, OPENING_DEFAULTS } from './types';
 
 /** Tolerancia geométrica en cm. */
 export const EPS = 0.5;
 
 export function emptyPlan(): Plan {
-  return { nodes: {}, walls: {}, openings: {}, rooms: {} };
+  return { nodes: {}, walls: {}, openings: {}, rooms: {}, furniture: {} };
 }
 
 export function nodePos(plan: Plan, id: Id): Vec {
@@ -431,11 +431,12 @@ export interface Selection {
   walls: Id[];
   openings: Id[];
   nodes: Id[];
+  furniture: Id[];
   /** Punto dentro de la estancia seleccionada (las estancias se calculan, no tienen id fijo). */
   room: Vec | null;
 }
 
-export const emptySelection = (): Selection => ({ walls: [], openings: [], nodes: [], room: null });
+export const emptySelection = (): Selection => ({ walls: [], openings: [], nodes: [], furniture: [], room: null });
 
 // ---------------------------------------------------------------------------
 // Borrado
@@ -453,7 +454,12 @@ export function deleteItems(plan: Plan, sel: Partial<Selection>): Plan {
   for (const w of Object.values(walls)) used.add(w.a).add(w.b);
   const nodes: Record<Id, PlanNode> = {};
   for (const n of Object.values(plan.nodes)) if (used.has(n.id)) nodes[n.id] = n;
-  return { ...plan, nodes, walls, openings };
+  let furniture = plan.furniture;
+  if (sel.furniture?.length) {
+    furniture = { ...plan.furniture };
+    for (const id of sel.furniture) delete furniture[id];
+  }
+  return { ...plan, nodes, walls, openings, furniture };
 }
 
 // ---------------------------------------------------------------------------
@@ -473,7 +479,13 @@ export function scalePlan(plan: Plan, center: Vec, k: number): Plan {
     const p = add(center, mul(sub(r, center), k));
     rooms[r.id] = { ...r, x: p.x, y: p.y };
   }
-  return { ...plan, nodes, openings, rooms };
+  // Los muebles se mueven con el plano, pero sus medidas son reales y no se escalan.
+  const furniture: Record<Id, Furniture> = {};
+  for (const m of Object.values(plan.furniture)) {
+    const p = add(center, mul(sub(m, center), k));
+    furniture[m.id] = { ...m, x: p.x, y: p.y };
+  }
+  return { ...plan, nodes, openings, rooms, furniture };
 }
 
 // ---------------------------------------------------------------------------
@@ -615,6 +627,23 @@ export function sanitizePlan(input: unknown): Plan {
     if (!r || typeof r.id !== 'string') continue;
     rooms[r.id] = { id: r.id, x: num(r.x, 0), y: num(r.y, 0), name: typeof r.name === 'string' ? r.name : '', use: r.use ?? null };
   }
-  return { nodes, walls, openings, rooms };
+  const furniture: Record<Id, Furniture> = {};
+  for (const m of Object.values(src.furniture ?? {})) {
+    if (!m || typeof m.id !== 'string' || typeof m.type !== 'string') continue;
+    furniture[m.id] = {
+      id: m.id,
+      type: m.type,
+      label: typeof m.label === 'string' ? m.label : '',
+      x: num(m.x, 0),
+      y: num(m.y, 0),
+      rotation: num(m.rotation, 0),
+      width: Math.max(1, num(m.width, 60)),
+      depth: Math.max(1, num(m.depth, 60)),
+      height: Math.max(1, num(m.height, 80)),
+      elevation: Math.max(0, num(m.elevation, 0)),
+      mirror: !!m.mirror,
+    };
+  }
+  return { nodes, walls, openings, rooms, furniture };
 }
 

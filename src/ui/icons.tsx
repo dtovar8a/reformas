@@ -32,6 +32,13 @@ export const IconWindow = () => (
     <path d="M3 12h18" />
   </Icon>
 );
+export const IconSofa = () => (
+  <Icon>
+    <path d="M5 11V8a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3" />
+    <path d="M3 13a2 2 0 0 1 4 0v2h10v-2a2 2 0 0 1 4 0v5H3z" />
+    <path d="M5 18v2M19 18v2" />
+  </Icon>
+);
 export const IconMeasure = () => (
   <Icon>
     <path d="M3 16L16 3l5 5L8 21z" />

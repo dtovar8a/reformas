@@ -7,6 +7,7 @@
 //     versiones/v001.json  versiones guardadas por el usuario
 
 import { newId } from '../model/ids';
+import { sanitizeMyFurniture, type MyFurniture } from '../model/furniture';
 import { emptyPlan, sanitizePlan } from '../model/plan';
 import type { Draft, Plan, ProjectMeta, Version } from '../model/types';
 import { FORMAT } from '../model/types';
@@ -65,6 +66,7 @@ export function folderName(name: string): string {
 const PROJECT = 'proyecto.json';
 const DRAFT = 'borrador.json';
 const VERSIONS = 'versiones';
+const MY_FURNITURE = 'mis-muebles.json';
 const versionFile = (n: number) => `v${String(n).padStart(3, '0')}.json`;
 
 function parse<T>(text: string | null): T | null {
@@ -177,5 +179,14 @@ export class Repository {
 
   async remove(dir: string): Promise<void> {
     await this.fs.removeDir(dir);
+  }
+
+  /** Muebles guardados por el usuario: un fichero en la raíz, común a todos los proyectos. */
+  async loadMyFurniture(): Promise<MyFurniture[]> {
+    return sanitizeMyFurniture(parse<unknown>(await this.fs.readText(MY_FURNITURE)));
+  }
+
+  async saveMyFurniture(list: MyFurniture[]): Promise<void> {
+    await this.fs.write(MY_FURNITURE, stableJson(list, 2));
   }
 }

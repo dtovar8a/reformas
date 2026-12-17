@@ -1,0 +1,91 @@
+// Muebles en el plano 2D: el símbolo de cada uno, su resaltado con el tirador para girarlo y la
+// vista previa al colocarlo. Todo se dibuja en los ejes del mueble (ver furniture/catalog.ts).
+
+import { memo } from 'react';
+import { catalogItem, type Prim } from '../furniture/catalog';
+import { furnitureAxes } from '../model/furniture';
+import type { Furniture, Plan, Vec } from '../model/types';
+
+type Shape = Pick<Furniture, 'type' | 'x' | 'y' | 'rotation' | 'width' | 'depth' | 'elevation' | 'mirror' | 'label'>;
+
+const f2 = (v: number) => Math.round(v * 100) / 100;
+
+/** Los muebles colgados (de 100 cm para arriba) van en discontinuo, como en los planos. */
+const HIGH = 100;
+
+export function PrimShape({ p, dashed }: { p: Prim; dashed?: boolean }) {
+  const dash = dashed || ('dash' in p && p.dash);
+  const cls = `fu ${'fill' in p && p.fill ? `fu-${p.fill}` : ''} ${dash ? 'fu-dash' : ''}`;
+  if (p.k === 'rect') return <rect x={f2(p.x)} y={f2(p.y)} width={f2(p.w)} height={f2(p.h)} rx={p.r} className={cls} />;
+  if (p.k === 'line') return <line x1={f2(p.x1)} y1={f2(p.y1)} x2={f2(p.x2)} y2={f2(p.y2)} className={`fu fu-line ${dash ? 'fu-dash' : ''}`} />;
+  return <ellipse cx={f2(p.cx)} cy={f2(p.cy)} rx={f2(p.rx)} ry={f2(p.ry)} className={cls} />;
+}
+
+/** Transformación de los ejes del mueble (esquina trasera izquierda en el origen) al plano. */
+export const furnitureTransform = (f: Pick<Shape, 'x' | 'y' | 'rotation' | 'width' | 'depth' | 'mirror'>): string =>
+  `translate(${f2(f.x)} ${f2(f.y)}) rotate(${f2(f.rotation)})${f.mirror ? ' scale(-1 1)' : ''} translate(${f2(-f.width / 2)} ${f2(-f.depth / 2)})`;
+
+export function FurnitureSymbol({ f, className }: { f: Shape; className?: string }) {
+  const item = catalogItem(f.type);
+  const dashed = f.elevation >= HIGH;
+  return (
+    <g transform={furnitureTransform(f)} className={className}>
+      {item.plan(f.width, f.depth).map((p, i) => (
+        <PrimShape key={i} p={p} dashed={dashed} />
+      ))}
+    </g>
+  );
+}
+
+export const FurnitureLayer = memo(function FurnitureLayer({ plan, px }: { plan: Plan; px: number }) {
+  // Primero lo que está en el suelo y debajo (alfombras); lo colgado, encima.
+  const list = Object.values(plan.furniture).sort((a, b) => a.elevation - b.elevation || b.width * b.depth - a.width * a.depth);
+  return (
+    <g pointerEvents="none" className="furniture">
+      {list.map((f) => (
+        <FurnitureSymbol key={f.id} f={f} />
+      ))}
+      {list.map((f) => {
+        // Las piezas a medida no tienen dibujo propio: llevan su nombre.
+        if (!f.label || (f.type !== 'caja' && f.type !== 'cilindro')) return null;
+        if (Math.min(f.width, f.depth) / px < 24) return null;
+        return (
+          <text key={`t-${f.id}`} x={f.x} y={f.y} dy={3.5 * px} fontSize={10 * px} className="fu-label" style={{ strokeWidth: 3 * px }}>
+            {f.label}
+          </text>
+        );
+      })}
+    </g>
+  );
+});
+
+/** Posición del tirador de giro: delante del frente del mueble, a 22 px. */
+export function rotateHandle(f: Pick<Furniture, 'x' | 'y' | 'rotation' | 'depth'>, px: number): { edge: Vec; handle: Vec } {
+  const { uy } = furnitureAxes(f.rotation);
+  const edge = { x: f.x + (uy.x * f.depth) / 2, y: f.y + (uy.y * f.depth) / 2 };
+  return { edge, handle: { x: edge.x + uy.x * 22 * px, y: edge.y + uy.y * 22 * px } };
+}
+
+export function FurnitureHighlight({ f, px, className, handle }: { f: Furniture; px: number; className: string; handle?: boolean }) {
+  const pad = 3 * px;
+  const h = handle ? rotateHandle(f, px) : null;
+  return (
+    <g pointerEvents="none">
+      <rect
+        transform={furnitureTransform({ ...f, mirror: false })}
+        x={-pad}
+        y={-pad}
+        width={f.width + pad * 2}
+        height={f.depth + pad * 2}
+        className={className}
+        style={{ strokeWidth: 1.5 * px }}
+      />
+      {h && (
+        <>
+          <line x1={h.edge.x} y1={h.edge.y} x2={h.handle.x} y2={h.handle.y} className="fu-handle-line" style={{ strokeWidth: px }} />
+          <circle cx={h.handle.x} cy={h.handle.y} r={5 * px} className="fu-handle" style={{ strokeWidth: 1.5 * px }} />
+        </>
+      )}
+    </g>
+  );
+}
