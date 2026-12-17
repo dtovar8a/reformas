@@ -1,0 +1,822 @@
+// Lienzo del plano: dibuja las capas y traduce el ratón y el teclado en operaciones del editor.
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { add, dist, dot, len, mul, norm, projectOnSegment, sub } from '../model/geometry';
+import { cm0, metres } from '../model/format';
+import {
+  addOpening,
+  addWall,
+  clampOffset,
+  fitsOpening,
+  mergeNodes,
+  moveNodes,
+  moveWall,
+  nearestNode,
+  nearestWall,
+  nodePos,
+  openingAt,
+  openingCenter,
+  splitWall,
+  updateOpening,
+  wallFrame,
+  wallsAtNode,
+  type Target,
+} from '../model/plan';
+import type { Id, OpeningKind, Vec } from '../model/types';
+import { WALL_HEIGHT } from '../model/types';
+import { useEditor } from '../state/editor';
+import { screenToWorld, type View } from '../state/viewMath';
+import {
+  AllDimsLayer,
+  BackgroundLayer,
+  Defs,
+  Dim,
+  GridLayer,
+  NodeDots,
+  OpeningHighlight,
+  OpeningSymbol,
+  OpeningsLayer,
+  WallChainDims,
+  WallHighlight,
+  WallsLayer,
+  polyPath,
+} from './Layers';
+import { snapPoint, type Guide, type SnapResult } from './snap';
+import { ScaleBar } from './ScaleBar';
+
+type Hover = { kind: 'wall' | 'opening' | 'node'; id: Id } | null;
+
+type Interaction =
+  | { kind: 'none' }
+  | { kind: 'pan'; startClient: Vec; view: View }
+  | { kind: 'wall'; id: Id; start: Vec; n: Vec; startClient: Vec; started: boolean }
+  | { kind: 'node'; id: Id; startClient: Vec; started: boolean; snap: SnapResult | null }
+  | { kind: 'opening'; id: Id; grab: number; startClient: Vec; started: boolean }
+  | { kind: 'bg'; start: Vec; cx: number; cy: number; startClient: Vec; started: boolean }
+  | { kind: 'marquee'; start: Vec; startClient: Vec; additive: boolean; started: boolean }
+  | { kind: 'click'; startClient: Vec };
+
+interface Chain {
+  anchor: Target;
+  point: Vec;
+  /** Primer nudo de la cadena, para cerrarla al volver a él. */
+  first: Id | null;
+}
+
+interface OpeningPreview {
+  wallId: Id;
+  kind: OpeningKind;
+  offset: number;
+  width: number;
+  side: 1 | -1;
+  valid: boolean;
+}
+
+const DRAG_PX = 4;
+const HIT_PX = 7;
+
+const HINTS: Record<string, string> = {
+  select: 'Clic para seleccionar · Mayús para añadir · arrastra un muro para moverlo · doble clic en un muro para partirlo · Supr borra',
+  wall: 'Clic para empezar y en cada esquina · escribe la longitud en cm y pulsa Intro · Esc o doble clic para terminar · Mayús: sin imán',
+  door: 'Clic sobre un muro para poner la puerta · el lado del cursor decide hacia dónde abre',
+  window: 'Clic sobre un muro para poner la ventana',
+  measure: 'Clic en dos puntos para medir · Esc borra la medida',
+  pan: 'Arrastra para desplazar el plano · rueda para acercar o alejar',
+  calibrate: 'Clic en los dos extremos de una medida que conozcas · Mayús: sin imán',
+  moveBg: 'Arrastra para mover el plano de fondo',
+};
+
+const isTyping = (t: EventTarget | null): boolean => {
+  const el = t as HTMLElement | null;
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+};
+
+export function Canvas() {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const plan = useEditor((s) => s.doc.plan);
+  const bg = useEditor((s) => s.doc.bg);
+  const bgImage = useEditor((s) => s.bgImage);
+  const bgUrl = useEditor((s) => s.bgUrl);
+  const view = useEditor((s) => s.view);
+  const viewport = useEditor((s) => s.viewport);
+  const tool = useEditor((s) => s.tool);
+  const selection = useEditor((s) => s.selection);
+  const showDims = useEditor((s) => s.showDims);
+  const calibration = useEditor((s) => s.calibration);
+  const notice = useEditor((s) => s.notice);
+
+  const [hover, setHover] = useState<Hover>(null);
+  const [cursor, setCursor] = useState<Vec | null>(null);
+  const [snap, setSnap] = useState<SnapResult | null>(null);
+  const [chain, setChainState] = useState<Chain | null>(null);
+  const chainRef = useRef<Chain | null>(null);
+  const setChain = (c: Chain | null) => {
+    chainRef.current = c;
+    setChainState(c);
+  };
+  const [numBuf, setNumBufState] = useState('');
+  const numRef = useRef('');
+  const setNumBuf = (v: string) => {
+    numRef.current = v;
+    setNumBufState(v);
+  };
+  const [preview, setPreview] = useState<OpeningPreview | null>(null);
+  const [measure, setMeasureState] = useState<{ a: Vec; b: Vec | null } | null>(null);
+  const measureRef = useRef<{ a: Vec; b: Vec | null } | null>(null);
+  const setMeasure = (m: { a: Vec; b: Vec | null } | null) => {
+    measureRef.current = m;
+    setMeasureState(m);
+  };
+  const [calibA, setCalibAState] = useState<Vec | null>(null);
+  const calibRef = useRef<Vec | null>(null);
+  const setCalibA = (p: Vec | null) => {
+    calibRef.current = p;
+    setCalibAState(p);
+  };
+  const [marquee, setMarquee] = useState<{ a: Vec; b: Vec } | null>(null);
+  const [dragInfo, setDragInfo] = useState<{ text: string; at: Vec } | null>(null);
+  const [guides, setGuides] = useState<Guide[]>([]);
+  const [panning, setPanning] = useState(false);
+  const inter = useRef<Interaction>({ kind: 'none' });
+  const spaceDown = useRef(false);
+  const lastLocal = useRef<Vec>({ x: 0, y: 0 });
+
+  const px = 1 / view.zoom;
+
+  // Tamaño del lienzo.
+  useLayoutEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      const r = el.getBoundingClientRect();
+      useEditor.getState().setViewport({ w: Math.round(r.width), h: Math.round(r.height) });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Al cambiar de herramienta se olvida lo que se estaba haciendo.
+  useEffect(() => {
+    setChain(null);
+    setNumBuf('');
+    setPreview(null);
+    setMeasure(null);
+    setCalibA(null);
+    setSnap(null);
+    setHover(null);
+    setGuides([]);
+  }, [tool]);
+
+  useEffect(() => {
+    if (!calibration) setCalibA(null);
+  }, [calibration]);
+
+  const local = (e: { clientX: number; clientY: number }): Vec => {
+    const r = hostRef.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const toWorld = (l: Vec): Vec => {
+    const s = useEditor.getState();
+    return screenToWorld(l, s.view, s.viewport);
+  };
+
+  const doSnap = useCallback((world: Vec, anchor: Vec | null, noSnap: boolean, extra?: { excludeNodes?: Set<Id>; excludeWalls?: Set<Id>; walls?: boolean }) => {
+    const s = useEditor.getState();
+    return snapPoint(s.doc.plan, world, { cmPerPx: 1 / s.view.zoom, anchor, disabled: noSnap, ...extra });
+  }, []);
+
+  /** Imán para la herramienta de muros: no se pega a los muros que salen del punto anterior. */
+  const wallSnap = useCallback(
+    (world: Vec, noSnap: boolean): SnapResult => {
+      const c = chainRef.current;
+      const s = useEditor.getState();
+      const excludeWalls = c?.anchor.kind === 'node' ? new Set(wallsAtNode(s.doc.plan, c.anchor.id).map((w) => w.id)) : undefined;
+      return doSnap(world, c?.point ?? null, noSnap, { excludeWalls });
+    },
+    [doSnap],
+  );
+
+  const hitTest = (world: Vec): Hover => {
+    const s = useEditor.getState();
+    const tol = HIT_PX / s.view.zoom;
+    const o = openingAt(s.doc.plan, world, tol);
+    if (o) return { kind: 'opening', id: o.id };
+    const n = nearestNode(s.doc.plan, world, tol);
+    if (n) return { kind: 'node', id: n.id };
+    const w = nearestWall(s.doc.plan, world, tol);
+    if (w) return { kind: 'wall', id: w.wall.id };
+    return null;
+  };
+
+  const computePreview = (world: Vec): OpeningPreview | null => {
+    const s = useEditor.getState();
+    const kind = s.tool === 'door' ? s.doorKind : s.windowKind;
+    const w = nearestWall(s.doc.plan, world, 24 / s.view.zoom);
+    if (!w) return null;
+    const f = wallFrame(s.doc.plan, w.wall);
+    const width = Math.min(s.openingWidth[kind], f.length);
+    const offset = clampOffset(f.length, width, Math.round(w.offset));
+    const side = dot(sub(world, w.point), f.n) >= 0 ? 1 : -1;
+    return { wallId: w.wall.id, kind, offset, width, side, valid: fitsOpening(s.doc.plan, w.wall.id, offset, width) };
+  };
+
+  // ---------------------------------------------------------------------------
+  // Acciones de las herramientas
+
+  const commitWallTo = (target: Target, point: Vec) => {
+    const c = chainRef.current;
+    const s = useEditor.getState();
+    if (!c) return;
+    if (dist(point, c.point) < 1) {
+      setChain(null);
+      return;
+    }
+    // Si se ha deshecho mientras se dibujaba, el nudo de partida puede no existir ya.
+    const anchor: Target = c.anchor.kind === 'node' && !s.doc.plan.nodes[c.anchor.id] ? { kind: 'free', point: c.point } : c.anchor;
+    let result: ReturnType<typeof addWall> | null = null;
+    s.commitPlan((p) => {
+      result = addWall(p, anchor, target, { thickness: s.wallThickness[s.wallKind], height: WALL_HEIGHT, kind: s.wallKind });
+      return result.plan;
+    });
+    const r = result as ReturnType<typeof addWall> | null;
+    if (!r || !r.wallIds.length) {
+      setChain(null);
+      return;
+    }
+    const first = c.first ?? r.startNode;
+    if (r.endNode === first) {
+      setChain(null);
+      return;
+    }
+    const after = useEditor.getState().doc.plan;
+    setChain({ anchor: { kind: 'node', id: r.endNode }, point: nodePos(after, r.endNode), first });
+  };
+
+  const toolClick = (world: Vec, shift: boolean) => {
+    const s = useEditor.getState();
+    switch (s.tool) {
+      case 'wall': {
+        const sn = wallSnap(world, shift);
+        if (!chainRef.current) setChain({ anchor: sn.target, point: sn.point, first: sn.target.kind === 'node' ? sn.target.id : null });
+        else commitWallTo(sn.target, sn.point);
+        setNumBuf('');
+        break;
+      }
+      case 'door':
+      case 'window': {
+        const pv = computePreview(world);
+        if (!pv || !pv.valid) break;
+        let newId: Id | null = null;
+        s.commitPlan((p) => {
+          const [np, id] = addOpening(p, { wallId: pv.wallId, kind: pv.kind, offset: pv.offset, width: pv.width, side: pv.side });
+          newId = id;
+          return np;
+        });
+        if (newId) s.select({ openings: [newId] });
+        break;
+      }
+      case 'measure': {
+        const m = measureRef.current;
+        const sn = doSnap(world, m && !m.b ? m.a : null, shift);
+        if (!m || m.b) setMeasure({ a: sn.point, b: null });
+        else setMeasure({ a: m.a, b: sn.point });
+        break;
+      }
+      case 'calibrate': {
+        const a = calibRef.current;
+        const sn = doSnap(world, a, shift);
+        if (!a) setCalibA(sn.point);
+        else if (dist(a, sn.point) > 1e-3) {
+          s.requestCalibration(a, sn.point);
+          setCalibA(null);
+        }
+        break;
+      }
+    }
+  };
+
+  // ---------------------------------------------------------------------------
+  // Ratón
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    const host = hostRef.current!;
+    host.setPointerCapture(e.pointerId);
+    host.focus({ preventScroll: true });
+    const l = local(e);
+    const world = toWorld(l);
+    const s = useEditor.getState();
+    if (e.button === 1 || (e.button === 0 && (spaceDown.current || s.tool === 'pan'))) {
+      inter.current = { kind: 'pan', startClient: l, view: s.view };
+      setPanning(true);
+      e.preventDefault();
+      return;
+    }
+    if (e.button !== 0) return;
+    switch (s.tool) {
+      case 'select': {
+        const hit = hitTest(world);
+        const sel = s.selection;
+        const toggle = (list: Id[], id: Id) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+        if (!hit) {
+          inter.current = { kind: 'marquee', start: world, startClient: l, additive: e.shiftKey, started: false };
+          return;
+        }
+        if (hit.kind === 'opening') {
+          if (e.shiftKey) s.select({ ...sel, openings: toggle(sel.openings, hit.id) });
+          else if (!sel.openings.includes(hit.id)) s.select({ openings: [hit.id] });
+          const o = s.doc.plan.openings[hit.id];
+          const f = wallFrame(s.doc.plan, s.doc.plan.walls[o.wallId]);
+          const at = dot(sub(world, f.a), f.u);
+          inter.current = { kind: 'opening', id: hit.id, grab: at - o.offset, startClient: l, started: false };
+        } else if (hit.kind === 'node') {
+          if (e.shiftKey) s.select({ ...sel, nodes: toggle(sel.nodes, hit.id) });
+          else s.select({ nodes: [hit.id] });
+          inter.current = { kind: 'node', id: hit.id, startClient: l, started: false, snap: null };
+        } else {
+          if (e.shiftKey) s.select({ ...sel, walls: toggle(sel.walls, hit.id) });
+          else if (!sel.walls.includes(hit.id) || sel.walls.length > 1 || sel.openings.length || sel.nodes.length) s.select({ walls: [hit.id] });
+          const f = wallFrame(s.doc.plan, s.doc.plan.walls[hit.id]);
+          inter.current = { kind: 'wall', id: hit.id, start: world, n: f.n, startClient: l, started: false };
+        }
+        return;
+      }
+      case 'moveBg': {
+        if (s.doc.bg) inter.current = { kind: 'bg', start: world, cx: s.doc.bg.cx, cy: s.doc.bg.cy, startClient: l, started: false };
+        return;
+      }
+      default:
+        inter.current = { kind: 'click', startClient: l };
+    }
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const l = local(e);
+    lastLocal.current = l;
+    const world = toWorld(l);
+    setCursor(world);
+    const s = useEditor.getState();
+    const it = inter.current;
+    const moved = (start: Vec) => dist(start, l) >= DRAG_PX;
+
+    switch (it.kind) {
+      case 'pan': {
+        const dx = (l.x - it.startClient.x) / it.view.zoom;
+        const dy = (l.y - it.startClient.y) / it.view.zoom;
+        s.setView({ ...it.view, x: it.view.x - dx, y: it.view.y - dy });
+        return;
+      }
+      case 'wall': {
+        if (!it.started) {
+          if (!moved(it.startClient)) return;
+          it.started = true;
+          s.beginGesture();
+        }
+        const base = useEditor.getState().gestureBase!.plan;
+        const w = base.walls[it.id];
+        let off = Math.round(dot(sub(world, it.start), it.n));
+        const g: Guide[] = [];
+        if (!e.shiftKey) {
+          // Alineación con otros nudos si el muro es horizontal o vertical.
+          const a = nodePos(base, w.a);
+          const horiz = Math.abs(it.n.x) < 1e-6;
+          const vert = Math.abs(it.n.y) < 1e-6;
+          if (horiz || vert) {
+            const tol = 8 / s.view.zoom;
+            const cur = horiz ? a.y + it.n.y * off : a.x + it.n.x * off;
+            let best: { v: number; n: Vec } | null = null;
+            for (const n of Object.values(base.nodes)) {
+              if (n.id === w.a || n.id === w.b) continue;
+              const v = horiz ? n.y : n.x;
+              if (Math.abs(v - cur) < tol && (!best || Math.abs(v - cur) < Math.abs(best.v - cur))) best = { v, n };
+            }
+            if (best) {
+              off = horiz ? (best.v - a.y) / it.n.y : (best.v - a.x) / it.n.x;
+              const p = horiz ? { x: a.x, y: best.v } : { x: best.v, y: a.y };
+              g.push({ a: best.n, b: p });
+            }
+          }
+        }
+        s.livePlan((p) => moveWall(p, it.id, mul(it.n, off)));
+        setGuides(g);
+        setDragInfo({ text: `${cm0(Math.abs(off))} cm`, at: world });
+        return;
+      }
+      case 'node': {
+        if (!it.started) {
+          if (!moved(it.startClient)) return;
+          it.started = true;
+          s.beginGesture();
+        }
+        const base = useEditor.getState().gestureBase!.plan;
+        const excludeWalls = new Set(wallsAtNode(base, it.id).map((w) => w.id));
+        const sn = snapPoint(base, world, { cmPerPx: 1 / s.view.zoom, disabled: e.shiftKey, excludeNodes: new Set([it.id]), excludeWalls });
+        it.snap = sn;
+        s.livePlan((p) => moveNodes(p, { [it.id]: sn.point }));
+        setSnap(sn);
+        setGuides(sn.guides);
+        return;
+      }
+      case 'opening': {
+        if (!it.started) {
+          if (!moved(it.startClient)) return;
+          it.started = true;
+          s.beginGesture();
+        }
+        const base = useEditor.getState().gestureBase!.plan;
+        const o = base.openings[it.id];
+        const f = wallFrame(base, base.walls[o.wallId]);
+        const want = clampOffset(f.length, o.width, Math.round(dot(sub(world, f.a), f.u) - it.grab));
+        if (fitsOpening(base, o.wallId, want, o.width, o.id)) s.livePlan((p) => updateOpening(p, it.id, { offset: want }));
+        return;
+      }
+      case 'bg': {
+        if (!it.started) {
+          if (!moved(it.startClient)) return;
+          it.started = true;
+          s.beginGesture();
+        }
+        const d = sub(world, it.start);
+        s.live((doc) => (doc.bg ? { ...doc, bg: { ...doc.bg, cx: it.cx + d.x, cy: it.cy + d.y } } : doc));
+        return;
+      }
+      case 'marquee': {
+        if (!it.started && !moved(it.startClient)) return;
+        it.started = true;
+        setMarquee({ a: it.start, b: world });
+        return;
+      }
+    }
+
+    // Sin arrastre: vista previa de la herramienta.
+    switch (s.tool) {
+      case 'select':
+        setHover(hitTest(world));
+        break;
+      case 'wall': {
+        const sn = wallSnap(world, e.shiftKey);
+        setSnap(sn);
+        setGuides(sn.guides);
+        break;
+      }
+      case 'door':
+      case 'window':
+        setPreview(computePreview(world));
+        break;
+      case 'measure': {
+        const m = measureRef.current;
+        const sn = doSnap(world, m && !m.b ? m.a : null, e.shiftKey);
+        setSnap(sn);
+        setGuides(sn.guides);
+        break;
+      }
+      case 'calibrate': {
+        const sn = doSnap(world, calibRef.current, e.shiftKey);
+        setSnap(sn);
+        setGuides(sn.guides);
+        break;
+      }
+    }
+  };
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    const l = local(e);
+    const world = toWorld(l);
+    const s = useEditor.getState();
+    const it = inter.current;
+    inter.current = { kind: 'none' };
+    setDragInfo(null);
+    setGuides([]);
+    switch (it.kind) {
+      case 'pan':
+        setPanning(false);
+        return;
+      case 'wall':
+      case 'opening':
+      case 'bg':
+        if (it.started) s.endGesture();
+        return;
+      case 'node': {
+        if (!it.started) return;
+        const sn = it.snap;
+        if (sn?.target.kind === 'node') {
+          const keep = sn.target.id;
+          s.livePlan(() => mergeNodes(useEditor.getState().doc.plan, keep, it.id));
+          s.select({ nodes: [keep] });
+        } else if (sn?.target.kind === 'wall') {
+          const t = sn.target;
+          s.livePlan(() => {
+            const [p, nid] = splitWall(useEditor.getState().doc.plan, t.id, t.point);
+            return mergeNodes(p, nid, it.id);
+          });
+        }
+        s.endGesture();
+        setSnap(null);
+        return;
+      }
+      case 'marquee': {
+        setMarquee(null);
+        if (!it.started) {
+          if (!it.additive) s.select({});
+          return;
+        }
+        const x0 = Math.min(it.start.x, world.x);
+        const x1 = Math.max(it.start.x, world.x);
+        const y0 = Math.min(it.start.y, world.y);
+        const y1 = Math.max(it.start.y, world.y);
+        const inside = (p: Vec) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1;
+        const p = s.doc.plan;
+        const walls = Object.values(p.walls).filter((w) => inside(p.nodes[w.a]) && inside(p.nodes[w.b])).map((w) => w.id);
+        const openings = Object.values(p.openings).filter((o) => inside(openingCenter(p, o))).map((o) => o.id);
+        const prev = it.additive ? s.selection : { walls: [], openings: [], nodes: [] };
+        s.select({ walls: [...new Set([...prev.walls, ...walls])], openings: [...new Set([...prev.openings, ...openings])], nodes: prev.nodes });
+        return;
+      }
+      case 'click':
+        if (dist(it.startClient, l) < DRAG_PX * 2) toolClick(world, e.shiftKey);
+        return;
+    }
+  };
+
+  const onDoubleClick = (e: React.MouseEvent) => {
+    const s = useEditor.getState();
+    const world = toWorld(local(e));
+    if (s.tool === 'wall') {
+      setChain(null);
+      return;
+    }
+    if (s.tool !== 'select') return;
+    const hit = hitTest(world);
+    if (hit?.kind !== 'wall') return;
+    const w = s.doc.plan.walls[hit.id];
+    const f = wallFrame(s.doc.plan, w);
+    const d = Math.round(projectOnSegment(world, f.a, f.b).tc * f.length);
+    let nodeId: Id | null = null;
+    s.commitPlan((p) => {
+      const [np, nid] = splitWall(p, hit.id, add(f.a, mul(f.u, d)));
+      nodeId = nid;
+      return np;
+    });
+    if (nodeId) s.select({ nodes: [nodeId] });
+  };
+
+  // Rueda: zoom alrededor del cursor.
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+      const k = e.ctrlKey ? 0.01 : 0.0015;
+      useEditor.getState().zoomAt({ x: e.clientX - r.left, y: e.clientY - r.top }, Math.exp(-e.deltaY * scale * k));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // ---------------------------------------------------------------------------
+  // Teclado propio del lienzo
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isTyping(e.target) || document.querySelector('dialog[open]')) return;
+      const s = useEditor.getState();
+      if (e.key === ' ') {
+        // Solo si el foco no está en un botón del panel, para no impedir pulsarlo con la barra.
+        const a = document.activeElement;
+        if (a === document.body || a === hostRef.current) {
+          spaceDown.current = true;
+          e.preventDefault();
+        }
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const c = chainRef.current;
+      if (s.tool === 'wall' && c) {
+        if (/^[0-9]$/.test(e.key) || ((e.key === ',' || e.key === '.') && !numRef.current.includes(','))) {
+          setNumBuf(numRef.current + (e.key === '.' ? ',' : e.key));
+          e.preventDefault();
+          return;
+        }
+        if (e.key === 'Backspace' && numRef.current) {
+          setNumBuf(numRef.current.slice(0, -1));
+          e.preventDefault();
+          return;
+        }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const length = Number(numRef.current.replace(',', '.'));
+          if (numRef.current && length > 0) {
+            const world = toWorld(lastLocal.current);
+            const sn = wallSnap(world, false);
+            let dir = norm(sub(sn.point, c.point));
+            if (len(dir) === 0) dir = { x: 1, y: 0 };
+            const end = add(c.point, mul(dir, length));
+            commitWallTo({ kind: 'free', point: end }, end);
+            setNumBuf('');
+          } else {
+            setChain(null);
+          }
+          return;
+        }
+      }
+      if (e.key === 'Escape') {
+        if (inter.current.kind !== 'none' && inter.current.kind !== 'click') {
+          s.cancelGesture();
+          inter.current = { kind: 'none' };
+          setMarquee(null);
+          setDragInfo(null);
+          return;
+        }
+        if (numRef.current) setNumBuf('');
+        else if (chainRef.current) setChain(null);
+        else if (measureRef.current) setMeasure(null);
+        else if (calibRef.current) setCalibA(null);
+        else if (s.tool !== 'select') s.setTool('select');
+        else s.select({});
+        return;
+      }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && s.tool === 'select') {
+        e.preventDefault();
+        s.deleteSelection();
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === ' ') spaceDown.current = false;
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [wallSnap]);
+
+  // ---------------------------------------------------------------------------
+  // Dibujo
+
+  const vp = viewport;
+  const tl = screenToWorld({ x: 0, y: 0 }, view, vp);
+  const br = screenToWorld({ x: vp.w, y: vp.h }, view, vp);
+  const transform = `translate(${vp.w / 2} ${vp.h / 2}) scale(${view.zoom}) translate(${-view.x} ${-view.y})`;
+
+  const selWalls = selection.walls;
+  const hoverWall = tool === 'select' && hover?.kind === 'wall' && !selWalls.includes(hover.id) ? [hover.id] : null;
+  const chainWall = selWalls.length === 1 ? selWalls[0] : selection.openings.length === 1 ? plan.openings[selection.openings[0]]?.wallId : null;
+
+  const nodeIds = new Set<Id>();
+  for (const id of selWalls) {
+    const w = plan.walls[id];
+    if (w) nodeIds.add(w.a).add(w.b);
+  }
+  if (tool === 'select' && hover?.kind === 'node') nodeIds.add(hover.id);
+  for (const id of selection.nodes) nodeIds.delete(id);
+
+  const st = useEditor.getState();
+  const wallPreview = (() => {
+    if (tool !== 'wall' || !chain || !snap) return null;
+    const a = chain.point;
+    const b = numBuf && Number(numBuf.replace(',', '.')) > 0 ? add(a, mul(norm(sub(snap.point, a)), Number(numBuf.replace(',', '.')))) : snap.point;
+    const l = dist(a, b);
+    if (l < 0.5) return null;
+    const u = norm(sub(b, a));
+    const n = { x: -u.y, y: u.x };
+    const t = st.wallThickness[st.wallKind] / 2;
+    const poly = [add(a, mul(n, t)), add(b, mul(n, t)), add(b, mul(n, -t)), add(a, mul(n, -t))];
+    return { a, b, l, poly };
+  })();
+
+  const cursorClass = panning ? 'is-panning' : `tool-${tool}`;
+
+  return (
+    <div
+      ref={hostRef}
+      className={`canvas ${cursorClass}`}
+      tabIndex={0}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      onPointerLeave={() => {
+        if (inter.current.kind === 'none') {
+          setCursor(null);
+          setHover(null);
+          setPreview(null);
+        }
+      }}
+      onDoubleClick={onDoubleClick}
+      onContextMenu={(e) => e.preventDefault()}
+      aria-label="Plano"
+    >
+      <svg width={vp.w} height={vp.h} className="canvas-svg">
+        <Defs px={px} />
+        <g transform={transform}>
+          <GridLayer x0={tl.x} y0={tl.y} x1={br.x} y1={br.y} zoom={view.zoom} />
+          {bgImage && bg && bgUrl && bgImage.visible && <BackgroundLayer img={bgImage} place={bg} url={bgUrl} />}
+          <WallsLayer plan={plan} />
+          {hoverWall && <WallHighlight plan={plan} ids={hoverWall} className="hover-wall" />}
+          {selWalls.length > 0 && <WallHighlight plan={plan} ids={selWalls} className="sel-wall" />}
+          <OpeningsLayer plan={plan} px={px} />
+          {selection.openings.map((id) => plan.openings[id] && <OpeningHighlight key={id} plan={plan} opening={plan.openings[id]} px={px} />)}
+          {tool === 'select' && hover?.kind === 'opening' && !selection.openings.includes(hover.id) && plan.openings[hover.id] && (
+            <OpeningHighlight plan={plan} opening={plan.openings[hover.id]} px={px} />
+          )}
+          {showDims && <AllDimsLayer plan={plan} px={px} skip={chainWall} />}
+          {chainWall && <WallChainDims plan={plan} wallId={chainWall} px={px} />}
+          {tool === 'wall' && <NodeDots plan={plan} ids={Object.keys(plan.nodes)} px={px * 0.7} className="node-faint" />}
+          <NodeDots plan={plan} ids={nodeIds} px={px} className="node" />
+          <NodeDots plan={plan} ids={selection.nodes} px={px * 1.2} className="node-sel" />
+
+          {/* Herramientas */}
+          {guides.map((g, i) => (
+            <line key={i} x1={g.a.x} y1={g.a.y} x2={g.b.x} y2={g.b.y} className="guide" style={{ strokeWidth: px, strokeDasharray: `${5 * px} ${4 * px}` }} />
+          ))}
+          {wallPreview && (
+            <>
+              <path d={polyPath(wallPreview.poly)} className="wall-preview" />
+              <Dim a={wallPreview.a} b={wallPreview.b} offset={st.wallThickness[st.wallKind] / 2 + 16 * px} text={`${metres(wallPreview.l)} m`} px={px} className="dim-sel" />
+            </>
+          )}
+          {(tool === 'wall' || tool === 'measure' || tool === 'calibrate' || inter.current.kind === 'node') && snap && snap.kind !== 'free' && (
+            <SnapMark p={snap.point} kind={snap.kind} px={px} />
+          )}
+          {preview && plan.walls[preview.wallId] && (
+            <OpeningSymbol
+              f={wallFrame(plan, plan.walls[preview.wallId])}
+              kind={preview.kind}
+              offset={preview.offset}
+              width={preview.width}
+              thickness={plan.walls[preview.wallId].thickness}
+              hinge="a"
+              side={preview.side}
+              px={px}
+              className={preview.valid ? 'op-preview' : 'op-invalid'}
+            />
+          )}
+          {measure && (
+            <MeasureLine a={measure.a} b={measure.b ?? snap?.point ?? cursor ?? measure.a} px={px} className="measure" />
+          )}
+          {tool === 'calibrate' && calibA && <MeasureLine a={calibA} b={snap?.point ?? cursor ?? calibA} px={px} className="calib" />}
+          {calibration && <MeasureLine a={calibration.a} b={calibration.b} px={px} className="calib" />}
+          {marquee && (
+            <rect
+              x={Math.min(marquee.a.x, marquee.b.x)}
+              y={Math.min(marquee.a.y, marquee.b.y)}
+              width={Math.abs(marquee.b.x - marquee.a.x)}
+              height={Math.abs(marquee.b.y - marquee.a.y)}
+              className="marquee"
+              style={{ strokeWidth: px, strokeDasharray: `${4 * px} ${3 * px}` }}
+            />
+          )}
+        </g>
+      </svg>
+
+      {notice && (
+        <div className="canvas-notice" role="status">
+          <span>{notice}</span>
+          <button type="button" className="btn-link" onClick={() => useEditor.getState().setNotice(null)}>
+            Cerrar
+          </button>
+        </div>
+      )}
+      {tool === 'wall' && chain && numBuf && (
+        <div className="num-input" style={{ left: lastLocal.current.x + 16, top: lastLocal.current.y + 16 }}>
+          {numBuf} cm
+        </div>
+      )}
+      {dragInfo && (
+        <div className="num-input" style={{ left: lastLocal.current.x + 16, top: lastLocal.current.y + 16 }}>
+          {dragInfo.text}
+        </div>
+      )}
+      <div className="canvas-foot">
+        <ScaleBar zoom={view.zoom} />
+        <span className="hint">{HINTS[tool]}</span>
+        <span className="coords">{cursor ? `x ${metres(cursor.x)} · y ${metres(cursor.y)} m` : ''}</span>
+      </div>
+    </div>
+  );
+}
+
+function SnapMark({ p, kind, px }: { p: Vec; kind: SnapResult['kind']; px: number }) {
+  const r = 5 * px;
+  if (kind === 'node') return <rect x={p.x - r} y={p.y - r} width={r * 2} height={r * 2} className="snap-mark" style={{ strokeWidth: 1.5 * px }} />;
+  if (kind === 'wall') return <path d={`M${p.x} ${p.y - r}L${p.x + r} ${p.y}L${p.x} ${p.y + r}L${p.x - r} ${p.y}Z`} className="snap-mark" style={{ strokeWidth: 1.5 * px }} />;
+  return <circle cx={p.x} cy={p.y} r={r * 0.7} className="snap-mark" style={{ strokeWidth: 1.5 * px }} />;
+}
+
+function MeasureLine({ a, b, px, className }: { a: Vec; b: Vec; px: number; className: string }) {
+  const l = dist(a, b);
+  return (
+    <g className={className} pointerEvents="none">
+      <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} style={{ strokeWidth: 1.5 * px }} />
+      <circle cx={a.x} cy={a.y} r={3.5 * px} />
+      <circle cx={b.x} cy={b.y} r={3.5 * px} />
+      {l > 0.5 && (
+        <text x={(a.x + b.x) / 2} y={(a.y + b.y) / 2} dy={-8 * px} fontSize={12 * px} style={{ strokeWidth: 3 * px }} className="dim-text measure-text">
+          {metres(l)} m
+        </text>
+      )}
+    </g>
+  );
+}

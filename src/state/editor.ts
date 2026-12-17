@@ -1,0 +1,476 @@
+// Estado del editor de un proyecto: el documento (plano y posición del fondo), deshacer y rehacer,
+// selección, herramienta, vista, versiones y guardado automático del borrador.
+
+import { create } from 'zustand';
+import { dist } from '../model/geometry';
+import { newId } from '../model/ids';
+import { deleteItems, emptyPlan, emptySelection, planBounds, scalePlan, type Selection } from '../model/plan';
+import type { BgImage, BgPlacement, Draft, Id, OpeningKind, Plan, ProjectMeta, Vec, Version, VersionInfo, WallKind } from '../model/types';
+import { FORMAT, OPENING_DEFAULTS, WALL_DEFAULTS } from '../model/types';
+import { importPlanFile } from '../import/importPlan';
+import { planJson, type Repository } from '../storage/repository';
+import { bgCorners, fitRect, MAX_ZOOM, MIN_ZOOM, screenToWorld, type View, type Viewport } from './viewMath';
+
+export type Tool = 'select' | 'wall' | 'door' | 'window' | 'measure' | 'pan' | 'calibrate' | 'moveBg';
+export type Panel = 'selection' | 'background' | 'versions';
+
+export interface Doc {
+  plan: Plan;
+  bg: BgPlacement | null;
+}
+
+const HISTORY_LIMIT = 200;
+const SAVE_DELAY = 600;
+
+export const CALIBRATE_NOTICE = 'Fija la escala: haz clic en los dos extremos de una medida que conozcas (una cota, una pared, la barra de escala).';
+
+export interface EditorState {
+  repo: Repository | null;
+  dir: string | null;
+  meta: ProjectMeta | null;
+  bgImage: BgImage | null;
+  bgUrl: string | null;
+  doc: Doc;
+  past: Doc[];
+  future: Doc[];
+  /** Documento al empezar a arrastrar; mientras existe, los cambios no van al historial. */
+  gestureBase: Doc | null;
+  selection: Selection;
+  tool: Tool;
+  wallKind: WallKind;
+  wallThickness: Record<WallKind, number>;
+  doorKind: OpeningKind;
+  windowKind: OpeningKind;
+  openingWidth: Record<OpeningKind, number>;
+  view: View;
+  viewport: Viewport;
+  showDims: boolean;
+  versions: VersionInfo[];
+  baseVersion: Id | null;
+  /** JSON del plano de la versión base, para saber si hay cambios sin guardar como versión. */
+  baseJson: string;
+  saveState: 'saved' | 'pending' | 'saving' | 'error';
+  saveError: string | null;
+  panel: Panel;
+  notice: string | null;
+  /** Dos puntos marcados para fijar la escala, a falta de la medida real. */
+  calibration: { a: Vec; b: Vec } | null;
+}
+
+export interface EditorActions {
+  openProject(repo: Repository, dir: string): Promise<void>;
+  closeProject(): Promise<void>;
+  commit(fn: (doc: Doc) => Doc): void;
+  commitPlan(fn: (plan: Plan) => Plan): void;
+  beginGesture(): void;
+  live(fn: (base: Doc) => Doc): void;
+  livePlan(fn: (base: Plan) => Plan): void;
+  endGesture(): void;
+  cancelGesture(): void;
+  undo(): void;
+  redo(): void;
+  select(sel: Partial<Selection>): void;
+  deleteSelection(): void;
+  setTool(tool: Tool): void;
+  setPanel(panel: Panel): void;
+  setNotice(notice: string | null): void;
+  setViewport(vp: Viewport): void;
+  setView(view: View): void;
+  zoomAt(screen: Vec, factor: number): void;
+  fitView(): void;
+  importBackground(file: File, pdfPage?: number): Promise<void>;
+  removeBackground(): Promise<void>;
+  setBgView(patch: Partial<Pick<BgImage, 'opacity' | 'visible'>>): void;
+  setBgPlacement(patch: Partial<BgPlacement>, live?: boolean): void;
+  requestCalibration(a: Vec, b: Vec): void;
+  calibrate(realCm: number, adjustDrawn: boolean): void;
+  cancelCalibration(): void;
+  saveVersion(name: string, note: string): Promise<void>;
+  openVersion(id: Id): Promise<void>;
+  updateMeta(patch: Partial<Pick<ProjectMeta, 'name' | 'address' | 'notes'>>): void;
+}
+
+const initial = (): EditorState => ({
+  repo: null,
+  dir: null,
+  meta: null,
+  bgImage: null,
+  bgUrl: null,
+  doc: { plan: emptyPlan(), bg: null },
+  past: [],
+  future: [],
+  gestureBase: null,
+  selection: emptySelection(),
+  tool: 'select',
+  wallKind: 'tabique',
+  wallThickness: { exterior: WALL_DEFAULTS.exterior.thickness, tabique: WALL_DEFAULTS.tabique.thickness, carga: WALL_DEFAULTS.carga.thickness },
+  doorKind: 'abatible',
+  windowKind: 'ventana',
+  openingWidth: Object.fromEntries(Object.entries(OPENING_DEFAULTS).map(([k, v]) => [k, v.width])) as Record<OpeningKind, number>,
+  view: { x: 500, y: 400, zoom: 0.8 },
+  viewport: { w: 0, h: 0 },
+  showDims: true,
+  versions: [],
+  baseVersion: null,
+  baseJson: planJson(emptyPlan()),
+  saveState: 'saved',
+  saveError: null,
+  panel: 'selection',
+  notice: null,
+  calibration: null,
+});
+
+/** Planos de las versiones ya leídas, por id. */
+const versionPlans = new Map<Id, Plan>();
+let fitPending = false;
+/** Cuenta las aperturas y cierres de proyecto, para descartar una carga que llega tarde. */
+let loadSeq = 0;
+
+const info = (v: Version): VersionInfo => {
+  const { plan: _plan, ...rest } = v;
+  void _plan;
+  return rest;
+};
+
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+export function validSelection(sel: Selection, plan: Plan): Selection {
+  return {
+    walls: sel.walls.filter((id) => plan.walls[id]),
+    openings: sel.openings.filter((id) => plan.openings[id]),
+    nodes: sel.nodes.filter((id) => plan.nodes[id]),
+  };
+}
+
+export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
+  ...initial(),
+
+  async openProject(repo, dir) {
+    await get().closeProject();
+    const seq = ++loadSeq;
+    const bundle = await repo.load(dir);
+    versionPlans.clear();
+    for (const v of bundle.versions) versionPlans.set(v.id, v.plan);
+    const m = bundle.meta.background;
+    let bgImage: BgImage | null = null;
+    let bgUrl: string | null = null;
+    let bg: BgPlacement | null = null;
+    if (m) {
+      const blob = await repo.readFile(dir, m.file);
+      if (blob) {
+        bgUrl = URL.createObjectURL(blob);
+        bgImage = { file: m.file, widthPx: m.widthPx, heightPx: m.heightPx, opacity: m.opacity, visible: m.visible, source: m.source ?? m.file };
+        bg = { cx: m.cx, cy: m.cy, cmPerPx: m.cmPerPx, rotation: m.rotation, calibrated: m.calibrated };
+      }
+    }
+    if (seq !== loadSeq) {
+      if (bgUrl) URL.revokeObjectURL(bgUrl);
+      return;
+    }
+    const base = bundle.versions.find((v) => v.id === bundle.draft.baseVersion);
+    set({
+      ...initial(),
+      viewport: get().viewport,
+      repo,
+      dir,
+      meta: bundle.meta,
+      bgImage,
+      bgUrl,
+      doc: { plan: bundle.draft.plan, bg },
+      versions: bundle.versions.map(info),
+      baseVersion: base?.id ?? null,
+      baseJson: planJson(base?.plan ?? emptyPlan()),
+    });
+    get().fitView();
+  },
+
+  async closeProject() {
+    loadSeq++;
+    if (pendingSave()) await flushSave();
+    const url = get().bgUrl;
+    if (url) URL.revokeObjectURL(url);
+    versionPlans.clear();
+    set({ ...initial(), viewport: get().viewport });
+  },
+
+  commit(fn) {
+    const s = get();
+    const next = fn(s.doc);
+    if (next === s.doc) return;
+    set({ doc: next, past: [...s.past, s.doc].slice(-HISTORY_LIMIT), future: [], selection: validSelection(s.selection, next.plan) });
+  },
+
+  commitPlan(fn) {
+    get().commit((d) => {
+      const p = fn(d.plan);
+      return p === d.plan ? d : { ...d, plan: p };
+    });
+  },
+
+  beginGesture() {
+    set({ gestureBase: get().doc });
+  },
+
+  live(fn) {
+    const s = get();
+    set({ doc: fn(s.gestureBase ?? s.doc) });
+  },
+
+  livePlan(fn) {
+    get().live((d) => ({ ...d, plan: fn(d.plan) }));
+  },
+
+  endGesture() {
+    const s = get();
+    if (!s.gestureBase) return;
+    if (s.gestureBase !== s.doc) {
+      set({ past: [...s.past, s.gestureBase].slice(-HISTORY_LIMIT), future: [], gestureBase: null, selection: validSelection(s.selection, s.doc.plan) });
+    } else {
+      set({ gestureBase: null });
+    }
+  },
+
+  cancelGesture() {
+    const s = get();
+    if (s.gestureBase) set({ doc: s.gestureBase, gestureBase: null });
+  },
+
+  undo() {
+    const s = get();
+    if (s.gestureBase || !s.past.length) return;
+    const prev = s.past[s.past.length - 1];
+    set({ doc: prev, past: s.past.slice(0, -1), future: [s.doc, ...s.future], selection: validSelection(s.selection, prev.plan) });
+  },
+
+  redo() {
+    const s = get();
+    if (s.gestureBase || !s.future.length) return;
+    const next = s.future[0];
+    set({ doc: next, past: [...s.past, s.doc], future: s.future.slice(1), selection: validSelection(s.selection, next.plan) });
+  },
+
+  select(sel) {
+    const selection = { ...emptySelection(), ...sel };
+    const any = selection.walls.length + selection.openings.length + selection.nodes.length > 0;
+    set(any ? { selection, panel: 'selection' } : { selection });
+  },
+
+  deleteSelection() {
+    const { selection } = get();
+    if (!selection.walls.length && !selection.openings.length && !selection.nodes.length) return;
+    get().commitPlan((p) => deleteItems(p, selection));
+    set({ selection: emptySelection() });
+  },
+
+  setTool(tool) {
+    set({ tool, notice: tool === 'calibrate' ? CALIBRATE_NOTICE : null, calibration: null });
+  },
+
+  setPanel(panel) {
+    set({ panel });
+  },
+
+  setNotice(notice) {
+    set({ notice });
+  },
+
+  setViewport(vp) {
+    set({ viewport: vp });
+    if (fitPending && vp.w > 0 && vp.h > 0) get().fitView();
+  },
+
+  setView(view) {
+    set({ view: { ...view, zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, view.zoom)) } });
+  },
+
+  zoomAt(screen, factor) {
+    const { view, viewport } = get();
+    const world = screenToWorld(screen, view, viewport);
+    const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, view.zoom * factor));
+    set({
+      view: {
+        zoom,
+        x: world.x - (screen.x - viewport.w / 2) / zoom,
+        y: world.y - (screen.y - viewport.h / 2) / zoom,
+      },
+    });
+  },
+
+  fitView() {
+    const { viewport, doc, bgImage } = get();
+    if (viewport.w <= 0 || viewport.h <= 0) {
+      fitPending = true;
+      return;
+    }
+    fitPending = false;
+    const pts: Vec[] = [];
+    const b = planBounds(doc.plan);
+    if (b) pts.push({ x: b.minX, y: b.minY }, { x: b.maxX, y: b.maxY });
+    if (bgImage && doc.bg && bgImage.visible) pts.push(...bgCorners(bgImage, doc.bg));
+    if (!pts.length) {
+      set({ view: fitRect(0, 0, 1200, 900, viewport) });
+      return;
+    }
+    const xs = pts.map((p) => p.x);
+    const ys = pts.map((p) => p.y);
+    set({ view: fitRect(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), viewport) });
+  },
+
+  async importBackground(file, pdfPage = 1) {
+    const s = get();
+    if (!s.repo || !s.dir) return;
+    const img = await importPlanFile(file, pdfPage);
+    const name = `plano.${img.ext}`;
+    await s.repo.writeFile(s.dir, name, img.blob);
+    if (s.bgImage && s.bgImage.file !== name) await s.repo.removeFile(s.dir, s.bgImage.file).catch(() => undefined);
+    if (s.bgUrl) URL.revokeObjectURL(s.bgUrl);
+    const b = planBounds(s.doc.plan);
+    const span = b ? Math.max(b.maxX - b.minX, b.maxY - b.minY) : 1200;
+    const cmPerPx = span / Math.max(img.width, img.height);
+    const bg: BgPlacement = {
+      cx: b ? (b.minX + b.maxX) / 2 : (img.width * cmPerPx) / 2,
+      cy: b ? (b.minY + b.maxY) / 2 : (img.height * cmPerPx) / 2,
+      cmPerPx,
+      rotation: 0,
+      calibrated: false,
+    };
+    // El historial se vacía: los pasos anteriores se refieren a otra imagen.
+    set({
+      bgImage: { file: name, widthPx: img.width, heightPx: img.height, opacity: 0.6, visible: true, source: img.source },
+      bgUrl: URL.createObjectURL(img.blob),
+      doc: { ...s.doc, bg },
+      past: [],
+      future: [],
+      tool: 'calibrate',
+      panel: 'background',
+      notice: CALIBRATE_NOTICE,
+      calibration: null,
+    });
+    get().fitView();
+  },
+
+  async removeBackground() {
+    const s = get();
+    if (!s.repo || !s.dir || !s.bgImage) return;
+    await s.repo.removeFile(s.dir, s.bgImage.file).catch(() => undefined);
+    if (s.bgUrl) URL.revokeObjectURL(s.bgUrl);
+    set({ bgImage: null, bgUrl: null, doc: { ...s.doc, bg: null }, past: [], future: [], tool: s.tool === 'calibrate' || s.tool === 'moveBg' ? 'select' : s.tool, notice: null });
+  },
+
+  setBgView(patch) {
+    const img = get().bgImage;
+    if (img) set({ bgImage: { ...img, ...patch } });
+  },
+
+  setBgPlacement(patch, live = false) {
+    const apply = (d: Doc): Doc => (d.bg ? { ...d, bg: { ...d.bg, ...patch } } : d);
+    if (live) {
+      if (!get().gestureBase) get().beginGesture();
+      get().live(apply);
+    } else {
+      get().commit(apply);
+    }
+  },
+
+  requestCalibration(a, b) {
+    set({ calibration: { a, b } });
+  },
+
+  calibrate(realCm, adjustDrawn) {
+    const c = get().calibration;
+    if (!c) return;
+    const measured = dist(c.a, c.b);
+    if (measured < 1e-6 || !(realCm > 0)) return;
+    const k = realCm / measured;
+    const a = c.a;
+    get().commit((d) => ({
+      plan: adjustDrawn ? scalePlan(d.plan, a, k) : d.plan,
+      bg: d.bg ? { ...d.bg, cx: a.x + (d.bg.cx - a.x) * k, cy: a.y + (d.bg.cy - a.y) * k, cmPerPx: d.bg.cmPerPx * k, calibrated: true } : null,
+    }));
+    set({ calibration: null, tool: 'select', notice: null });
+    get().fitView();
+  },
+
+  cancelCalibration() {
+    set({ calibration: null });
+  },
+
+  async saveVersion(name, note) {
+    const s = get();
+    if (!s.repo || !s.dir) return;
+    const number = s.versions.reduce((m, v) => Math.max(m, v.number), 0) + 1;
+    const v: Version = {
+      format: FORMAT,
+      id: newId('v'),
+      number,
+      name: name.trim() || (number === 1 ? 'Estado actual' : `Versión ${number}`),
+      note: note.trim(),
+      date: new Date().toISOString(),
+      parent: s.baseVersion,
+      plan: s.doc.plan,
+    };
+    await s.repo.saveVersion(s.dir, v);
+    versionPlans.set(v.id, v.plan);
+    set({ versions: [...get().versions, info(v)], baseVersion: v.id, baseJson: planJson(v.plan) });
+  },
+
+  async openVersion(id) {
+    const s = get();
+    if (!s.repo || !s.dir) return;
+    if (!versionPlans.has(id)) for (const v of await s.repo.listVersions(s.dir)) versionPlans.set(v.id, v.plan);
+    const plan = versionPlans.get(id);
+    if (!plan) throw new Error('No se encuentra la versión.');
+    get().commit((d) => ({ ...d, plan }));
+    set({ baseVersion: id, baseJson: planJson(plan), selection: emptySelection() });
+  },
+
+  updateMeta(patch) {
+    const m = get().meta;
+    if (m) set({ meta: { ...m, ...patch } });
+  },
+}));
+
+// ---------------------------------------------------------------------------
+// Guardado automático del borrador y de los datos del proyecto
+
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let saveChain: Promise<void> = Promise.resolve();
+
+export const pendingSave = (): boolean => saveTimer !== undefined;
+
+export function flushSave(): Promise<void> {
+  if (saveTimer !== undefined) clearTimeout(saveTimer);
+  saveTimer = undefined;
+  const s = useEditor.getState();
+  if (!s.repo || !s.dir || !s.meta) return saveChain;
+  const { repo, dir } = s;
+  const now = new Date().toISOString();
+  const draft: Draft = { format: FORMAT, plan: s.doc.plan, baseVersion: s.baseVersion, modified: now };
+  const meta: ProjectMeta = { ...s.meta, modified: now, background: s.bgImage && s.doc.bg ? { ...s.bgImage, ...s.doc.bg } : null };
+  useEditor.setState({ saveState: 'saving' });
+  saveChain = saveChain.then(async () => {
+    try {
+      await repo.saveDraft(dir, draft);
+      await repo.saveMeta(dir, meta);
+      if (useEditor.getState().dir === dir && saveTimer === undefined) useEditor.setState({ saveState: 'saved', saveError: null });
+    } catch (e) {
+      useEditor.setState({ saveState: 'error', saveError: message(e) });
+    }
+  });
+  return saveChain;
+}
+
+useEditor.subscribe((s, prev) => {
+  if (!s.repo || !s.dir || s.dir !== prev.dir) return;
+  const changed =
+    s.doc.plan !== prev.doc.plan || s.doc.bg !== prev.doc.bg || s.baseVersion !== prev.baseVersion || s.bgImage !== prev.bgImage || s.meta !== prev.meta;
+  if (!changed) return;
+  if (saveTimer !== undefined) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => void flushSave(), SAVE_DELAY);
+  if (s.saveState !== 'pending') useEditor.setState({ saveState: 'pending' });
+});
+
+/** ¿Hay cambios respecto a la versión de la que parte el borrador? */
+export function isDirty(s: Pick<EditorState, 'doc' | 'baseJson'>): boolean {
+  return planJson(s.doc.plan) !== s.baseJson;
+}

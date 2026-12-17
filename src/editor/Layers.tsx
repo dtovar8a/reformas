@@ -1,0 +1,335 @@
+// Capas SVG del plano. Todo se dibuja en centímetros; "px" es lo que mide un píxel de pantalla en cm,
+// para que trazos y textos tengan siempre el mismo tamaño en pantalla.
+
+import { memo, useMemo } from 'react';
+import { add, cross, mul, sub } from '../model/geometry';
+import { metres, metres1, cm0 } from '../model/format';
+import { openingRange, openingsOfWall, piecePolygon, planBounds, wallFrame, wallPieces, type Selection, type WallFrame } from '../model/plan';
+import type { BgImage, BgPlacement, Id, Opening, OpeningKind, Plan, Vec } from '../model/types';
+
+const f2 = (v: number) => (Math.round(v * 100) / 100).toString();
+const pt = (p: Vec) => `${f2(p.x)} ${f2(p.y)}`;
+export const polyPath = (pts: Vec[]): string => 'M' + pts.map(pt).join('L') + 'Z';
+
+// ---------------------------------------------------------------------------
+
+export function Defs({ px }: { px: number }) {
+  return (
+    <defs>
+      <pattern id="grid-minor" patternUnits="userSpaceOnUse" width="10" height="10">
+        <path d="M10 0H0V10" className="grid-minor" style={{ strokeWidth: px }} />
+      </pattern>
+      <pattern id="grid-major" patternUnits="userSpaceOnUse" width="100" height="100">
+        <path d="M100 0H0V100" className="grid-major" style={{ strokeWidth: px }} />
+      </pattern>
+      <pattern id="hatch" patternUnits="userSpaceOnUse" width="8" height="8" patternTransform="rotate(45)">
+        <line x1="0" y1="0" x2="0" y2="8" className="hatch-line" style={{ strokeWidth: 2.2 }} />
+      </pattern>
+    </defs>
+  );
+}
+
+export const GridLayer = memo(function GridLayer({ x0, y0, x1, y1, zoom }: { x0: number; y0: number; x1: number; y1: number; zoom: number }) {
+  const w = x1 - x0;
+  const h = y1 - y0;
+  return (
+    <g pointerEvents="none">
+      {zoom * 10 >= 7 && <rect x={x0} y={y0} width={w} height={h} fill="url(#grid-minor)" />}
+      {zoom * 100 >= 6 && <rect x={x0} y={y0} width={w} height={h} fill="url(#grid-major)" />}
+    </g>
+  );
+});
+
+export const BackgroundLayer = memo(function BackgroundLayer({ img, place, url }: { img: BgImage; place: BgPlacement; url: string }) {
+  return (
+    <g
+      transform={`translate(${f2(place.cx)} ${f2(place.cy)}) rotate(${place.rotation}) scale(${place.cmPerPx})`}
+      opacity={img.opacity}
+      pointerEvents="none"
+    >
+      <image className="bg-image" href={url} x={-img.widthPx / 2} y={-img.heightPx / 2} width={img.widthPx} height={img.heightPx} preserveAspectRatio="none" />
+    </g>
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Muros
+
+function wallPath(plan: Plan, ids: Id[]): string {
+  let d = '';
+  for (const id of ids) {
+    const w = plan.walls[id];
+    if (!w) continue;
+    const f = wallFrame(plan, w);
+    for (const [s, e] of wallPieces(plan, w)) d += polyPath(piecePolygon(f, s, e, w.thickness));
+  }
+  return d;
+}
+
+export const WallsLayer = memo(function WallsLayer({ plan }: { plan: Plan }) {
+  const { all, carga } = useMemo(() => {
+    const walls = Object.values(plan.walls);
+    return {
+      all: wallPath(plan, walls.map((w) => w.id)),
+      carga: wallPath(
+        plan,
+        walls.filter((w) => w.kind === 'carga').map((w) => w.id),
+      ),
+    };
+  }, [plan]);
+  return (
+    <g pointerEvents="none">
+      <path className="wall" d={all} />
+      {carga && <path className="wall-carga" d={carga} />}
+    </g>
+  );
+});
+
+export function WallHighlight({ plan, ids, className }: { plan: Plan; ids: Id[]; className: string }) {
+  const d = useMemo(() => wallPath(plan, ids), [plan, ids]);
+  if (!d) return null;
+  return <path className={className} d={d} pointerEvents="none" />;
+}
+
+// ---------------------------------------------------------------------------
+// Puertas y ventanas
+
+interface SymbolProps {
+  f: WallFrame;
+  kind: OpeningKind;
+  offset: number;
+  width: number;
+  thickness: number;
+  hinge: 'a' | 'b';
+  side: 1 | -1;
+  entry?: boolean;
+  px: number;
+  className?: string;
+}
+
+export function OpeningSymbol({ f, kind, offset, width, thickness, hinge, side, entry, px, className }: SymbolProps) {
+  const s = offset - width / 2;
+  const e = offset + width / 2;
+  const ps = add(f.a, mul(f.u, s));
+  const pe = add(f.a, mul(f.u, e));
+  const h = thickness / 2;
+  const nSide = mul(f.n, side);
+  const hingeP = hinge === 'a' ? ps : pe;
+  const otherP = hinge === 'a' ? pe : ps;
+  const jamb = (p: Vec) => <line x1={p.x + f.n.x * h} y1={p.y + f.n.y * h} x2={p.x - f.n.x * h} y2={p.y - f.n.y * h} className="op-jamb" />;
+  const cls = `op ${entry ? 'op-entry' : ''} ${className ?? ''}`;
+
+  if (kind === 'ventana' || kind === 'balconera') {
+    const box = piecePolygon(f, s, e, thickness);
+    const line = (k: number) => {
+      const a = add(ps, mul(f.n, k));
+      const b = add(pe, mul(f.n, k));
+      return <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="op-glass" />;
+    };
+    return (
+      <g className={cls}>
+        <path d={polyPath(box)} className="op-window" />
+        {kind === 'ventana' ? line(0) : [line(-h / 3), line(h / 3)]}
+      </g>
+    );
+  }
+
+  if (kind === 'abatible') {
+    const tip = add(hingeP, mul(nSide, width));
+    const sweep = cross(sub(tip, hingeP), sub(otherP, hingeP)) > 0 ? 1 : 0;
+    return (
+      <g className={cls}>
+        {jamb(ps)}
+        {jamb(pe)}
+        <line x1={hingeP.x} y1={hingeP.y} x2={tip.x} y2={tip.y} className="op-leaf" />
+        <path d={`M${pt(tip)}A${f2(width)} ${f2(width)} 0 0 ${sweep} ${pt(otherP)}`} className="op-arc" />
+      </g>
+    );
+  }
+
+  if (kind === 'corredera') {
+    // Hoja por fuera del muro, en el lado de apertura.
+    const off = h + 3;
+    const leaf = [add(ps, mul(nSide, off)), add(pe, mul(nSide, off)), add(pe, mul(nSide, off + 4)), add(ps, mul(nSide, off + 4))];
+    return (
+      <g className={cls}>
+        {jamb(ps)}
+        {jamb(pe)}
+        <path d={polyPath(leaf)} className="op-slide" />
+      </g>
+    );
+  }
+
+  if (kind === 'empotrada') {
+    // Hoja dentro del muro y, discontinuo, el hueco del tabique donde se esconde.
+    const dir = hinge === 'a' ? mul(f.u, -1) : f.u;
+    const pocketEnd = add(hingeP, mul(dir, width));
+    const leaf = [add(ps, mul(f.n, 2)), add(pe, mul(f.n, 2)), add(pe, mul(f.n, -2)), add(ps, mul(f.n, -2))];
+    const pocket = [add(hingeP, mul(f.n, h * 0.55)), add(pocketEnd, mul(f.n, h * 0.55)), add(pocketEnd, mul(f.n, -h * 0.55)), add(hingeP, mul(f.n, -h * 0.55))];
+    return (
+      <g className={cls}>
+        {jamb(ps)}
+        {jamb(pe)}
+        <path d={polyPath(pocket)} className="op-pocket" style={{ strokeWidth: px, strokeDasharray: `${4 * px} ${3 * px}` }} />
+        <path d={polyPath(leaf)} className="op-slide" />
+      </g>
+    );
+  }
+
+  // Paso sin puerta.
+  return (
+    <g className={cls}>
+      {jamb(ps)}
+      {jamb(pe)}
+      <line x1={ps.x} y1={ps.y} x2={pe.x} y2={pe.y} className="op-pass" style={{ strokeWidth: px, strokeDasharray: `${4 * px} ${3 * px}` }} />
+    </g>
+  );
+}
+
+export const OpeningsLayer = memo(function OpeningsLayer({ plan, px }: { plan: Plan; px: number }) {
+  return (
+    <g pointerEvents="none">
+      {Object.values(plan.openings).map((o) => {
+        const w = plan.walls[o.wallId];
+        if (!w) return null;
+        return <OpeningSymbol key={o.id} f={wallFrame(plan, w)} {...o} thickness={w.thickness} px={px} />;
+      })}
+    </g>
+  );
+});
+
+export function OpeningHighlight({ plan, opening, px }: { plan: Plan; opening: Opening; px: number }) {
+  const w = plan.walls[opening.wallId];
+  if (!w) return null;
+  const f = wallFrame(plan, w);
+  const [s, e] = openingRange(opening);
+  return <path d={polyPath(piecePolygon(f, s, e, w.thickness + 8 * px))} className="sel-opening" pointerEvents="none" />;
+}
+
+// ---------------------------------------------------------------------------
+// Cotas
+
+interface DimProps {
+  a: Vec;
+  b: Vec;
+  /** Desplazamiento perpendicular en cm. */
+  offset: number;
+  text: string;
+  px: number;
+  className?: string;
+}
+
+/** Cota con líneas de referencia y texto centrado, siempre legible. */
+export function Dim({ a, b, offset, text, px, className }: DimProps) {
+  const d = sub(b, a);
+  const l = Math.hypot(d.x, d.y);
+  if (l < 1e-6) return null;
+  const u = { x: d.x / l, y: d.y / l };
+  const n = { x: -u.y, y: u.x };
+  const a2 = add(a, mul(n, offset));
+  const b2 = add(b, mul(n, offset));
+  const mid = { x: (a2.x + b2.x) / 2, y: (a2.y + b2.y) / 2 };
+  let ang = (Math.atan2(u.y, u.x) * 180) / Math.PI;
+  if (ang > 90.01 || ang < -89.99) ang += 180;
+  const tick = 4 * px;
+  const tk = (p: Vec) => {
+    const t1 = add(p, mul({ x: u.x + n.x, y: u.y + n.y }, tick));
+    const t2 = add(p, mul({ x: u.x + n.x, y: u.y + n.y }, -tick));
+    return <line x1={t1.x} y1={t1.y} x2={t2.x} y2={t2.y} />;
+  };
+  return (
+    <g className={`dim ${className ?? ''}`} style={{ strokeWidth: px }} pointerEvents="none">
+      <line x1={a.x + n.x * Math.sign(offset) * 2 * px} y1={a.y + n.y * Math.sign(offset) * 2 * px} x2={a2.x + n.x * Math.sign(offset) * 3 * px} y2={a2.y + n.y * Math.sign(offset) * 3 * px} className="dim-ext" />
+      <line x1={b.x + n.x * Math.sign(offset) * 2 * px} y1={b.y + n.y * Math.sign(offset) * 2 * px} x2={b2.x + n.x * Math.sign(offset) * 3 * px} y2={b2.y + n.y * Math.sign(offset) * 3 * px} className="dim-ext" />
+      <line x1={a2.x} y1={a2.y} x2={b2.x} y2={b2.y} />
+      {tk(a2)}
+      {tk(b2)}
+      <text
+        x={mid.x}
+        y={mid.y}
+        transform={`rotate(${f2(ang)} ${f2(mid.x)} ${f2(mid.y)})`}
+        dy={-4 * px}
+        fontSize={11 * px}
+        style={{ strokeWidth: 3 * px }}
+        className="dim-text"
+      >
+        {text}
+      </text>
+    </g>
+  );
+}
+
+/** Etiqueta de longitud junto a cada muro y medidas totales. */
+export const AllDimsLayer = memo(function AllDimsLayer({ plan, px, skip }: { plan: Plan; px: number; skip?: Id | null }) {
+  const b = planBounds(plan);
+  return (
+    <g pointerEvents="none">
+      {Object.values(plan.walls).map((w) => {
+        const f = wallFrame(plan, w);
+        if (w.id === skip || f.length * (1 / px) < 28) return null;
+        const mid = add(f.a, mul(f.u, f.length / 2));
+        const p = add(mid, mul(f.n, w.thickness / 2 + 9 * px));
+        let ang = (Math.atan2(f.u.y, f.u.x) * 180) / Math.PI;
+        if (ang > 90.01 || ang < -89.99) ang += 180;
+        return (
+          <text
+            key={w.id}
+            x={p.x}
+            y={p.y}
+            dy={3.5 * px}
+            transform={`rotate(${f2(ang)} ${f2(p.x)} ${f2(p.y)})`}
+            fontSize={10 * px}
+            style={{ strokeWidth: 3 * px }}
+            className="dim-text dim-wall"
+          >
+            {metres(f.length)}
+          </text>
+        );
+      })}
+      {b && (
+        <>
+          <Dim a={{ x: b.minX, y: b.minY }} b={{ x: b.maxX, y: b.minY }} offset={-28 * px} text={`≈ ${metres1(b.maxX - b.minX)} m`} px={px} className="dim-total" />
+          <Dim a={{ x: b.minX, y: b.maxY }} b={{ x: b.minX, y: b.minY }} offset={-28 * px} text={`≈ ${metres1(b.maxY - b.minY)} m`} px={px} className="dim-total" />
+        </>
+      )}
+    </g>
+  );
+});
+
+/** Cotas encadenadas de un muro: tramos macizos y huecos, en cm. */
+export function WallChainDims({ plan, wallId, px }: { plan: Plan; wallId: Id; px: number }) {
+  const w = plan.walls[wallId];
+  if (!w) return null;
+  const f = wallFrame(plan, w);
+  const stops = [0];
+  for (const o of openingsOfWall(plan, wallId)) {
+    const [s, e] = openingRange(o);
+    stops.push(Math.max(0, s), Math.min(f.length, e));
+  }
+  stops.push(f.length);
+  const off = w.thickness / 2 + 22 * px;
+  const segs: [number, number][] = [];
+  for (let i = 0; i < stops.length - 1; i++) if (stops[i + 1] - stops[i] > 0.5) segs.push([stops[i], stops[i + 1]]);
+  const at = (d: number) => add(f.a, mul(f.u, d));
+  return (
+    <g>
+      {segs.length > 1 &&
+        segs.map(([s, e]) => <Dim key={`${s}-${e}`} a={at(s)} b={at(e)} offset={off} text={cm0(e - s)} px={px} className="dim-sel" />)}
+      <Dim a={f.a} b={f.b} offset={segs.length > 1 ? off + 20 * px : off} text={`${metres(f.length)} m`} px={px} className="dim-sel" />
+    </g>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Nudos
+
+export function NodeDots({ plan, ids, px, className }: { plan: Plan; ids: Iterable<Id>; px: number; className: string }) {
+  const out = [];
+  for (const id of ids) {
+    const n = plan.nodes[id];
+    if (n) out.push(<circle key={id} cx={n.x} cy={n.y} r={4 * px} className={className} style={{ strokeWidth: 1.5 * px }} />);
+  }
+  return <g pointerEvents="none">{out}</g>;
+}
+
+export type { Selection };
