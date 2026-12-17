@@ -16,7 +16,7 @@ const planArg = process.argv[2];
 const server = await preview({ root, logLevel: 'silent', preview: { port: 4317, strictPort: false } });
 const url = server.resolvedUrls.local[0];
 const browser = await chromium.launch({ channel: process.env.E2E_CHANNEL ?? 'msedge', headless: true });
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -379,11 +379,67 @@ try {
   await page.getByRole('heading', { name: 'Reforma Mayor, 1 2ºB' }).waitFor();
   check((await state(() => Object.keys(window.__reformas.useEditor.getState().doc.plan.rooms).length)) === tags, `al recargar se conservan los nombres (${tags})`);
 
-  // Tema oscuro, con las obras a la vista.
+  // ---------------------------------------------------------------------------
+  // Fase 3: vista 3D (antes, una puerta en el tabique nuevo para verla también en 3D)
+  await page.keyboard.press('p');
+  await clickWorld({ x: tabX + 160 - 15, y: P.a.y + (P.d.y - P.a.y) * 0.3 });
+  await page.keyboard.press('v');
+  await page.getByRole('button', { name: '3D', exact: true }).click();
+  await page.locator('.l3d-layer[data-ready="1"]').waitFor({ timeout: 20000 });
+  await page.waitForTimeout(400);
+  const labels3d = await page.locator('.l3d-name').allTextContents();
+  check(labels3d.includes('Salón') && labels3d.includes('Baño'), `la vista 3D muestra el plano con los nombres (${labels3d.join(', ')})`);
+  const painted = await page.evaluate(() => {
+    // El lienzo WebGL tiene que haber pintado algo distinto del fondo.
+    const c = document.querySelector('.v3d-canvas');
+    const t = document.createElement('canvas');
+    t.width = 64;
+    t.height = 64;
+    const g = t.getContext('2d');
+    g.drawImage(c, 0, 0, 64, 64);
+    const d = g.getImageData(0, 0, 64, 64).data;
+    const colours = new Set();
+    for (let i = 0; i < d.length; i += 4) colours.add(`${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`);
+    return colours.size;
+  });
+  check(painted > 8, `el lienzo 3D pinta la escena (${painted} tonos)`);
+  await shot('3d-general');
+  await page.getByRole('checkbox', { name: 'Muros bajos' }).check();
+  await page.waitForTimeout(300);
+  await shot('3d-muros-bajos');
+  await page.getByRole('button', { name: 'Cenital' }).click();
+  await page.waitForTimeout(1000);
+  await shot('3d-cenital');
+  // Clic en un suelo: selecciona la estancia.
+  await page.getByRole('tab', { name: 'Selección' }).click();
+  const box = await page.locator('.v3d-canvas').boundingBox();
+  const target = await page.evaluate(() => {
+    const el = [...document.querySelectorAll('.l3d')].find((e) => e.textContent.includes('Salón'));
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.bottom + 30 };
+  });
+  await page.mouse.click(Math.min(target.x, box.x + box.width - 5), Math.min(target.y, box.y + box.height - 5));
+  await page.waitForTimeout(200);
+  check((await page.locator('input[list="room-names"]').inputValue().catch(() => '')) === 'Salón', 'un clic en el suelo selecciona la estancia');
+  const dl = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Guardar imagen' }).click();
+  const file = await dl;
+  check(/3D\.png$/.test(file.suggestedFilename()), `guarda la vista como imagen (${file.suggestedFilename()})`);
+  await page.keyboard.press('2');
+  await page.locator('.canvas').waitFor();
+  check(true, 'vuelve a 2D con la tecla 2');
+
+  // Tema oscuro, con las obras a la vista, en 2D y en 3D.
   await page.keyboard.press('o');
   await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
   await page.waitForTimeout(150);
   await shot('editor-oscuro');
+  await page.keyboard.press('3');
+  await page.locator('.l3d-layer[data-ready="1"]').waitFor({ timeout: 20000 });
+  await page.getByRole('checkbox', { name: 'Muros bajos' }).uncheck();
+  await page.getByRole('button', { name: 'General' }).click();
+  await page.waitForTimeout(1000);
+  await shot('3d-oscuro-obras');
 
   check(errors.length === 0, `sin errores en la consola${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } catch (e) {

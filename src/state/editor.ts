@@ -14,6 +14,21 @@ import { bgCorners, fitRect, MAX_ZOOM, MIN_ZOOM, screenToWorld, type View, type 
 
 export type Tool = 'select' | 'wall' | 'door' | 'window' | 'measure' | 'pan' | 'calibrate' | 'moveBg';
 export type Panel = 'selection' | 'surfaces' | 'background' | 'versions';
+export type ViewMode = '2d' | '3d';
+
+export interface View3DOptions {
+  /** Qué se ve en 3D: el borrador o una versión guardada. */
+  source: 'draft' | Id;
+  /** Muros cortados a 120 cm, como en el artefacto. */
+  cut: boolean;
+  labels: boolean;
+}
+
+/** Petición a la vista 3D; seq cambia en cada una para poder repetirla. */
+export interface View3DRequest {
+  kind: 'general' | 'cenital' | 'image';
+  seq: number;
+}
 
 export interface Doc {
   plan: Plan;
@@ -52,6 +67,9 @@ export interface EditorState {
   obrasRef: Id | null;
   /** Plano de esa versión. */
   obrasPlan: Plan | null;
+  mode: ViewMode;
+  v3d: View3DOptions;
+  v3dRequest: View3DRequest | null;
   versions: VersionInfo[];
   baseVersion: Id | null;
   /** JSON del plano de la versión base, para saber si hay cambios sin guardar como versión. */
@@ -99,6 +117,9 @@ export interface EditorActions {
   setShowRooms(on: boolean): void;
   /** Muestra las obras respecto a una versión, o las oculta con null. */
   setObras(ref: Id | null): Promise<void>;
+  setMode(mode: ViewMode): void;
+  setV3d(patch: Partial<View3DOptions>): void;
+  request3d(kind: View3DRequest['kind']): void;
 }
 
 const initial = (): EditorState => ({
@@ -124,6 +145,9 @@ const initial = (): EditorState => ({
   showRooms: true,
   obrasRef: null,
   obrasPlan: null,
+  mode: '2d',
+  v3d: { source: 'draft', cut: false, labels: true },
+  v3dRequest: null,
   versions: [],
   baseVersion: null,
   baseJson: planJson(emptyPlan()),
@@ -286,7 +310,8 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
   },
 
   setTool(tool) {
-    set({ tool, notice: tool === 'calibrate' ? CALIBRATE_NOTICE : null, calibration: null });
+    // Las herramientas dibujan en el plano: si se elige una desde la vista 3D, se vuelve a 2D.
+    set({ tool, notice: tool === 'calibrate' ? CALIBRATE_NOTICE : null, calibration: null, mode: '2d' });
   },
 
   setPanel(panel) {
@@ -450,6 +475,18 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
   updateMeta(patch) {
     const m = get().meta;
     if (m) set({ meta: { ...m, ...patch } });
+  },
+
+  setMode(mode) {
+    set({ mode, ...(mode === '3d' ? { calibration: null, notice: null } : {}) });
+  },
+
+  setV3d(patch) {
+    set({ v3d: { ...get().v3d, ...patch } });
+  },
+
+  request3d(kind) {
+    set({ v3dRequest: { kind, seq: (get().v3dRequest?.seq ?? 0) + 1 } });
   },
 
   setShowDims(on) {

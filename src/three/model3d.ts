@@ -1,0 +1,148 @@
+// Del plano a piezas 3D, sin Three.js: tramos de muro, antepechos y dinteles, vidrios, hojas de puerta
+// y suelos. La escena (scene.ts) solo convierte estas piezas en mallas, así que esto se puede probar
+// sin WebGL.
+//
+// Coordenadas: las del plano en cm (x a la derecha, y hacia abajo) y z hacia arriba, desde el suelo.
+
+import { add, mul } from '../model/geometry';
+import { diffWalls } from '../model/diff';
+import { openingRange, openingsOfWall, planBounds, wallFrame, wallPieces, type Bounds } from '../model/plan';
+import { detectRooms } from '../model/rooms';
+import type { Id, Plan, RoomUse, Vec } from '../model/types';
+import { isSeparator, isWindowKind } from '../model/types';
+
+/** Altura de corte, como en el artefacto: por encima de ella los muros no se dibujan. */
+export const CUT_HEIGHT = 120;
+
+/** Prisma recto apoyado en el plano: un rectángulo de largo × grueso, girado, de z0 a z1. */
+export interface Box {
+  /** Centro en planta. */
+  c: Vec;
+  /** Dirección del largo (unitaria). */
+  u: Vec;
+  length: number;
+  thickness: number;
+  z0: number;
+  z1: number;
+}
+
+export type WallPart = Box & { wallId: Id; kind: 'wall' | 'sill' | 'lintel'; carga: boolean };
+
+export interface Pane extends Box {
+  openingId: Id;
+}
+
+export interface Leaf extends Box {
+  openingId: Id;
+  entry: boolean;
+}
+
+export interface Floor {
+  key: string;
+  polygon: Vec[];
+  use: RoomUse | null;
+  name: string;
+  area: number;
+  labelAt: Vec;
+}
+
+export interface Model3D {
+  walls: WallPart[];
+  panes: Pane[];
+  leaves: Leaf[];
+  floors: Floor[];
+  /** Obras respecto al plano de referencia, si se ha dado. */
+  demolished: Box[];
+  added: Box[];
+  bounds: Bounds | null;
+  /** Altura máxima de lo dibujado. */
+  top: number;
+}
+
+export interface Options {
+  /** Altura de corte en cm, o null para ver los muros enteros. */
+  cut: number | null;
+  /** Plano con el que comparar para mostrar las obras. */
+  ref?: Plan | null;
+}
+
+const LEAF = 4;
+const PANE = 2;
+
+function box(a: Vec, u: Vec, s: number, e: number, thickness: number, z0: number, z1: number): Box {
+  return { c: add(a, mul(u, (s + e) / 2)), u, length: e - s, thickness, z0, z1 };
+}
+
+export function buildModel(plan: Plan, opts: Options): Model3D {
+  const walls: WallPart[] = [];
+  const panes: Pane[] = [];
+  const leaves: Leaf[] = [];
+  let top = 0;
+  const clip = (h: number) => (opts.cut === null ? h : Math.min(h, opts.cut));
+
+  for (const w of Object.values(plan.walls)) {
+    if (isSeparator(w)) continue;
+    const f = wallFrame(plan, w);
+    const h = clip(w.height);
+    top = Math.max(top, h);
+    const carga = w.kind === 'carga';
+    for (const [s, e] of wallPieces(plan, w)) if (e - s > 0.1) walls.push({ ...box(f.a, f.u, s, e, w.thickness, 0, h), wallId: w.id, kind: 'wall', carga });
+
+    for (const o of openingsOfWall(plan, w.id)) {
+      const [s0, e0] = openingRange(o);
+      const s = Math.max(0, s0);
+      const e = Math.min(f.length, e0);
+      if (e - s < 0.1) continue;
+      const sill = Math.min(o.sill, h);
+      if (sill > 0.1) walls.push({ ...box(f.a, f.u, s, e, w.thickness, 0, sill), wallId: w.id, kind: 'sill', carga });
+      if (o.head < h - 0.1) walls.push({ ...box(f.a, f.u, s, e, w.thickness, o.head, h), wallId: w.id, kind: 'lintel', carga });
+      const glassTop = Math.min(o.head, h);
+
+      if (isWindowKind(o.kind)) {
+        if (glassTop - o.sill > 0.1) panes.push({ ...box(f.a, f.u, s, e, PANE, o.sill, glassTop), openingId: o.id });
+        continue;
+      }
+      const leafTop = Math.min(o.head, h);
+      if (leafTop < 0.1) continue;
+      const entry = !!o.entry;
+      const width = e - s;
+      const hingeAt = o.hinge === 'a' ? s : e;
+      const hingeP = add(f.a, mul(f.u, hingeAt));
+      const nSide = mul(f.n, o.side);
+      if (o.kind === 'abatible') {
+        // Abierta a 90°, como en el plano: la hoja sale del muro por el lado de apertura.
+        const inner = add(hingeP, mul(nSide, w.thickness / 2));
+        leaves.push({ c: add(inner, mul(nSide, width / 2)), u: nSide, length: width, thickness: LEAF, z0: 0, z1: leafTop, openingId: o.id, entry });
+      } else if (o.kind === 'corredera') {
+        // Hoja por fuera del muro, recogida junto al hueco.
+        const off = w.thickness / 2 + 3 + LEAF / 2;
+        const dir = o.hinge === 'a' ? -1 : 1;
+        const c = add(add(hingeP, mul(f.u, (dir * width) / 2)), mul(nSide, off));
+        leaves.push({ c, u: f.u, length: width, thickness: LEAF, z0: 0, z1: leafTop, openingId: o.id, entry });
+      }
+      // Empotrada: la hoja queda dentro del muro. Paso: no tiene hoja.
+    }
+  }
+
+  const floors: Floor[] = detectRooms(plan).rooms.map((r) => ({ key: r.key, polygon: r.polygon, use: r.use, name: r.name, area: r.area, labelAt: r.labelAt }));
+
+  let demolished: Box[] = [];
+  let added: Box[] = [];
+  if (opts.ref) {
+    const d = diffWalls(opts.ref, plan);
+    const toBox = (h: (t: number) => number) => (g: { a: Vec; b: Vec; thickness: number }) => {
+      const dx = g.b.x - g.a.x;
+      const dy = g.b.y - g.a.y;
+      const l = Math.hypot(dx, dy);
+      const u = { x: dx / l, y: dy / l };
+      return box(g.a, u, 0, l, g.thickness, 0, h(g.thickness));
+    };
+    const maxHeight = (p: Plan) => Math.max(0, ...Object.values(p.walls).map((w) => w.height));
+    const refTop = clip(maxHeight(opts.ref));
+    const curTop = clip(maxHeight(plan));
+    demolished = d.demolished.map(toBox(() => refTop));
+    added = d.added.map(toBox(() => curTop));
+  }
+
+  return { walls, panes, leaves, floors, demolished, added, bounds: planBounds(plan), top };
+}

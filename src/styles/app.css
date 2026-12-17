@@ -21,6 +21,12 @@
   --z-paso: #e6e9ec;
   --z-ext: #dcead4;
   --z-none: #f3f4f5;
+  --wall3d: #f3f2ef;
+  --ground3d: #e2e6e9;
+  --door3d: #d8ccba;
+  --furn3d: #ffffff;
+  --dark3d: #2a3138;
+  --furn: #8995a0;
   --label-bg: rgba(255, 255, 255, 0.86);
   --shadow: 0 10px 30px rgba(26, 33, 41, 0.16);
   --f-display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
@@ -52,6 +58,12 @@
     --z-paso: #232a31;
     --z-ext: #22301f;
     --z-none: #1d2329;
+    --wall3d: #58616a;
+    --ground3d: #13181d;
+    --door3d: #7a6a55;
+    --furn3d: #7d8894;
+    --dark3d: #0c0f12;
+    --furn: #717e8a;
     --label-bg: rgba(23, 29, 35, 0.86);
     --shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
     color-scheme: dark;
@@ -83,6 +95,12 @@
   --z-paso: #232a31;
   --z-ext: #22301f;
   --z-none: #1d2329;
+  --wall3d: #58616a;
+  --ground3d: #13181d;
+  --door3d: #7a6a55;
+  --furn3d: #7d8894;
+  --dark3d: #0c0f12;
+  --furn: #717e8a;
   --label-bg: rgba(23, 29, 35, 0.86);
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
   color-scheme: dark;
@@ -1455,4 +1473,74 @@ p {
 }
 .delta.is-down {
   color: var(--new);
+}
+
+/* ---------------------------------------------------------------------------
+   Vista 3D */
+.v3d {
+  position: relative;
+  overflow: hidden;
+  background: var(--paper);
+  min-height: 0;
+}
+.v3d-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+.v3d-canvas:active {
+  cursor: grabbing;
+}
+.v3d-failed {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+}
+.l3d-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.l3d {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 4px 7px;
+  border-radius: 3px;
+  background: var(--label-bg);
+  white-space: nowrap;
+  will-change: transform;
+}
+.l3d-name {
+  font: 600 12px/1 var(--f-display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+.l3d-area {
+  font: 500 10px/1 var(--f-mono);
+  color: var(--muted);
+}
+.field-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 13px var(--f-display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.field-inline select {
+  font: 500 13px var(--f-body);
+  letter-spacing: 0;
+  text-transform: none;
+  padding: 4px 6px;
 }

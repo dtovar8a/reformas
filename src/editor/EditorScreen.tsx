@@ -1,9 +1,9 @@
 // Pantalla del editor de un proyecto.
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import type { OpeningKind, WallKind } from '../model/types';
 import { DOOR_KINDS, OPENING_DEFAULTS, WALL_DEFAULTS, WINDOW_KINDS } from '../model/types';
-import { useEditor, type Panel, type Tool } from '../state/editor';
+import { useEditor, type Panel, type Tool, type ViewMode } from '../state/editor';
 import type { Repository } from '../storage/repository';
 import { IconBack, IconDoor, IconFit, IconHand, IconMeasure, IconRedo, IconSelect, IconUndo, IconWall, IconWindow } from '../ui/icons';
 import { NumberField } from '../ui/NumberField';
@@ -14,6 +14,9 @@ import { Canvas } from './Canvas';
 import { PropertiesPanel } from './PropertiesPanel';
 import { SurfacesPanel } from './SurfacesPanel';
 import { SaveVersionDialog, VersionsPanel, useDirty } from './VersionsPanel';
+
+// Three.js solo se descarga al abrir la vista 3D.
+const View3D = lazy(() => import('../three/View3D'));
 
 const TOOLS: { tool: Tool; label: string; key: string; icon: ReactNode }[] = [
   { tool: 'select', label: 'Seleccionar', key: 'V', icon: <IconSelect /> },
@@ -74,7 +77,10 @@ export function EditorScreen({ repo, dir, onBack }: { repo: Repository; dir: str
       else if (k === 'c') s.setShowDims(!s.showDims);
       else if (k === 'e') s.setShowRooms(!s.showRooms);
       else if (k === 'o') toggleObras();
-      else if (k === 'f') s.fitView();
+      else if (k === 'f') {
+        if (s.mode === '3d') s.request3d('general');
+        else s.fitView();
+      } else if (k === '2' || k === '3') s.setMode(k === '2' ? '2d' : '3d');
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -99,13 +105,23 @@ export function EditorScreen({ repo, dir, onBack }: { repo: Repository; dir: str
         <Toolbar />
         <main className="editor-main">
           <OptionsBar />
-          <Canvas />
+          <Stage />
         </main>
         <SidePanel onSave={() => setSaving(true)} />
       </div>
       {saving && <SaveVersionDialog onClose={() => setSaving(false)} />}
       {calibrating && <CalibrateDialog />}
     </div>
+  );
+}
+
+function Stage() {
+  const mode = useEditor((s) => s.mode);
+  if (mode === '2d') return <Canvas />;
+  return (
+    <Suspense fallback={<div className="v3d v3d-failed muted">Cargando la vista 3D…</div>}>
+      <View3D />
+    </Suspense>
   );
 }
 
@@ -128,6 +144,7 @@ function Header({ onBack, onSave }: { onBack: () => void; onSave: () => void }) 
         {meta.address && <span className="muted small">{meta.address}</span>}
       </div>
       <div className="head-actions">
+        <ModeSwitch />
         <button type="button" className="icon-btn" title="Deshacer (Ctrl+Z)" aria-label="Deshacer" disabled={!canUndo} onClick={() => useEditor.getState().undo()}>
           <IconUndo />
         </button>
@@ -148,15 +165,16 @@ function Header({ onBack, onSave }: { onBack: () => void; onSave: () => void }) 
 
 function Toolbar() {
   const tool = useEditor((s) => s.tool);
+  const is3d = useEditor((s) => s.mode === '3d');
   return (
     <nav className="toolbar" aria-label="Herramientas">
       {TOOLS.map((t) => (
         <button
           key={t.tool}
           type="button"
-          className={`tool ${tool === t.tool ? 'is-on' : ''}`}
-          aria-pressed={tool === t.tool}
-          title={`${t.label} (${t.key})`}
+          className={`tool ${tool === t.tool && !is3d ? 'is-on' : ''}`}
+          aria-pressed={tool === t.tool && !is3d}
+          title={is3d ? `${t.label} (${t.key}) · vuelve a 2D` : `${t.label} (${t.key})`}
           onClick={() => useEditor.getState().setTool(t.tool)}
         >
           {t.icon}
@@ -190,8 +208,11 @@ function OptionsBar() {
   const showRooms = useEditor((s) => s.showRooms);
   const obrasOn = useEditor((s) => !!s.obrasRef);
   const hasVersions = useEditor((s) => s.versions.length > 0);
+  const mode = useEditor((s) => s.mode);
   const set = useEditor.setState;
   const opKind = tool === 'door' ? doorKind : windowKind;
+
+  if (mode === '3d') return <Options3D />;
 
   return (
     <div className="options-bar">
@@ -243,6 +264,68 @@ function OptionsBar() {
         <button type="button" className="icon-btn" title="Encajar el plano (F)" aria-label="Encajar el plano en la pantalla" onClick={() => useEditor.getState().fitView()}>
           <IconFit />
         </button>
+      </div>
+    </div>
+  );
+}
+
+function ModeSwitch() {
+  const mode = useEditor((s) => s.mode);
+  return (
+    <div className="seg mode-switch" role="group" aria-label="Vista">
+      {(['2d', '3d'] as ViewMode[]).map((m) => (
+        <button key={m} type="button" aria-pressed={mode === m} title={`Vista ${m.toUpperCase()} (${m[0]})`} onClick={() => useEditor.getState().setMode(m)}>
+          {m.toUpperCase()}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Options3D() {
+  const v3d = useEditor((s) => s.v3d);
+  const versions = useEditor((s) => s.versions);
+  const obrasOn = useEditor((s) => !!s.obrasRef);
+  const st = useEditor.getState();
+  return (
+    <div className="options-bar">
+      <div className="options-left">
+        <label className="field-inline">
+          <span>Ver</span>
+          <select value={v3d.source} onChange={(e) => st.setV3d({ source: e.target.value })}>
+            <option value="draft">Borrador</option>
+            {versions.map((v) => (
+              <option key={v.id} value={v.id}>
+                v{v.number} · {v.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="seg" role="group" aria-label="Cámara">
+          <button type="button" onClick={() => st.request3d('general')} title="Vista general (F)">
+            General
+          </button>
+          <button type="button" onClick={() => st.request3d('cenital')} title="Desde arriba">
+            Cenital
+          </button>
+        </div>
+        <button type="button" className="btn btn-small" onClick={() => st.request3d('image')} title="Guardar lo que se ve como imagen PNG">
+          Guardar imagen
+        </button>
+      </div>
+      <div className="options-right">
+        <label className="check" title="Corta los muros a 120 cm para ver el interior">
+          <input type="checkbox" checked={v3d.cut} onChange={(e) => st.setV3d({ cut: e.target.checked })} />
+          Muros bajos
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={v3d.labels} onChange={(e) => st.setV3d({ labels: e.target.checked })} />
+          Nombres
+        </label>
+        <label className="check" title={versions.length ? 'Obras respecto a una versión (O)' : 'Guarda una versión para ver las obras'}>
+          <input type="checkbox" checked={obrasOn} disabled={!versions.length} onChange={toggleObras} />
+          Obras
+        </label>
       </div>
     </div>
   );
