@@ -7,10 +7,12 @@ interface Props {
   children: ReactNode;
   footer: ReactNode;
   wide?: boolean;
+  /** Más ancha todavía, para tablas grandes. */
+  xl?: boolean;
 }
 
 /** Ventana modal con el elemento <dialog>. Intro envía el formulario y Esc cierra. */
-export function Dialog({ title, onClose, onSubmit, children, footer, wide }: Props) {
+export function Dialog({ title, onClose, onSubmit, children, footer, wide, xl }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
@@ -23,7 +25,7 @@ export function Dialog({ title, onClose, onSubmit, children, footer, wide }: Pro
   return (
     <dialog
       ref={ref}
-      className={`dialog ${wide ? 'dialog-wide' : ''}`}
+      className={`dialog ${wide ? 'dialog-wide' : ''} ${xl ? 'dialog-xl' : ''}`}
       aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();

@@ -10,7 +10,7 @@ export function ObrasLegend({ diff }: { diff: WallDiff }) {
   const ref = useEditor((s) => s.obrasRef);
   const setObras = useEditor((s) => s.setObras);
   return (
-    <div className="obras-legend" role="group" aria-label="Obras">
+    <div className="obras-legend" role="group" aria-label="Obras" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
       <label className="obras-ref">
         <span>Obras respecto a</span>
         <select value={ref ?? ''} onChange={(e) => void setObras(e.target.value)}>

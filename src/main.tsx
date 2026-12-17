@@ -15,8 +15,10 @@ import { flushSave, pendingSave, useEditor } from './state/editor';
 import { DirFileStore } from './storage/fileStore';
 import { Repository } from './storage/repository';
 import { initTheme } from './ui/theme';
+import { registerServiceWorker } from './pwa';
 
 initTheme();
+registerServiceWorker();
 
 // Al ocultar o cerrar la pestaña, se guarda enseguida lo que falte.
 document.addEventListener('visibilitychange', () => {

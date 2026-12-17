@@ -24,13 +24,20 @@ Es una web estática (se publica en GitHub Pages) y no usa servidor ni IA: todo 
 9. Con **Obras** (O) se ve qué muro se derriba (amarillo) y cuál es nuevo (rojo) respecto a una versión, por ejemplo la del estado actual.
 10. Con **3D** (arriba, o las teclas 2 y 3) ves el plano en tres dimensiones, como en el artefacto: arrastra para girar, rueda para acercar y botón derecho para desplazar. Puedes ver el borrador o cualquier versión, bajar los muros a 120 cm (**Muros bajos**), ver las obras, pasar a la vista **Cenital** y **Guardar imagen** en PNG. Un clic en un suelo selecciona la estancia.
 11. Con **Mueble** (M) se abre el catálogo (salón, comedor, dormitorio, cocina, baño, trabajo y piezas a medida). Elige uno y haz clic en el plano: se pega a la pared más cercana con la trasera contra ella, se encaja en las esquinas y se pone al lado de los muebles que ya están en esa pared (Mayús, sin imán). Arrástralo para moverlo, gíralo con el círculo de delante o con G, y cambia ancho, fondo, alto y altura desde el suelo en **Selección**. Los muebles colgados (de 100 cm para arriba) van en discontinuo. **Guardar en mis muebles** guarda un mueble con tus medidas para usarlo en cualquier proyecto.
-12. El borrador se guarda solo. Cuando quieras conservar un estado, pulsa **Guardar versión** (Ctrl+S). Puedes abrir cualquier versión y seguir trabajando a partir de ella.
+12. **Acabados**: al seleccionar una estancia, en **Selección** eliges el suelo (tarima, laminado, vinílico, porcelánico, gres, microcemento, terrazo o moqueta, con su color), la pintura de las paredes y el alicatado (hasta 120 cm, 210 cm o hasta el techo). Debajo salen los m² de suelo, pintura y alicatado (sin puertas ni ventanas) y los metros de rodapié. En 3D se ven con la casilla **Acabados**.
+13. Con **Instalación** (I) pones enchufes, tomas de cocina, interruptores, conmutadores, puntos de luz, apliques, tomas de TV y de datos, termostatos y tomas de agua fría, caliente y desagüe. Eliges el tipo y la altura arriba y haces clic: los de pared se pegan a la cara del muro más cercano, del lado del cursor, y miran a la estancia; los de techo y suelo van donde haces clic. Arrástralos para moverlos y cambia el tipo o la altura en **Selección**. En 3D se ven como placas en la pared.
+14. **Presupuesto** (en la barra de herramientas, o en **Superficies**) abre las mediciones sacadas del plano, por capítulos: derribos y muros nuevos en m² respecto a una versión (la primera, o la que elijas), puertas por tipo y ventanas por medida, suelos por tipo, rodapié, alicatado, pintura de paredes y techos, y puntos de instalación. Pones el precio de cada partida (se guarda para todos los proyectos), corriges una medición si hace falta (**Medido** vuelve a la del plano), añades partidas a mano y el IVA. **Exportar CSV** lo abre en Excel.
+15. **Avisos** (A) marca en el plano lo que suele dar problemas y lo lista; un clic en un aviso lo selecciona. Son comprobaciones orientativas, con valores que se cambian en **Ajustes** (la normativa de cada comunidad y ayuntamiento manda): puertas y pasillos estrechos, dormitorios, salones, cocinas y baños pequeños (se reconocen por el nombre o, sin él, por el uso), estancias vivideras sin ventana al exterior o con poca luz, y muebles que tapan el barrido de una puerta o se meten en un muro.
+16. **Exportar** (Ctrl+P) prepara una hoja A4 o A3 a escala (1:50, 1:100… o la mayor que quepa) con cajetín: proyecto, plano o versión, fecha, escala, superficies y escala gráfica. Eliges qué se ve (cotas, estancias, muebles, instalaciones, obras). **Imprimir o guardar en PDF** abre el diálogo de impresión (para el PDF, «Guardar como PDF»; imprime al 100 % para que la escala sea exacta) y **Descargar PNG** la guarda como imagen.
+17. El borrador se guarda solo. Cuando quieras conservar un estado, pulsa **Guardar versión** (Ctrl+S). Puedes abrir cualquier versión y seguir trabajando a partir de ella.
 
 ### Atajos
 
 | Tecla | Acción |
 |---|---|
-| V · T · P · N · M · R · H | Seleccionar · Muro · Puerta · Ventana · Mueble · Medir · Mano |
+| V · T · P · N · M · I · R · H | Seleccionar · Muro · Puerta · Ventana · Mueble · Instalación · Medir · Mano |
+| A | Mostrar u ocultar los avisos (comprobaciones) |
+| Ctrl+P | Exportar el plano (imprimir, PDF o PNG) |
 | Espacio o rueda pulsada | Desplazar el plano |
 | Rueda | Acercar o alejar |
 | C | Mostrar u ocultar cotas |
@@ -52,16 +59,22 @@ Cada proyecto es una carpeta, y junto a ellas está el catálogo de muebles prop
 
 ```
 mis-muebles.json       los muebles guardados con «Guardar en mis muebles», para todos los proyectos
+mis-precios.json       los precios del presupuesto, para todos los proyectos
 Reforma Mayor, 1 2ºB/
   proyecto.json        datos del proyecto y posición y escala del plano de fondo
   borrador.json        el plano en el que estás trabajando, con los nombres de las estancias y los muebles (se guarda solo)
   plano.png            el plano importado (o .jpg, .webp…; de un PDF o un DXF, su dibujo en PNG)
   plano-trazos.json    las líneas del PDF o del DXF, en píxeles del plano, para detectar los muros con ellas
+  presupuesto.json     mediciones corregidas, partidas a mano, IVA y versión de referencia de las obras
   versiones/
     v001.json          cada versión guardada, con su nombre, nota, fecha y el plano completo
 ```
 
-Las medidas están en centímetros. Los JSON se pueden leer y copiar a mano. Las estancias no se guardan como polígonos: se calculan a partir de los muros, y en el plano solo se guarda una etiqueta por estancia (posición, nombre y uso). Cada mueble se guarda con su tipo del catálogo, posición del centro, giro, medidas y altura desde el suelo; su dibujo en 2D y sus piezas en 3D salen del catálogo.
+Las medidas están en centímetros. Los JSON se pueden leer y copiar a mano. Las estancias no se guardan como polígonos: se calculan a partir de los muros, y en el plano solo se guarda una etiqueta por estancia (posición, nombre y uso). Cada mueble se guarda con su tipo del catálogo, posición del centro, giro, medidas y altura desde el suelo; su dibujo en 2D y sus piezas en 3D salen del catálogo. Los acabados van en la etiqueta de cada estancia y las instalaciones, con su tipo, posición, giro y altura. Los valores de los avisos se guardan en el navegador.
+
+## Aplicación instalable y sin conexión
+
+Desde Chrome o Edge, el icono de instalar de la barra de direcciones (o el menú → **Instalar Reformas**) la deja como una aplicación más, con su ventana e icono. La primera visita guarda la aplicación en el navegador y después funciona sin conexión (los proyectos ya están en tu equipo). Cuando se publica una versión nueva, sale un aviso **Actualizar**: la aplicación guarda lo pendiente y se recarga.
 
 ## Desarrollo
 
@@ -73,7 +86,10 @@ npm run dev        # servidor de desarrollo
 npm test           # pruebas del modelo (Vitest)
 npm run build      # compilación en dist/
 npm run e2e        # prueba de extremo a extremo con Edge (necesita npm run build antes)
+npm run icons      # vuelve a generar los iconos PNG desde public/icon.svg y public/icon-maskable.svg
 ```
+
+La compilación genera también `dist/sw.js` (el service worker, con la lista de ficheros para usarla sin conexión) con el plugin de `scripts/serviceWorker.mjs`.
 
 `npm run e2e -- ruta/al/plano.png` hace la prueba importando ese plano; deja capturas en `e2e/out/`. Con `E2E_CHANNEL=chrome` usa Chrome en lugar de Edge.
 
@@ -81,10 +97,10 @@ npm run e2e        # prueba de extremo a extremo con Edge (necesita npm run buil
 
 | Carpeta | Contenido |
 |---|---|
-| `src/model` | Modelo del plano y operaciones puras: muros, nudos, huecos, partir, unir, mover, escalar; estancias (`rooms.ts`), obras entre dos planos (`diff.ts`) y muebles con su imán (`furniture.ts`) |
+| `src/model` | Modelo del plano y operaciones puras: muros, nudos, huecos, partir, unir, mover, escalar; estancias (`rooms.ts`), obras entre dos planos (`diff.ts`), muebles con su imán (`furniture.ts`), acabados con sus medidas (`finishes.ts`), instalaciones (`fixtures.ts`), mediciones y presupuesto (`budget.ts`) y comprobaciones (`checks.ts`) |
 | `src/storage` | Guardado: carpeta del disco o IndexedDB, proyectos, borrador y versiones |
 | `src/state` | Estado del editor (Zustand): deshacer y rehacer, selección, vista, guardado automático |
-| `src/editor` | Lienzo SVG, imán, capas de dibujo, paneles |
+| `src/editor` | Lienzo SVG, imán, capas de dibujo, paneles, presupuesto, avisos y hoja para imprimir (`exportSheet.tsx`) |
 | `src/three` | Vista 3D: del plano a piezas (`model3d.ts`, sin Three.js), escena con Three.js y visor |
 | `src/furniture` | Catálogo de muebles: medidas, símbolo en planta y piezas en 3D de cada uno |
 | `src/import` | Importación del plano: imagen, PDF con pdf.js (y sus líneas, `pdfVector.ts`) y DXF (`dxf.ts`) |
@@ -92,6 +108,7 @@ npm run e2e        # prueba de extremo a extremo con Edge (necesita npm run buil
 | `src/ui` | Pantallas de proyectos y de elección de guardado, diálogos |
 | `tests` | Pruebas unitarias del modelo |
 | `e2e` | Prueba de extremo a extremo con Playwright y el navegador instalado |
+| `scripts` | Service worker (plantilla y plugin de Vite), iconos |
 
 ## Publicar en GitHub Pages
 
@@ -109,7 +126,7 @@ La web es pública, pero tus proyectos no: se quedan en tu equipo.
 - [x] **Fase 3 · Vista 3D** con Three.js, como el artefacto.
 - [x] **Fase 4 · Catálogo de muebles** en 2D y 3D: unos 40 muebles por estancia, imán a paredes, esquinas y muebles vecinos, giro, medidas, muebles propios.
 - [x] **Fase 5 · Importación automática**: DXF con su escala y capas, líneas del PDF vectorial, detección de muros, puertas y ventanas en imágenes y líneas, y revisión antes de pasarlo al plano. Los DWG se guardan antes como DXF.
-- [ ] **Fase 6 · Extras**: mediciones y presupuesto, comprobaciones, instalaciones, acabados, exportar, aplicación instalable.
+- [x] **Fase 6 · Extras**: acabados (suelo, pintura y alicatado, con medidas y en 3D), instalaciones, mediciones y presupuesto, comprobaciones orientativas, exportar a escala (impresión, PDF y PNG) y aplicación instalable sin conexión.
 
 ### Pendiente de la fase 1
 

@@ -61,6 +61,9 @@ import {
 import { ObrasLegend } from './ObrasLegend';
 import { snapPoint, type Guide, type SnapResult } from './snap';
 import { ScaleBar } from './ScaleBar';
+import { ChecksCard, ChecksLayer, useIssues } from './Checks';
+import { FixtureHighlight, FixturesLayer, FixtureSymbol } from './FixturesLayer';
+import { addFixture, FIXTURES, fixtureAt, snapFixture } from '../model/fixtures';
 import { AreaBadge } from './AreaBadge';
 
 type Hover =
@@ -69,6 +72,7 @@ type Hover =
   | { kind: 'label'; room: Room | null; tagId: Id | null; at: Vec }
   | { kind: 'room'; room: Room }
   | { kind: 'furniture'; id: Id }
+  | { kind: 'fixture'; id: Id }
   /** Tirador de giro del mueble seleccionado. */
   | { kind: 'rotate'; id: Id }
   | null;
@@ -90,6 +94,7 @@ type Interaction =
   | { kind: 'label'; tagId: Id; grab: Vec; startClient: Vec; started: boolean }
   | { kind: 'furniture'; id: Id; start: Vec; origins: Record<Id, Vec>; startClient: Vec; started: boolean }
   | { kind: 'rotate'; id: Id; startClient: Vec; started: boolean }
+  | { kind: 'fixture'; id: Id; start: Vec; origin: Vec; startClient: Vec; started: boolean }
   | { kind: 'click'; startClient: Vec };
 
 interface Chain {
@@ -118,6 +123,7 @@ const HINTS: Record<string, string> = {
   door: 'Clic sobre un muro para poner la puerta · el lado del cursor decide hacia dónde abre · la doble sale exterior (acristalada) en fachadas y hacia terrazas',
   window: 'Clic sobre un muro para poner la ventana',
   furniture: 'Elige un mueble en el catálogo y haz clic para colocarlo · se pega a las paredes · G lo gira · Mayús: sin imán · Esc termina',
+  fixture: 'Elige el tipo arriba y haz clic: los de pared se pegan a la cara del muro más cercano, del lado del cursor · los de techo y suelo van donde hagas clic',
   measure: 'Clic en dos puntos para medir · Esc borra la medida',
   pan: 'Arrastra para desplazar el plano · rueda para acercar o alejar',
   calibrate: 'Clic en los dos extremos de una medida que conozcas · Mayús: sin imán',
@@ -176,6 +182,9 @@ export function Canvas() {
   };
   const [marquee, setMarquee] = useState<{ a: Vec; b: Vec } | null>(null);
   const [ghost, setGhost] = useState<Ghost | null>(null);
+  const [fixtureGhost, setFixtureGhost] = useState<Ghost | null>(null);
+  const showChecks = useEditor((s) => s.showChecks);
+  const checkRules = useEditor((s) => s.checkRules);
   /** Giro elegido con G para el mueble que se va a colocar (cuando no lo decide una pared). */
   const ghostRot = useRef(0);
   const [dragInfo, setDragInfo] = useState<{ text: string; at: Vec } | null>(null);
@@ -186,6 +195,7 @@ export function Canvas() {
   const lastLocal = useRef<Vec>({ x: 0, y: 0 });
 
   const px = 1 / view.zoom;
+  const issues = useIssues(showChecks, plan, checkRules);
 
   // Tamaño del lienzo.
   useLayoutEffect(() => {
@@ -210,6 +220,7 @@ export function Canvas() {
     setHover(null);
     setGuides([]);
     setGhost(null);
+    setFixtureGhost(null);
   }, [tool]);
 
   useEffect(() => {
@@ -246,6 +257,14 @@ export function Canvas() {
     [doSnap],
   );
 
+  /** Imán de las instalaciones a la cara del muro: a unos 30 px, sin pasar de 60 cm. */
+  const fixtureTol = () => Math.min(60, 30 / useEditor.getState().view.zoom);
+  const computeFixtureGhost = (world: Vec, shift: boolean): Ghost => {
+    const s = useEditor.getState();
+    if (shift) return { x: Math.round(world.x), y: Math.round(world.y), rotation: 0 };
+    return snapFixture(s.doc.plan, s.fixtureKind, world, fixtureTol());
+  };
+
   /** Imán de muebles: a unos 12 px, sin pasar de 30 cm. */
   const furnitureTol = () => Math.min(30, 12 / useEditor.getState().view.zoom);
 
@@ -266,6 +285,8 @@ export function Canvas() {
       const f = s.doc.plan.furniture[s.selection.furniture[0]];
       if (f && dist(world, rotateHandle(f, 1 / s.view.zoom).handle) < tol * 1.3) return { kind: 'rotate', id: f.id };
     }
+    const fx = fixtureAt(s.doc.plan, world, tol / 2);
+    if (fx) return { kind: 'fixture', id: fx.id };
     const o = openingAt(s.doc.plan, world, tol);
     if (o) return { kind: 'opening', id: o.id };
     const n = nearestNode(s.doc.plan, world, tol);
@@ -361,6 +382,17 @@ export function Canvas() {
         if (newId) s.select({ openings: [newId] });
         break;
       }
+      case 'fixture': {
+        const g = computeFixtureGhost(world, shift);
+        let id: Id | null = null;
+        s.commitPlan((p) => {
+          const [np, nid] = addFixture(p, { kind: s.fixtureKind, x: g.x, y: g.y, rotation: g.rotation, height: s.fixtureHeight[s.fixtureKind] ?? FIXTURES[s.fixtureKind].height });
+          id = nid;
+          return np;
+        });
+        if (id) useEditor.setState({ selection: { ...emptySelection(), fixtures: [id] } });
+        break;
+      }
       case 'furniture': {
         const t = s.placing;
         const g = computeGhost(world, shift);
@@ -430,6 +462,16 @@ export function Canvas() {
         }
         if (hit.kind === 'rotate') {
           inter.current = { kind: 'rotate', id: hit.id, startClient: l, started: false };
+          return;
+        }
+        if (hit.kind === 'fixture') {
+          if (e.shiftKey) {
+            s.select({ ...sel, fixtures: toggle(sel.fixtures, hit.id) });
+            return;
+          }
+          if (!sel.fixtures.includes(hit.id)) s.select({ fixtures: [hit.id] });
+          const f = s.doc.plan.fixtures[hit.id];
+          inter.current = { kind: 'fixture', id: hit.id, start: world, origin: { x: f.x, y: f.y }, startClient: l, started: false };
           return;
         }
         if (hit.kind === 'furniture') {
@@ -574,6 +616,21 @@ export function Canvas() {
         s.livePlan((base) => upsertRoomTag(base, { id: it.tagId, ...at })[0]);
         return;
       }
+      case 'fixture': {
+        if (!it.started) {
+          if (!moved(it.startClient)) return;
+          it.started = true;
+          s.beginGesture();
+        }
+        const base = useEditor.getState().gestureBase!.plan;
+        const f = base.fixtures[it.id];
+        if (!f) return;
+        const p = add(it.origin, sub(world, it.start));
+        // Arrastrado desde la pared, el punto de agarre es el del cursor: se vuelve a pegar a la pared.
+        const g = e.shiftKey ? { x: Math.round(p.x), y: Math.round(p.y), rotation: f.rotation } : snapFixture(base, f.kind, FIXTURES[f.kind].mount === 'pared' ? world : p, fixtureTol(), f.rotation);
+        s.livePlan((q) => ({ ...q, fixtures: { ...q.fixtures, [f.id]: { ...f, x: g.x, y: g.y, rotation: g.rotation } } }));
+        return;
+      }
       case 'furniture': {
         if (!it.started) {
           if (!moved(it.startClient)) return;
@@ -648,6 +705,9 @@ export function Canvas() {
       case 'furniture':
         setGhost(computeGhost(world, e.shiftKey));
         break;
+      case 'fixture':
+        setFixtureGhost(computeFixtureGhost(world, e.shiftKey));
+        break;
       case 'detect':
         setHoverDet(s.detection ? detectedAt(s.detection.result, world, HIT_PX / s.view.zoom) : null);
         break;
@@ -683,6 +743,7 @@ export function Canvas() {
       case 'opening':
       case 'bg':
       case 'furniture':
+      case 'fixture':
       case 'rotate':
         if (it.started) s.endGesture();
         return;
@@ -729,12 +790,14 @@ export function Canvas() {
         const walls = Object.values(p.walls).filter((w) => inside(p.nodes[w.a]) && inside(p.nodes[w.b])).map((w) => w.id);
         const openings = Object.values(p.openings).filter((o) => inside(openingCenter(p, o))).map((o) => o.id);
         const furniture = s.showFurniture ? Object.values(p.furniture).filter((m) => inside(m)).map((m) => m.id) : [];
+        const fixtures = Object.values(p.fixtures).filter((f) => inside(f)).map((f) => f.id);
         const prev = it.additive ? s.selection : emptySelection();
         s.select({
           walls: [...new Set([...prev.walls, ...walls])],
           openings: [...new Set([...prev.openings, ...openings])],
           nodes: prev.nodes,
           furniture: [...new Set([...prev.furniture, ...furniture])],
+          fixtures: [...new Set([...prev.fixtures, ...fixtures])],
         });
         return;
       }
@@ -776,6 +839,8 @@ export function Canvas() {
     const el = hostRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
+      // La rueda sobre una lista que se desplaza (los avisos) o una ventana no acerca el plano.
+      if ((e.target as Element | null)?.closest?.('.checks-card, dialog')) return;
       e.preventDefault();
       const r = el.getBoundingClientRect();
       const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
@@ -960,6 +1025,12 @@ export function Canvas() {
           )}
           {tool === 'furniture' && placing && ghost && <FurnitureSymbol f={{ ...placing, ...ghost }} className="fu-ghost" />}
           <OpeningsLayer plan={plan} px={px} />
+          <FixturesLayer plan={plan} px={px} />
+          {selection.fixtures.map((id) => plan.fixtures[id] && <FixtureHighlight key={id} f={plan.fixtures[id]} px={px} className="sel-fixture" />)}
+          {tool === 'select' && hover?.kind === 'fixture' && !selection.fixtures.includes(hover.id) && plan.fixtures[hover.id] && (
+            <FixtureHighlight f={plan.fixtures[hover.id]} px={px} className="hover-fixture" />
+          )}
+          {tool === 'fixture' && fixtureGhost && <FixtureSymbol f={{ kind: useEditor.getState().fixtureKind, ...fixtureGhost }} px={px} className="fx-ghost" />}
           {detection && <DetectionLayer det={detection.result} excluded={detection.excluded} hover={tool === 'detect' ? hoverDet : null} px={px} />}
           {roomsResult && <RoomLabels rooms={roomsResult.rooms} orphans={roomsResult.orphanTags} plan={plan} px={px} />}
           {selection.openings.map((id) => plan.openings[id] && <OpeningHighlight key={id} plan={plan} opening={plan.openings[id]} px={px} />)}
@@ -999,6 +1070,7 @@ export function Canvas() {
               className={preview.valid ? 'op-preview' : 'op-invalid'}
             />
           )}
+          {showChecks && <ChecksLayer issues={issues} px={px} />}
           {measure && (
             <MeasureLine a={measure.a} b={measure.b ?? snap?.point ?? cursor ?? measure.a} px={px} className="measure" />
           )}
@@ -1026,6 +1098,7 @@ export function Canvas() {
         </div>
       )}
       {obras && <ObrasLegend diff={obras} />}
+      {showChecks && <ChecksCard issues={issues} below={!!obras} />}
       {roomsResult && !notice && <AreaBadge rooms={roomsResult.rooms} built={roomsResult.built} />}
       {tool === 'wall' && chain && numBuf && (
         <div className="num-input" style={{ left: lastLocal.current.x + 16, top: lastLocal.current.y + 16 }}>

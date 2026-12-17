@@ -4,11 +4,12 @@
 import { create } from 'zustand';
 import { dist } from '../model/geometry';
 import { newId } from '../model/ids';
-import { deleteItems, emptyPlan, emptySelection, planBounds, removeRoomTags, scalePlan, type Selection } from '../model/plan';
+import { deleteItems, emptyPlan, emptySelection, planBounds, removeRoomTags, scalePlan, upsertRoomTag, type Selection } from '../model/plan';
+import { sanitizeRules, type CheckRules } from '../model/checks';
 import { roomAt } from '../model/rooms';
 import { newId as newFurnitureId } from '../model/ids';
 import { duplicateFurniture, type FurnitureTemplate, type MyFurniture } from '../model/furniture';
-import type { BgImage, BgPlacement, Draft, Id, OpeningKind, Plan, ProjectMeta, Vec, Version, VersionInfo, WallKind } from '../model/types';
+import type { BgImage, BgPlacement, Draft, Id, OpeningKind, Plan, ProjectMeta, Vec, Version, VersionInfo, WallKind, FixtureKind } from '../model/types';
 import { FORMAT, OPENING_DEFAULTS, WALL_DEFAULTS } from '../model/types';
 import { importPlanFile, type DxfChoice } from '../import/importPlan';
 import { applyDetection } from '../import/detect/apply';
@@ -20,7 +21,7 @@ import { filledWalls } from '../import/detect/vector';
 import { planJson, type Repository } from '../storage/repository';
 import { bgCorners, fitRect, MAX_ZOOM, MIN_ZOOM, screenToWorld, type View, type Viewport } from './viewMath';
 
-export type Tool = 'select' | 'wall' | 'door' | 'window' | 'furniture' | 'measure' | 'pan' | 'calibrate' | 'moveBg' | 'detect';
+export type Tool = 'select' | 'wall' | 'door' | 'window' | 'furniture' | 'fixture' | 'measure' | 'pan' | 'calibrate' | 'moveBg' | 'detect';
 
 /** De dónde sale la detección: los píxeles de la imagen o las líneas del PDF o DXF. */
 export type DetectSource = 'imagen' | 'lineas';
@@ -46,6 +47,8 @@ export interface View3DOptions {
   /** Muros cortados a 120 cm, como en el artefacto. */
   cut: boolean;
   labels: boolean;
+  /** Acabados: suelos y paredes con sus colores (si no, los colores de las zonas). */
+  finishes: boolean;
 }
 
 /** Petición a la vista 3D; seq cambia en cada una para poder repetirla. */
@@ -95,7 +98,15 @@ export interface EditorState {
   v3d: View3DOptions;
   /** Mueble que se va a colocar con la herramienta de muebles. */
   placing: FurnitureTemplate | null;
+  /** Instalación que se pone con su herramienta, y la altura de cada tipo (si se ha cambiado). */
+  fixtureKind: FixtureKind;
+  fixtureHeight: Partial<Record<FixtureKind, number>>;
   showFurniture: boolean;
+  /** Ventana grande abierta desde la barra de herramientas o un atajo. */
+  dialog: 'budget' | 'export' | null;
+  /** Comprobaciones orientativas: marcas en el plano y lista de avisos. */
+  showChecks: boolean;
+  checkRules: CheckRules;
   /** Muebles guardados por el usuario (comunes a todos los proyectos). */
   myFurniture: MyFurniture[];
   v3dRequest: View3DRequest | null;
@@ -154,6 +165,9 @@ export interface EditorActions {
   /** Elige un mueble para colocarlo (pasa a la herramienta de muebles). */
   startPlacing(template: FurnitureTemplate): void;
   setShowFurniture(on: boolean): void;
+  setShowChecks(on: boolean): void;
+  setDialog(dialog: EditorState['dialog']): void;
+  setCheckRules(rules: CheckRules): void;
   /** Duplica los muebles seleccionados, un poco desplazados, y selecciona las copias. */
   duplicateSelection(): void;
   addMyFurniture(template: FurnitureTemplate): Promise<void>;
@@ -191,9 +205,14 @@ const initial = (): EditorState => ({
   obrasRef: null,
   obrasPlan: null,
   mode: '2d',
-  v3d: { source: 'draft', cut: false, labels: true },
+  v3d: { source: 'draft', cut: false, labels: true, finishes: true },
   placing: null,
+  fixtureKind: 'enchufe',
+  fixtureHeight: {},
   showFurniture: true,
+  showChecks: false,
+  checkRules: loadRules(),
+  dialog: null,
   myFurniture: [],
   v3dRequest: null,
   versions: [],
@@ -243,8 +262,18 @@ export function validSelection(sel: Selection, plan: Plan): Selection {
     openings: sel.openings.filter((id) => plan.openings[id]),
     nodes: sel.nodes.filter((id) => plan.nodes[id]),
     furniture: sel.furniture.filter((id) => plan.furniture[id]),
+    fixtures: sel.fixtures.filter((id) => plan.fixtures[id]),
     room: sel.room && roomAt(plan, sel.room) ? sel.room : null,
   };
+}
+
+const RULES_KEY = 'reformas.comprobaciones';
+function loadRules(): CheckRules {
+  try {
+    return sanitizeRules(JSON.parse(localStorage.getItem(RULES_KEY) ?? 'null'));
+  } catch {
+    return sanitizeRules(null);
+  }
 }
 
 export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
@@ -358,16 +387,22 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
 
   select(sel) {
     const selection = { ...emptySelection(), ...sel };
-    const any = selection.walls.length + selection.openings.length + selection.nodes.length + selection.furniture.length > 0 || selection.room !== null;
+    const any = selection.walls.length + selection.openings.length + selection.nodes.length + selection.furniture.length + selection.fixtures.length > 0 || selection.room !== null;
     set(any ? { selection, panel: 'selection' } : { selection });
   },
 
   deleteSelection() {
     const { selection } = get();
-    if (!selection.walls.length && !selection.openings.length && !selection.nodes.length && !selection.furniture.length) {
+    if (!selection.walls.length && !selection.openings.length && !selection.nodes.length && !selection.furniture.length && !selection.fixtures.length) {
       // Con una estancia seleccionada, Suprimir le quita el nombre (los muros se quedan).
       const room = selection.room && roomAt(get().doc.plan, selection.room);
-      if (room?.tagId) get().commitPlan((p) => removeRoomTags(p, [room.tagId!, ...room.extraTags]));
+      // Supr quita el nombre y el uso; si tiene acabados, la etiqueta se queda para no perderlos.
+      if (room?.tagId)
+        get().commitPlan((p) => {
+          const tag = p.rooms[room.tagId!];
+          const q = removeRoomTags(p, room.extraTags);
+          return tag?.finish ? upsertRoomTag(q, { id: tag.id, name: '', use: null })[0] : removeRoomTags(q, [room.tagId!]);
+        });
       return;
     }
     get().commitPlan((p) => deleteItems(p, selection));
@@ -395,6 +430,23 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
 
   setShowFurniture(on) {
     set({ showFurniture: on });
+  },
+
+  setShowChecks(on) {
+    set({ showChecks: on });
+  },
+
+  setDialog(dialog) {
+    set({ dialog });
+  },
+
+  setCheckRules(rules) {
+    try {
+      localStorage.setItem(RULES_KEY, JSON.stringify(rules));
+    } catch {
+      // Sin almacenamiento local: valen hasta cerrar.
+    }
+    set({ checkRules: rules });
   },
 
   duplicateSelection() {

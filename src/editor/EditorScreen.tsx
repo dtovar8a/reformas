@@ -1,11 +1,15 @@
 // Pantalla del editor de un proyecto.
 
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
-import type { OpeningKind, WallKind } from '../model/types';
+import type { OpeningKind, WallKind, FixtureKind } from '../model/types';
 import { DOOR_KINDS, OPENING_DEFAULTS, WALL_DEFAULTS, WINDOW_KINDS } from '../model/types';
 import { useEditor, type Panel, type Tool, type ViewMode } from '../state/editor';
 import type { Repository } from '../storage/repository';
-import { IconBack, IconDoor, IconFit, IconHand, IconMeasure, IconRedo, IconSelect, IconSofa, IconUndo, IconWall, IconWindow } from '../ui/icons';
+import { IconAlert, IconBack, IconBudget, IconPrint, IconDoor, IconFit, IconHand, IconMeasure, IconPlug, IconRedo, IconSelect, IconSofa, IconUndo, IconWall, IconWindow } from '../ui/icons';
+import { FIXTURE_GROUPS, FIXTURE_ORDER, FIXTURES } from '../model/fixtures';
+import { BudgetDialog } from './BudgetDialog';
+
+const ExportDialog = lazy(() => import('./ExportDialog'));
 import { catalogItem } from '../furniture/catalog';
 import { NumberField } from '../ui/NumberField';
 import { ThemeToggle } from '../ui/theme';
@@ -27,11 +31,12 @@ const TOOLS: { tool: Tool; label: string; key: string; icon: ReactNode }[] = [
   { tool: 'door', label: 'Puerta', key: 'P', icon: <IconDoor /> },
   { tool: 'window', label: 'Ventana', key: 'N', icon: <IconWindow /> },
   { tool: 'furniture', label: 'Mueble', key: 'M', icon: <IconSofa /> },
+  { tool: 'fixture', label: 'Instalación', key: 'I', icon: <IconPlug /> },
   { tool: 'measure', label: 'Medir', key: 'R', icon: <IconMeasure /> },
   { tool: 'pan', label: 'Mano', key: 'H', icon: <IconHand /> },
 ];
 
-const KEY_TOOL: Record<string, Tool> = { v: 'select', t: 'wall', p: 'door', n: 'window', m: 'furniture', r: 'measure', h: 'pan' };
+const KEY_TOOL: Record<string, Tool> = { v: 'select', t: 'wall', p: 'door', n: 'window', m: 'furniture', i: 'fixture', r: 'measure', h: 'pan' };
 
 /** Enciende la vista de obras respecto a la primera versión (el estado de partida), o la apaga. */
 function toggleObras() {
@@ -76,6 +81,7 @@ export function EditorScreen({ repo, dir, onBack }: { repo: Repository; dir: str
         if (k === 'z' && !e.shiftKey) s.undo();
         else if (k === 'y' || (k === 'z' && e.shiftKey)) s.redo();
         else if (k === 's') setSaving(true);
+        else if (k === 'p') s.setDialog('export');
         else if (k === 'd' && s.selection.furniture.length) s.duplicateSelection();
         else return;
         e.preventDefault();
@@ -86,6 +92,7 @@ export function EditorScreen({ repo, dir, onBack }: { repo: Repository; dir: str
       else if (k === 'c') s.setShowDims(!s.showDims);
       else if (k === 'e') s.setShowRooms(!s.showRooms);
       else if (k === 'o') toggleObras();
+      else if (k === 'a' && s.mode === '2d') s.setShowChecks(!s.showChecks);
       else if (k === 'f') {
         if (s.mode === '3d') s.request3d('general');
         else s.fitView();
@@ -175,6 +182,8 @@ function Header({ onBack, onSave }: { onBack: () => void; onSave: () => void }) 
 function Toolbar() {
   const tool = useEditor((s) => s.tool);
   const is3d = useEditor((s) => s.mode === '3d');
+  const showChecks = useEditor((s) => s.showChecks);
+  const dialog = useEditor((s) => s.dialog);
   return (
     <nav className="toolbar" aria-label="Herramientas">
       {TOOLS.map((t) => (
@@ -190,6 +199,37 @@ function Toolbar() {
           <span>{t.label}</span>
         </button>
       ))}
+      <span className="toolbar-gap" />
+      <button
+        type="button"
+        className={`tool tool-toggle ${showChecks && !is3d ? 'is-on' : ''}`}
+        aria-pressed={showChecks && !is3d}
+        title="Comprobaciones orientativas: puertas, pasillos, superficies, luz y muebles (A)"
+        onClick={() => {
+          const s = useEditor.getState();
+          if (is3d) {
+            s.setMode('2d');
+            s.setShowChecks(true);
+          } else s.setShowChecks(!showChecks);
+        }}
+      >
+        <IconAlert />
+        <span>Avisos</span>
+      </button>
+      <button type="button" className="tool" title="Mediciones y presupuesto" onClick={() => useEditor.getState().setDialog('budget')}>
+        <IconBudget />
+        <span>Presupuesto</span>
+      </button>
+      <button type="button" className="tool" title="Plano a escala para imprimir, PDF o PNG (Ctrl+P)" onClick={() => useEditor.getState().setDialog('export')}>
+        <IconPrint />
+        <span>Exportar</span>
+      </button>
+      {dialog === 'budget' && <BudgetDialog onClose={() => useEditor.getState().setDialog(null)} />}
+      {dialog === 'export' && (
+        <Suspense fallback={null}>
+          <ExportDialog onClose={() => useEditor.getState().setDialog(null)} />
+        </Suspense>
+      )}
     </nav>
   );
 }
@@ -213,6 +253,8 @@ function OptionsBar() {
   const doorKind = useEditor((s) => s.doorKind);
   const windowKind = useEditor((s) => s.windowKind);
   const openingWidth = useEditor((s) => s.openingWidth);
+  const fixtureKind = useEditor((s) => s.fixtureKind);
+  const fixtureHeight = useEditor((s) => s.fixtureHeight);
   const showDims = useEditor((s) => s.showDims);
   const showRooms = useEditor((s) => s.showRooms);
   const showFurniture = useEditor((s) => s.showFurniture);
@@ -252,6 +294,34 @@ function OptionsBar() {
               options={(tool === 'door' ? DOOR_KINDS : WINDOW_KINDS).map((k) => ({ value: k, label: OPENING_DEFAULTS[k].short ?? OPENING_DEFAULTS[k].label, title: OPENING_DEFAULTS[k].short && OPENING_DEFAULTS[k].label }))}
             />
             <NumberField label="Ancho" unit="cm" min={10} max={2000} value={openingWidth[opKind]} onCommit={(v) => set({ openingWidth: { ...openingWidth, [opKind]: v } })} />
+          </>
+        )}
+        {tool === 'fixture' && (
+          <>
+            <label className="field-inline">
+              <span>Tipo</span>
+              <select aria-label="Tipo de instalación" value={fixtureKind} onChange={(e) => set({ fixtureKind: e.target.value as FixtureKind })}>
+                {FIXTURE_GROUPS.map((g) => (
+                  <optgroup key={g} label={g}>
+                    {FIXTURE_ORDER.filter((k) => FIXTURES[k].group === g).map((k) => (
+                      <option key={k} value={k}>
+                        {FIXTURES[k].label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
+            {FIXTURES[fixtureKind].mount !== 'suelo' && (
+              <NumberField
+                label="Altura"
+                unit="cm"
+                min={0}
+                max={400}
+                value={fixtureHeight[fixtureKind] ?? FIXTURES[fixtureKind].height}
+                onCommit={(v) => set({ fixtureHeight: { ...fixtureHeight, [fixtureKind]: v } })}
+              />
+            )}
           </>
         )}
         {tool === 'furniture' && (
@@ -344,6 +414,10 @@ function Options3D() {
         <label className="check" title="Corta los muros a 120 cm para ver el interior">
           <input type="checkbox" checked={v3d.cut} onChange={(e) => st.setV3d({ cut: e.target.checked })} />
           Muros bajos
+        </label>
+        <label className="check" title="Suelos y paredes con los acabados de cada estancia">
+          <input type="checkbox" checked={v3d.finishes} onChange={(e) => st.setV3d({ finishes: e.target.checked })} />
+          Acabados
         </label>
         <label className="check">
           <input type="checkbox" checked={showFurniture} onChange={(e) => st.setShowFurniture(e.target.checked)} />

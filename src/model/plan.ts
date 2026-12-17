@@ -1,14 +1,14 @@
 // Operaciones sobre el plano. Todas son puras: reciben un plano y devuelven otro nuevo.
 import { add, clamp, cross, dist, dot, mul, norm, perp, projectOnSegment, segmentIntersection, sub } from './geometry';
 import { newId } from './ids';
-import type { Furniture, Id, Opening, OpeningKind, Plan, PlanNode, RoomTag, Vec, Wall, WallKind } from './types';
+import type { Furniture, Id, Opening, OpeningKind, Plan, PlanNode, RoomTag, Vec, Wall, WallKind, Fixture, RoomFinish, FloorKind } from './types';
 import { DOUBLE_EXTERIOR, isSeparator, OPENING_DEFAULTS } from './types';
 
 /** Tolerancia geométrica en cm. */
 export const EPS = 0.5;
 
 export function emptyPlan(): Plan {
-  return { nodes: {}, walls: {}, openings: {}, rooms: {}, furniture: {} };
+  return { nodes: {}, walls: {}, openings: {}, rooms: {}, furniture: {}, fixtures: {} };
 }
 
 export function nodePos(plan: Plan, id: Id): Vec {
@@ -435,11 +435,12 @@ export interface Selection {
   openings: Id[];
   nodes: Id[];
   furniture: Id[];
+  fixtures: Id[];
   /** Punto dentro de la estancia seleccionada (las estancias se calculan, no tienen id fijo). */
   room: Vec | null;
 }
 
-export const emptySelection = (): Selection => ({ walls: [], openings: [], nodes: [], furniture: [], room: null });
+export const emptySelection = (): Selection => ({ walls: [], openings: [], nodes: [], furniture: [], fixtures: [], room: null });
 
 // ---------------------------------------------------------------------------
 // Borrado
@@ -462,7 +463,12 @@ export function deleteItems(plan: Plan, sel: Partial<Selection>): Plan {
     furniture = { ...plan.furniture };
     for (const id of sel.furniture) delete furniture[id];
   }
-  return { ...plan, nodes, walls, openings, furniture };
+  let fixtures = plan.fixtures;
+  if (sel.fixtures?.length) {
+    fixtures = { ...plan.fixtures };
+    for (const id of sel.fixtures) delete fixtures[id];
+  }
+  return { ...plan, nodes, walls, openings, furniture, fixtures };
 }
 
 // ---------------------------------------------------------------------------
@@ -488,7 +494,12 @@ export function scalePlan(plan: Plan, center: Vec, k: number): Plan {
     const p = add(center, mul(sub(m, center), k));
     furniture[m.id] = { ...m, x: p.x, y: p.y };
   }
-  return { ...plan, nodes, openings, rooms, furniture };
+  const fixtures: Record<Id, Fixture> = {};
+  for (const f of Object.values(plan.fixtures)) {
+    const p = add(center, mul(sub(f, center), k));
+    fixtures[f.id] = { ...f, x: p.x, y: p.y };
+  }
+  return { ...plan, nodes, openings, rooms, furniture, fixtures };
 }
 
 // ---------------------------------------------------------------------------
@@ -628,7 +639,8 @@ export function sanitizePlan(input: unknown): Plan {
   const rooms: Record<Id, RoomTag> = {};
   for (const r of Object.values(src.rooms ?? {})) {
     if (!r || typeof r.id !== 'string') continue;
-    rooms[r.id] = { id: r.id, x: num(r.x, 0), y: num(r.y, 0), name: typeof r.name === 'string' ? r.name : '', use: r.use ?? null };
+    const finish = cleanFinish(r.finish);
+    rooms[r.id] = { id: r.id, x: num(r.x, 0), y: num(r.y, 0), name: typeof r.name === 'string' ? r.name : '', use: r.use ?? null, ...(finish ? { finish } : {}) };
   }
   const furniture: Record<Id, Furniture> = {};
   for (const m of Object.values(src.furniture ?? {})) {
@@ -647,6 +659,26 @@ export function sanitizePlan(input: unknown): Plan {
       mirror: !!m.mirror,
     };
   }
-  return { nodes, walls, openings, rooms, furniture };
+  const fixtures: Record<Id, Fixture> = {};
+  for (const f of Object.values(src.fixtures ?? {})) {
+    if (!f || typeof f.id !== 'string' || typeof f.kind !== 'string') continue;
+    fixtures[f.id] = { id: f.id, kind: f.kind, x: num(f.x, 0), y: num(f.y, 0), rotation: num(f.rotation, 0), height: Math.max(0, num(f.height, 30)) };
+  }
+  return { nodes, walls, openings, rooms, furniture, fixtures };
+}
+
+const isColor = (v: unknown): v is string => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+
+/** Acabados leídos de un fichero: solo lo que tiene sentido. */
+function cleanFinish(f: unknown): RoomFinish | null {
+  if (!f || typeof f !== 'object') return null;
+  const s = f as Record<string, unknown>;
+  const out: RoomFinish = {};
+  if (typeof s.floor === 'string') out.floor = s.floor as FloorKind;
+  if (isColor(s.floorColor)) out.floorColor = s.floorColor;
+  if (isColor(s.paint)) out.paint = s.paint;
+  if (typeof s.tile === 'number' && Number.isFinite(s.tile) && s.tile > 0) out.tile = s.tile;
+  if (isColor(s.tileColor)) out.tileColor = s.tileColor;
+  return Object.keys(out).length ? out : null;
 }
 

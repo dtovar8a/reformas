@@ -12,6 +12,8 @@ import { furnitureAxes } from '../model/furniture';
 import { catalogItem, type Mat } from '../furniture/catalog';
 import type { Id, Plan, RoomUse, Vec } from '../model/types';
 import { isSeparator, isWindowKind } from '../model/types';
+import { finishPanels, floorColor } from '../model/finishes';
+import { FIXTURES } from '../model/fixtures';
 
 /** Altura de corte, como en el artefacto: por encima de ella los muros no se dibujan. */
 export const CUT_HEIGHT = 120;
@@ -54,6 +56,8 @@ export interface Floor {
   name: string;
   area: number;
   labelAt: Vec;
+  /** Color del suelo puesto en los acabados; sin él, el de la zona. */
+  color?: string;
 }
 
 export interface Model3D {
@@ -61,6 +65,10 @@ export interface Model3D {
   panes: Pane[];
   leaves: Leaf[];
   floors: Floor[];
+  /** Paños de pintura y alicatado por dentro de las estancias. */
+  finishes: FinishPart[];
+  /** Instalaciones: placas en la pared, puntos de luz en el techo, desagües en el suelo. */
+  fixtures: (Box & { fixtureId: Id })[];
   furniture: FurniturePart[];
   /** Obras respecto al plano de referencia, si se ha dado. */
   demolished: Box[];
@@ -77,7 +85,17 @@ export interface Options {
   ref?: Plan | null;
   /** Incluir los muebles (por defecto, sí). */
   furniture?: boolean;
+  /** Acabados: suelos con su color y paredes pintadas o alicatadas (por defecto, sí). */
+  finishes?: boolean;
 }
+
+export interface FinishPart extends Box {
+  kind: 'paint' | 'tile';
+  color: string;
+}
+
+/** Grosor de los paños de acabado y separación de la cara del muro. */
+const FINISH = 0.6;
 
 const LEAF = 4;
 const PANE = 2;
@@ -157,7 +175,21 @@ export function buildModel(plan: Plan, opts: Options): Model3D {
     }
   }
 
-  const floors: Floor[] = detectRooms(plan).rooms.map((r) => ({ key: r.key, polygon: r.polygon, use: r.use, name: r.name, area: r.area, labelAt: r.labelAt }));
+  const rooms = detectRooms(plan).rooms;
+  const withFinishes = opts.finishes !== false;
+  const floors: Floor[] = rooms.map((r) => {
+    const color = withFinishes ? floorColor(r) : null;
+    return { key: r.key, polygon: r.polygon, use: r.use, name: r.name, area: r.area, labelAt: r.labelAt, ...(color ? { color } : {}) };
+  });
+  const finishes: FinishPart[] = [];
+  if (withFinishes) {
+    for (const r of rooms) {
+      for (const p of finishPanels(plan, r, opts.cut)) {
+        const c = add(add(p.a, mul(p.u, (p.t0 + p.t1) / 2)), mul(p.n, FINISH / 2 + 0.05));
+        finishes.push({ c, u: p.u, length: p.t1 - p.t0, thickness: FINISH, z0: p.z0, z1: p.z1, kind: p.kind, color: p.color });
+      }
+    }
+  }
 
   const furniture: FurniturePart[] = [];
   if (opts.furniture !== false) {
@@ -203,5 +235,22 @@ export function buildModel(plan: Plan, opts: Options): Model3D {
     added = d.added.map(toBox(() => curTop));
   }
 
-  return { walls, panes, leaves, floors, furniture, demolished, added, bounds: planBounds(plan), top };
+  const fixtures: Model3D['fixtures'] = [];
+  for (const f of Object.values(plan.fixtures)) {
+    const mount = FIXTURES[f.kind].mount;
+    const a = (f.rotation * Math.PI) / 180;
+    const u = { x: Math.cos(a), y: Math.sin(a) };
+    if (mount === 'pared') {
+      const z = Math.min(f.height, opts.cut ?? Infinity);
+      if (opts.cut !== null && f.height > opts.cut) continue;
+      // Placa de 8 × 8 que sobresale 1,5 cm de la pared.
+      fixtures.push({ c: add(f, mul(u, 0.75)), u: { x: -u.y, y: u.x }, length: 8, thickness: 1.5, z0: z - 4, z1: z + 4, fixtureId: f.id });
+    } else if (mount === 'techo') {
+      if (opts.cut !== null) continue;
+      fixtures.push({ c: { x: f.x, y: f.y }, u: { x: 1, y: 0 }, length: 14, thickness: 14, z0: f.height - 3, z1: f.height, fixtureId: f.id });
+    } else {
+      fixtures.push({ c: { x: f.x, y: f.y }, u: { x: 1, y: 0 }, length: 10, thickness: 10, z0: 0, z1: 0.6, fixtureId: f.id });
+    }
+  }
+  return { walls, panes, leaves, floors, finishes, fixtures, furniture, demolished, added, bounds: planBounds(plan), top };
 }

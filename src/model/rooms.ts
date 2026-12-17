@@ -6,7 +6,7 @@
 // contorno exterior de cada grupo de muros, con área negativa.
 
 import { dist, lineIntersection, perp, sub, add, mul, norm, cross, dot } from './geometry';
-import type { Id, Plan, RoomUse, Vec, Wall } from './types';
+import type { Id, Plan, RoomFinish, RoomUse, Vec, Wall } from './types';
 
 export interface Room {
   /** Clave de la cara: sus nudos ordenados. Sirve como clave de lista, no como identidad duradera. */
@@ -14,6 +14,9 @@ export interface Room {
   tagId: Id | null;
   name: string;
   use: RoomUse | null;
+  finish: RoomFinish | null;
+  /** Nudos del contorno, en orden (con la estancia a la izquierda de cada lado, según perp). */
+  nodes: Id[];
   /** Contorno por los ejes de los muros. */
   polygon: Vec[];
   /** Contorno por dentro de los muros. */
@@ -354,6 +357,7 @@ export function detectRooms(plan: Plan): RoomsResult {
 
   interface Raw {
     key: string;
+    ids: Id[];
     face: number;
     polygon: Vec[];
     inner: Vec[];
@@ -414,7 +418,7 @@ export function detectRooms(plan: Plan): RoomsResult {
       }
       innerArea -= Math.max(0, dist(pos(w.a), pos(w.b)) - cut) * w.thickness;
     }
-    raws.push({ key: [...new Set(ids)].sort().join(','), face: fi, polygon, inner, axisArea: a, innerArea: Math.max(0, innerArea), perimeter: perimeterOf(inner) });
+    raws.push({ key: [...new Set(ids)].sort().join(','), ids, face: fi, polygon, inner, axisArea: a, innerArea: Math.max(0, innerArea), perimeter: perimeterOf(inner) });
   });
 
   // Grupos de muros sueltos dentro de una estancia (un pilar, una isla, un baño exento) se restan
@@ -449,6 +453,8 @@ export function detectRooms(plan: Plan): RoomsResult {
       tagId: tag?.id ?? null,
       name: tag?.name ?? '',
       use: tag?.use ?? null,
+      finish: tag?.finish ?? null,
+      nodes: r.ids,
       polygon: r.polygon,
       inner: r.inner,
       area: r.innerArea / CM2_PER_M2,

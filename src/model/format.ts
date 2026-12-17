@@ -23,8 +23,19 @@ const dateTimeFmt = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 's
 export const date = (iso: string): string => dateFmt.format(new Date(iso));
 export const dateTime = (iso: string): string => dateTimeFmt.format(new Date(iso));
 
-/** Lee un número escrito con coma o punto decimal. */
+/**
+ * Lee un número escrito con coma o punto decimal, y con puntos de miles si lleva coma o grupos de tres
+ * cifras ("1.250,5", "12.000"). Ignora espacios, € y %.
+ */
 export function parseNum(text: string): number | null {
-  const v = Number(text.trim().replace(/\s/g, '').replace(',', '.'));
+  let t = text.trim().replace(/[\s€%]/g, '');
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+  if (t === '') return null;
+  const v = Number(t);
   return Number.isFinite(v) ? v : null;
 }
+
+const eurFmt = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
+/** Importe en euros: 1234.5 → "1234,50 €". */
+export const eur = (v: number): string => eurFmt.format(v);

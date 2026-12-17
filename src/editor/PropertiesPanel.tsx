@@ -24,8 +24,10 @@ import {
 import { detectRooms, roomAt, type Room } from '../model/rooms';
 import { rotateFurniture, templateOf, updateFurniture } from '../model/furniture';
 import { catalogItem } from '../furniture/catalog';
-import type { Id, OpeningKind, RoomUse, WallKind } from '../model/types';
+import type { Id, OpeningKind, RoomUse, WallKind, RoomFinish, Fixture, FixtureKind } from '../model/types';
 import { DOOR_KINDS, DOUBLE_EXTERIOR, OPENING_DEFAULTS, ROOM_NAMES, ROOM_USES, ROOM_USE_ORDER, WALL_DEFAULTS, WINDOW_KINDS, isSeparator, isWindowKind, useForName } from '../model/types';
+import { FinishEditor } from './FinishEditor';
+import { FIXTURE_GROUPS, FIXTURE_ORDER, FIXTURES } from '../model/fixtures';
 import { useEditor } from '../state/editor';
 import { NumberField } from '../ui/NumberField';
 import { FOCUS_ROOM_NAME } from './Canvas';
@@ -33,11 +35,12 @@ import { FOCUS_ROOM_NAME } from './Canvas';
 export function PropertiesPanel() {
   const sel = useEditor((s) => s.selection);
   const plan = useEditor((s) => s.doc.plan);
-  const total = sel.walls.length + sel.openings.length + sel.nodes.length + sel.furniture.length;
+  const total = sel.walls.length + sel.openings.length + sel.nodes.length + sel.furniture.length + sel.fixtures.length;
   const room = total === 0 && sel.room ? roomAt(plan, sel.room) : null;
   if (room) return <RoomProps room={room} />;
   if (sel.furniture.length === 1 && total === 1 && plan.furniture[sel.furniture[0]]) return <FurnitureProps id={sel.furniture[0]} />;
   if (sel.furniture.length > 1 && sel.furniture.length === total) return <FurnitureGroupProps ids={sel.furniture} />;
+  if (sel.fixtures.length === 1 && total === 1 && plan.fixtures[sel.fixtures[0]]) return <FixtureProps id={sel.fixtures[0]} />;
 
   if (sel.openings.length === 1 && total === 1 && plan.openings[sel.openings[0]]) return <OpeningProps id={sel.openings[0]} />;
   if (sel.walls.length > 0 && sel.walls.length === total) return <WallProps ids={sel.walls} />;
@@ -73,6 +76,7 @@ function Help() {
   const windows = ops.length - doors;
   const rooms = detectRooms(plan).rooms.length;
   const furniture = Object.keys(plan.furniture).length;
+  const fixtures = Object.keys(plan.fixtures).length;
   return (
     <section className="panel-section">
       <h3 className="panel-title">Nada seleccionado</h3>
@@ -80,6 +84,7 @@ function Help() {
         {plural(walls, 'muro', 'muros')}
         {seps > 0 && ` · ${plural(seps, 'separación', 'separaciones')}`} · {plural(doors, 'puerta o paso', 'puertas y pasos')} · {plural(windows, 'ventana', 'ventanas')} ·{' '}
         {plural(rooms, 'estancia', 'estancias')} · {plural(furniture, 'mueble', 'muebles')}
+        {fixtures > 0 && ` · ${plural(fixtures, 'punto de instalación', 'puntos de instalación')}`}
       </p>
       <p className="muted small">Haz clic dentro de una estancia para ponerle nombre y uso, o doble clic para escribir el nombre directamente.</p>
       <h4 className="panel-sub">Atajos</h4>
@@ -94,6 +99,8 @@ function Help() {
         <dd>Ventana</dd>
         <dt>M</dt>
         <dd>Muebles (catálogo)</dd>
+        <dt>I</dt>
+        <dd>Instalaciones (enchufes, luces, agua…)</dd>
         <dt>G · Mayús+G</dt>
         <dd>Girar el mueble 90°</dd>
         <dt>Ctrl+D</dt>
@@ -106,6 +113,8 @@ function Help() {
         <dd>Mostrar u ocultar cotas</dd>
         <dt>E</dt>
         <dd>Mostrar u ocultar estancias</dd>
+        <dt>A</dt>
+        <dd>Comprobaciones (avisos orientativos)</dd>
         <dt>O</dt>
         <dd>Ver las obras respecto a una versión</dd>
         <dt>F</dt>
@@ -114,6 +123,8 @@ function Help() {
         <dd>Deshacer / rehacer</dd>
         <dt>Ctrl+S</dt>
         <dd>Guardar versión</dd>
+        <dt>Ctrl+P</dt>
+        <dd>Exportar el plano (imprimir, PDF o PNG)</dd>
         <dt>Supr</dt>
         <dd>Borrar la selección</dd>
       </dl>
@@ -364,7 +375,7 @@ function RoomProps({ room }: { room: Room }) {
   }, []);
 
   /** Cambia la etiqueta de la estancia, creándola en el sitio del nombre si no la tiene. */
-  const save = (patch: { name?: string; use?: RoomUse | null }) => {
+  const save = (patch: { name?: string; use?: RoomUse | null; finish?: RoomFinish }) => {
     commit((p) => upsertRoomTag(p, { ...(tag ? { id: tag.id } : { x: Math.round(room.labelAt.x), y: Math.round(room.labelAt.y) }), ...patch })[0]);
   };
 
@@ -426,6 +437,8 @@ function RoomProps({ room }: { room: Room }) {
           ))}
         </div>
       </div>
+      <FinishEditor plan={plan} room={room} save={(finish) => save({ finish })} />
+      <h4 className="panel-sub">Medidas</h4>
       <dl className="room-stats">
         <dt>Superficie útil</dt>
         <dd className="room-stat-main">{num2(Math.round(room.area * 100) / 100)} m²</dd>
@@ -454,6 +467,46 @@ function RoomProps({ room }: { room: Room }) {
 }
 
 // ---------------------------------------------------------------------------
+
+function FixtureProps({ id }: { id: Id }) {
+  const plan = useEditor((s) => s.doc.plan);
+  const commit = useEditor.getState().commitPlan;
+  const f = plan.fixtures[id];
+  const def = FIXTURES[f.kind];
+  const update = (patch: Partial<Fixture>) => commit((p) => ({ ...p, fixtures: { ...p.fixtures, [id]: { ...p.fixtures[id], ...patch } } }));
+  return (
+    <section className="panel-section">
+      <h3 className="panel-title">Instalación</h3>
+      <label className="field">
+        <span className="field-label">Tipo</span>
+        <select
+          aria-label="Tipo"
+          value={f.kind}
+          onChange={(e) => {
+            const kind = e.target.value as FixtureKind;
+            // La altura sigue al tipo si no se había cambiado.
+            update({ kind, height: f.height === def.height ? FIXTURES[kind].height : f.height });
+          }}
+        >
+          {FIXTURE_GROUPS.map((g) => (
+            <optgroup key={g} label={g}>
+              {FIXTURE_ORDER.filter((k) => FIXTURES[k].group === g).map((k) => (
+                <option key={k} value={k}>
+                  {FIXTURES[k].label}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      </label>
+      {def.mount !== 'suelo' && <NumberField label={def.mount === 'techo' ? 'Altura (techo)' : 'Altura desde el suelo'} unit="cm" min={0} max={400} value={f.height} onCommit={(v) => update({ height: v })} />}
+      <div className="btn-row">
+        <DeleteButton />
+      </div>
+      <p className="muted small">Arrástrala para moverla: las de pared se vuelven a pegar a la pared (Mayús, sin imán).</p>
+    </section>
+  );
+}
 
 function FurnitureProps({ id }: { id: Id }) {
   const plan = useEditor((s) => s.doc.plan);

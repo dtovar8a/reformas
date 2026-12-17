@@ -4,8 +4,12 @@
 //     proyecto.json        datos del proyecto y del plano de fondo
 //     borrador.json        el plano en el que se está trabajando (se guarda solo)
 //     plano.png|jpg|...    el plano importado
+//     presupuesto.json     correcciones de medición, partidas a mano e IVA del presupuesto
 //     versiones/v001.json  versiones guardadas por el usuario
+//
+// Y en la raíz, comunes a todos los proyectos: mis-muebles.json y mis-precios.json.
 
+import { sanitizeBudget, sanitizePrices, type Budget, type Prices } from '../model/budget';
 import { newId } from '../model/ids';
 import { sanitizeMyFurniture, type MyFurniture } from '../model/furniture';
 import { emptyPlan, sanitizePlan } from '../model/plan';
@@ -67,6 +71,8 @@ const PROJECT = 'proyecto.json';
 const DRAFT = 'borrador.json';
 const VERSIONS = 'versiones';
 const MY_FURNITURE = 'mis-muebles.json';
+const MY_PRICES = 'mis-precios.json';
+const BUDGET = 'presupuesto.json';
 const versionFile = (n: number) => `v${String(n).padStart(3, '0')}.json`;
 
 function parse<T>(text: string | null): T | null {
@@ -188,5 +194,23 @@ export class Repository {
 
   async saveMyFurniture(list: MyFurniture[]): Promise<void> {
     await this.fs.write(MY_FURNITURE, stableJson(list, 2));
+  }
+
+  /** Precios del presupuesto: un fichero en la raíz, común a todos los proyectos. */
+  async loadPrices(): Promise<Prices> {
+    return sanitizePrices(parse<unknown>(await this.fs.readText(MY_PRICES)));
+  }
+
+  async savePrices(prices: Prices): Promise<void> {
+    await this.fs.write(MY_PRICES, stableJson(prices, 2));
+  }
+
+  /** Presupuesto del proyecto: correcciones de medición, partidas a mano e IVA. */
+  async loadBudget(dir: string): Promise<Budget> {
+    return sanitizeBudget(parse<unknown>(await this.fs.readText(`${dir}/${BUDGET}`)));
+  }
+
+  async saveBudget(dir: string, budget: Budget): Promise<void> {
+    await this.fs.write(`${dir}/${BUDGET}`, stableJson(budget, 2));
   }
 }

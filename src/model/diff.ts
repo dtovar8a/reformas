@@ -5,13 +5,16 @@
 
 import { add, cross, dot, mul, norm, sub } from './geometry';
 import { openingRange, openingsOfWall, wallFrame } from './plan';
-import type { Plan, Vec } from './types';
+import type { Plan, Vec, WallKind } from './types';
 import { isSeparator } from './types';
 
 export interface Segment {
   a: Vec;
   b: Vec;
   thickness: number;
+  /** Alto y tipo del muro del que sale (para medir derribos y tabiques en m²). */
+  height: number;
+  kind: WallKind;
 }
 
 export interface WallDiff {
@@ -33,7 +36,7 @@ export function solidSegments(plan: Plan): Segment[] {
     const f = wallFrame(plan, w);
     let cur = 0;
     const push = (s: number, e: number) => {
-      if (e - s > 1e-6) out.push({ a: add(f.a, mul(f.u, s)), b: add(f.a, mul(f.u, e)), thickness: w.thickness });
+      if (e - s > 1e-6) out.push({ a: add(f.a, mul(f.u, s)), b: add(f.a, mul(f.u, e)), thickness: w.thickness, height: w.height, kind: w.kind });
     };
     for (const o of openingsOfWall(plan, w.id)) {
       const [s, e] = openingRange(o);
@@ -68,7 +71,7 @@ function subtract(from: Segment[], by: Segment[], tol: number): Segment[] {
     covered.sort((p, q) => p[0] - q[0]);
     let cur = 0;
     const keep = (lo: number, hi: number) => {
-      if (hi - lo >= MIN_PIECE) out.push({ a: add(s.a, mul(u, lo)), b: add(s.a, mul(u, hi)), thickness: s.thickness });
+      if (hi - lo >= MIN_PIECE) out.push({ ...s, a: add(s.a, mul(u, lo)), b: add(s.a, mul(u, hi)) });
     };
     for (const [lo, hi] of covered) {
       if (lo > cur) keep(cur, lo);

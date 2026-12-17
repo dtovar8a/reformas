@@ -897,6 +897,219 @@ try {
   await shot('puerta-doble-3d');
   await page.getByRole('button', { name: '2D', exact: true }).click();
 
+  // ---------------------------------------------------------------------------
+  // Fase 6: acabados de una estancia (suelo, pintura y alicatado), en el panel y en 3D.
+  const big = await state(() => {
+    const { useEditor, detectRooms } = window.__reformas;
+    const r = detectRooms(useEditor.getState().doc.plan).rooms.sort((a, b) => b.area - a.area)[0];
+    return r.labelAt;
+  });
+  await clickWorld({ x: big.x, y: big.y + 40 });
+  await page.getByRole('tab', { name: 'Selección' }).click();
+  await page.getByLabel('Suelo', { exact: true }).selectOption('tarima');
+  await page.getByRole('radiogroup', { name: 'Pintura' }).getByRole('radio', { name: 'Verde salvia' }).click();
+  await page.getByLabel('Alicatado', { exact: true }).selectOption('120');
+  const fin = await state(() => {
+    const { useEditor, detectRooms } = window.__reformas;
+    const r = detectRooms(useEditor.getState().doc.plan).rooms.sort((a, b) => b.area - a.area)[0];
+    return r.finish;
+  });
+  check(fin && fin.floor === 'tarima' && fin.paint && fin.tile === 120, `se ponen los acabados de la estancia (${JSON.stringify(fin)})`);
+  const finStats = (await page.locator('.finish-editor .room-stats').innerText()).replace(/\s+/g, ' ');
+  check(/Suelo .*m² Pintura .*m² Alicatado .*m²/.test(finStats), `y sus medidas (${finStats})`);
+  await page.waitForTimeout(150);
+  await shot('acabados');
+  await page.getByRole('button', { name: '3D', exact: true }).click();
+  await page.locator('.l3d-layer[data-ready="1"]').waitFor({ timeout: 20000 });
+  await page.waitForTimeout(400);
+  await shot('acabados-3d');
+  await page.getByRole('button', { name: '2D', exact: true }).click();
+  await page.keyboard.press('Delete');
+  const keep = await state(() => {
+    const { useEditor, detectRooms } = window.__reformas;
+    const r = detectRooms(useEditor.getState().doc.plan).rooms.sort((a, b) => b.area - a.area)[0];
+    return !!r.finish;
+  });
+  check(keep, 'Supr quita el nombre pero no los acabados');
+
+  // ---------------------------------------------------------------------------
+  // Fase 6: instalaciones. Un interruptor se pega a la cara del muro; una luz va donde se pone.
+  const edge = await state(() => {
+    const { useEditor, detectRooms } = window.__reformas;
+    const r = detectRooms(useEditor.getState().doc.plan).rooms.sort((a, b) => b.area - a.area)[0];
+    const q = r.inner;
+    let best = null;
+    for (let i = 0; i < q.length; i++) {
+      const a = q[i];
+      const b = q[(i + 1) % q.length];
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (!best || len > best.len) best = { a, b, len };
+    }
+    const cx = q.reduce((s, p) => s + p.x, 0) / q.length;
+    const cy = q.reduce((s, p) => s + p.y, 0) / q.length;
+    const u = { x: (best.b.x - best.a.x) / best.len, y: (best.b.y - best.a.y) / best.len };
+    let n = { x: -u.y, y: u.x };
+    const m = { x: best.a.x + u.x * best.len * 0.3, y: best.a.y + u.y * best.len * 0.3 };
+    if ((cx - m.x) * n.x + (cy - m.y) * n.y < 0) n = { x: -n.x, y: -n.y };
+    return { m, n, center: r.labelAt };
+  });
+  await page.keyboard.press('i');
+  await page.getByLabel('Tipo de instalación').selectOption('interruptor');
+  const near = { x: edge.m.x + edge.n.x * 18, y: edge.m.y + edge.n.y * 18 };
+  const nearPage = await toPage(near);
+  await page.mouse.move(nearPage.x, nearPage.y);
+  check((await page.locator('.fx-ghost').count()) === 1, 'la herramienta de instalaciones enseña el símbolo bajo el cursor');
+  await clickWorld(near);
+  const fixtures = () => state(() => Object.values(window.__reformas.useEditor.getState().doc.plan.fixtures));
+  let FX = await fixtures();
+  const sw = FX[0];
+  const off = sw ? (sw.x - edge.m.x) * edge.n.x + (sw.y - edge.m.y) * edge.n.y : NaN;
+  const facing = sw ? Math.cos((sw.rotation * Math.PI) / 180) * edge.n.x + Math.sin((sw.rotation * Math.PI) / 180) * edge.n.y : NaN;
+  check(FX.length === 1 && sw.kind === 'interruptor' && sw.height === 110 && Math.abs(off) < 0.6 && facing > 0.99, `el interruptor se pega a la cara del muro, mirando a la estancia (a ${off.toFixed(2)} cm)`);
+  await page.getByLabel('Tipo de instalación').selectOption('luz-techo');
+  await clickWorld(edge.center);
+  await page.getByLabel('Tipo de instalación').selectOption('enchufe-doble');
+  await clickWorld({ x: near.x + (edge.n.y || 0) * 80, y: near.y - (edge.n.x || 0) * 80 });
+  FX = await fixtures();
+  check(FX.length === 3 && FX.some((f) => f.kind === 'luz-techo' && Math.hypot(f.x - edge.center.x, f.y - edge.center.y) < 1), 'la luz de techo va donde se hace clic');
+  await page.keyboard.press('v');
+  await clickWorld({ x: sw.x + edge.n.x * 8, y: sw.y + edge.n.y * 8 });
+  await page.getByRole('tab', { name: 'Selección' }).click();
+  await page.getByLabel('Altura desde el suelo').fill('120');
+  await page.getByLabel('Altura desde el suelo').press('Enter');
+  FX = await fixtures();
+  check(FX.find((f) => f.id === sw.id)?.height === 120, 'se cambia la altura del interruptor desde el panel');
+  await page.waitForTimeout(150);
+  await shot('instalaciones');
+  await page.getByRole('button', { name: '3D', exact: true }).click();
+  await page.locator('.l3d-layer[data-ready="1"]').waitFor({ timeout: 20000 });
+  await page.waitForTimeout(400);
+  await shot('instalaciones-3d');
+  await page.getByRole('button', { name: '2D', exact: true }).click();
+  await page.keyboard.press('Delete');
+  FX = await fixtures();
+  check(FX.length === 2 && !FX.some((f) => f.id === sw.id), 'Supr borra la instalación seleccionada');
+
+  // ---------------------------------------------------------------------------
+  // Fase 6: mediciones y presupuesto.
+  await page.getByRole('tab', { name: 'Superficies' }).click();
+  await page.getByRole('button', { name: 'Mediciones y presupuesto…' }).click();
+  let dlg = page.getByRole('dialog', { name: 'Mediciones y presupuesto' });
+  await dlg.locator('.budget-table').waitFor();
+  const rowsText = (await dlg.locator('.budget-table tbody th[scope="row"]').allTextContents()).join(' | ');
+  check(/Solado de tarima o parquet/.test(rowsText) && /Pintura plástica en paredes/.test(rowsText) && /Enchufe doble/.test(rowsText) && /Punto de luz en techo/.test(rowsText), `el presupuesto mide suelos, pintura e instalaciones (${rowsText})`);
+  const floorRow = dlg.locator('tr', { has: page.getByRole('rowheader', { name: 'Solado de tarima o parquet' }) });
+  const floorQty = Number((await floorRow.getByLabel('Medición de Solado de tarima o parquet').inputValue()).replace(',', '.'));
+  await floorRow.getByLabel('Precio de Solado de tarima o parquet').fill('40');
+  await floorRow.getByLabel('Precio de Solado de tarima o parquet').press('Enter');
+  const floorAmount = (await floorRow.locator('.budget-amount').innerText()).replace(/\s/g, ' ');
+  check(floorAmount.replace(/[^\d,]/g, '') === (Math.round(floorQty * 40 * 100) / 100).toFixed(2).replace('.', ','), `precio × medición (${floorQty} m² × 40 € = ${floorAmount})`);
+  await dlg.getByRole('button', { name: 'Añadir partida' }).click();
+  await dlg.getByLabel('Concepto').fill('Limpieza final');
+  await dlg.getByLabel('Concepto').press('Enter');
+  await dlg.getByLabel('Precio de Limpieza final').fill('150');
+  await dlg.getByLabel('Precio de Limpieza final').press('Enter');
+  await dlg.getByLabel('IVA (%)').fill('21');
+  await dlg.getByLabel('IVA (%)').press('Enter');
+  const expected = Math.round((floorQty * 40 + 150) * 1.21 * 100) / 100;
+  const totalText = await dlg.getByTestId('budget-total').innerText();
+  check(totalText.replace(/[^\d,]/g, '').replace(',', '.') === expected.toFixed(2), `total con la partida a mano y el IVA (${totalText})`);
+  await dlg.locator('.budget-wrap').evaluate((e) => (e.scrollTop = 0));
+  await page.waitForTimeout(150);
+  await shot('presupuesto');
+  await dlg.locator('.budget-wrap').evaluate((e) => (e.scrollTop = e.scrollHeight));
+  await page.waitForTimeout(100);
+  await shot('presupuesto-total');
+  const [download] = await Promise.all([page.waitForEvent('download'), dlg.getByRole('button', { name: 'Exportar CSV' }).click()]);
+  const csvPath = join(out, 'presupuesto.csv');
+  await download.saveAs(csvPath);
+  const csv = (await import('node:fs')).readFileSync(csvPath, 'utf8');
+  check(download.suggestedFilename().endsWith('Presupuesto.csv') && csv.includes('Limpieza final;1;ud;150;150') && csv.includes(';Total;;;;' + String(expected).replace('.', ',')), `exporta el presupuesto en CSV (${download.suggestedFilename()})`);
+  await dlg.getByRole('button', { name: 'Cerrar' }).click();
+  await page.waitForTimeout(600);
+  await page.getByRole('button', { name: 'Mediciones y presupuesto…' }).click();
+  dlg = page.getByRole('dialog', { name: 'Mediciones y presupuesto' });
+  await dlg.locator('.budget-table').waitFor();
+  check((await dlg.getByTestId('budget-total').innerText()) === totalText, 'al volver a abrirlo conserva precios, partidas e IVA');
+  await dlg.getByRole('button', { name: 'Cerrar' }).click();
+
+  // ---------------------------------------------------------------------------
+  // Fase 6: comprobaciones. Con un mínimo de 100 cm, las puertas abatibles salen estrechas.
+  await page.keyboard.press('a');
+  const card = page.getByRole('region', { name: 'Comprobaciones' });
+  await card.waitFor();
+  await card.getByRole('button', { name: 'Ajustes' }).click();
+  const rulesDlg = page.getByRole('dialog', { name: 'Ajustes de las comprobaciones' });
+  await rulesDlg.getByLabel('Puerta, hueco mínimo').fill('100');
+  await rulesDlg.getByLabel('Puerta, hueco mínimo').press('Enter');
+  await rulesDlg.getByRole('button', { name: 'Cerrar' }).click();
+  const narrow = await state(() => Object.values(window.__reformas.useEditor.getState().doc.plan.openings).filter((o) => o.kind === 'abatible' && o.width < 100).length);
+  const items = card.getByRole('listitem').filter({ hasText: 'Puerta estrecha' });
+  check(narrow > 0 && (await items.count()) === narrow, `avisa de las puertas estrechas (${await card.getByTestId('checks-count').innerText()})`);
+  check((await page.locator('.check-mark').count()) >= narrow, 'y las marca en el plano');
+  await items.first().getByRole('button').click();
+  const selOp = await state(() => window.__reformas.useEditor.getState().selection.openings.length);
+  check(selOp === 1, 'un clic en el aviso selecciona la puerta');
+  await page.waitForTimeout(150);
+  await shot('comprobaciones');
+  await card.getByRole('button', { name: 'Ajustes' }).click();
+  await rulesDlg.getByRole('button', { name: 'Valores por defecto' }).click();
+  await rulesDlg.getByRole('button', { name: 'Cerrar' }).click();
+  check((await items.count()) === 0, 'con los valores por defecto ya no salen');
+  await page.keyboard.press('a');
+  check((await card.count()) === 0, 'A oculta las comprobaciones');
+
+  // ---------------------------------------------------------------------------
+  // Fase 6: exportar el plano a escala (imprimir o PDF, y PNG).
+  await page.keyboard.press('Control+p');
+  const exp = page.getByRole('dialog', { name: 'Exportar el plano' });
+  const prev = exp.getByTestId('sheet-preview');
+  await prev.waitFor({ timeout: 15000 });
+  const alt = await prev.getAttribute('alt');
+  check(/A4 horizontal a 1:50$/.test(alt ?? ''), `Ctrl+P abre la exportación con la mayor escala que cabe (${alt})`);
+  await exp.getByLabel('Escala').selectOption('25');
+  check(await exp.getByRole('alert').isVisible(), `avisa si a esa escala no cabe (${(await exp.getByRole('alert').innerText()).trim()})`);
+  await exp.getByLabel('Hoja').selectOption('A3');
+  await page.waitForFunction(() => /A3 .* a 1:25$/.test(document.querySelector('[data-testid="sheet-preview"]')?.getAttribute('alt') ?? ''));
+  await exp.getByLabel('Escala').selectOption('0');
+  await exp.getByLabel('Hoja').selectOption('A4');
+  await page.waitForFunction(() => /A4 horizontal a 1:50$/.test(document.querySelector('[data-testid="sheet-preview"]')?.getAttribute('alt') ?? ''));
+  await page.waitForTimeout(200);
+  await shot('exportar');
+  const [sheetDl] = await Promise.all([page.waitForEvent('download'), exp.getByRole('button', { name: 'Descargar PNG' }).click()]);
+  const sheetPath = join(out, 'plano-exportado.png');
+  await sheetDl.saveAs(sheetPath);
+  const sheetHead = (await import('node:fs')).readFileSync(sheetPath);
+  const sheetW = sheetHead.readUInt32BE(16);
+  const sheetH = sheetHead.readUInt32BE(20);
+  check(sheetHead.toString('latin1', 1, 4) === 'PNG' && sheetW === 1754 && sheetH === 1240 && sheetDl.suggestedFilename().endsWith('1-50.png'), `descarga la hoja en PNG a 150 ppp (${sheetW} × ${sheetH}, ${sheetDl.suggestedFilename()})`);
+  await exp.getByRole('button', { name: 'Imprimir o guardar en PDF' }).click();
+  const frameSvg = await page.waitForFunction(() => {
+    const f = [...document.querySelectorAll('iframe')].find((x) => x.contentDocument?.querySelector('svg.sheet'));
+    const svg = f?.contentDocument?.querySelector('svg.sheet');
+    return svg ? `${svg.getAttribute('width')} × ${svg.getAttribute('height')}, @page ${/@page\{size:([^;]+);/.exec(f.contentDocument.documentElement.outerHTML)?.[1]}` : null;
+  });
+  check(/^297mm × 210mm, @page 297mm 210mm$/.test(await frameSvg.jsonValue()), `imprime la hoja a tamaño real (${await frameSvg.jsonValue()})`);
+  await exp.getByRole('button', { name: 'Cerrar' }).click();
+
+  // ---------------------------------------------------------------------------
+  // Fase 6: aplicación instalable y sin conexión.
+  const manifest = await page.evaluate(async () => (await fetch(document.querySelector('link[rel="manifest"]').href)).json());
+  check(manifest.display === 'standalone' && manifest.icons.some((i) => i.sizes === '512x512' && i.purpose === 'maskable'), `tiene manifiesto de aplicación instalable (${manifest.name})`);
+  await page.waitForFunction(() => !!navigator.serviceWorker?.controller, null, { timeout: 20000 });
+  const cachedFiles = await page.evaluate(async () => {
+    const key = (await caches.keys()).find((k) => k.startsWith('reformas-'));
+    return key ? (await (await caches.open(key)).keys()).length : 0;
+  });
+  check(cachedFiles >= 20, `el service worker guarda la aplicación (${cachedFiles} ficheros)`);
+  await page.getByText('Borrador guardado').waitFor();
+  await page.context().setOffline(true);
+  await page.reload();
+  await page.getByRole('heading', { name: 'Detección automática' }).waitFor({ timeout: 20000 });
+  const offRooms = await rooms();
+  check(offRooms.length === 3, `sin conexión, la aplicación abre y carga el proyecto (${offRooms.length} estancias)`);
+  await page.context().setOffline(false);
+
   check(errors.length === 0, `sin errores en la consola${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } catch (e) {
   await shot('fallo').catch(() => undefined);

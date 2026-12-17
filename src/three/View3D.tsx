@@ -4,6 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { downloadBlob } from '../ui/download';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { diffWallsCached } from '../model/diff';
 import { num2 } from '../model/format';
@@ -65,8 +66,8 @@ export default function View3D() {
 
   const plan = useMemo(() => (v3d.source === 'draft' ? draft : (versionPlan(v3d.source) ?? draft)), [v3d.source, draft, versions]);
   const model: Model3D = useMemo(
-    () => buildModel(plan, { cut: v3d.cut ? CUT_HEIGHT : null, ref: obrasPlan, furniture: showFurniture }),
-    [plan, v3d.cut, obrasPlan, showFurniture],
+    () => buildModel(plan, { cut: v3d.cut ? CUT_HEIGHT : null, ref: obrasPlan, furniture: showFurniture, finishes: v3d.finishes }),
+    [plan, v3d.cut, obrasPlan, showFurniture, v3d.finishes],
   );
   const selectedKey = v3d.source === 'draft' && selection.room ? (roomAt(draft, selection.room)?.key ?? null) : null;
 
@@ -368,9 +369,5 @@ async function saveImage(ctx: Ctx, withLabels: boolean): Promise<void> {
   const blob = await new Promise<Blob | null>((r) => out.toBlob(r, 'image/png'));
   if (!blob) return;
   const name = useEditor.getState().meta?.name ?? 'Reforma';
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `${name.replace(/[\\/:*?"<>|]+/g, '-')} - 3D.png`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  downloadBlob(blob, `${name} - 3D.png`);
 }

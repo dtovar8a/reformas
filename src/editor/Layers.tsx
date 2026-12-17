@@ -144,6 +144,7 @@ export const RoomLabels = memo(function RoomLabels({
   plan,
   px,
   hidden,
+  print,
 }: {
   rooms: Room[];
   orphans: Id[];
@@ -151,13 +152,15 @@ export const RoomLabels = memo(function RoomLabels({
   px: number;
   /** Estancia cuya etiqueta no se dibuja (por ejemplo, mientras se edita). */
   hidden?: string | null;
+  /** Al imprimir, las estancias sin nombre llevan solo la superficie. */
+  print?: boolean;
 }) {
   return (
     <g pointerEvents="none" className="room-labels">
       {rooms.map((r) => {
         if (r.key === hidden) return null;
         // En estancias que se ven muy pequeñas solo cabe la superficie.
-        const small = Math.sqrt(r.axisArea * 10000) / px < 70;
+        const small = Math.sqrt(r.axisArea * 10000) / px < 70 || (print && !r.name);
         const p = r.labelAt;
         return (
           <g key={r.key} transform={`translate(${f2(p.x)} ${f2(p.y)}) scale(${f2(px)})`}>

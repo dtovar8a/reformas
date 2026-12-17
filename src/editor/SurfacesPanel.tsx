@@ -102,9 +102,14 @@ export function SurfacesPanel() {
           </button>
         </div>
       )}
-      <button type="button" className="btn" disabled={versions.length === 0} onClick={() => setCompare(true)}>
-        Comparar versiones…
-      </button>
+      <div className="btn-col">
+        <button type="button" className="btn" onClick={() => useEditor.getState().setDialog('budget')}>
+          Mediciones y presupuesto…
+        </button>
+        <button type="button" className="btn" disabled={versions.length === 0} onClick={() => setCompare(true)}>
+          Comparar versiones…
+        </button>
+      </div>
       {versions.length === 0 && <p className="muted small">Guarda alguna versión para poder comparar superficies y obras.</p>}
       {compare && <CompareDialog onClose={() => setCompare(false)} />}
     </section>

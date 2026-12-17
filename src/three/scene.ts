@@ -73,6 +73,20 @@ export class Materials {
   furnLine = new THREE.LineBasicMaterial();
   zones = Object.fromEntries(ZONES.map((z) => [z, std(1)])) as Record<ZoneKey, THREE.MeshStandardMaterial>;
   selected = Object.fromEntries(ZONES.map((z) => [z, std(1)])) as Record<ZoneKey, THREE.MeshStandardMaterial>;
+  /** Materiales de los acabados, por color (y el de la estancia seleccionada). */
+  private colored = new Map<string, THREE.MeshStandardMaterial>();
+  private accent = new THREE.Color('#23527c');
+  finish(color: string, selected = false, roughness = 0.9): THREE.MeshStandardMaterial {
+    const key = `${color}|${selected ? 1 : 0}|${roughness}`;
+    let m = this.colored.get(key);
+    if (!m) {
+      m = std(roughness);
+      m.color.set(color);
+      if (selected) m.color.lerp(this.accent, 0.22);
+      this.colored.set(key, m);
+    }
+    return m;
+  }
   /** Caras de un prisma de BoxGeometry: +x, −x, +y (la tapa), −y, +z, −z. */
   wallFaces: THREE.Material[] = [this.wall, this.wall, this.cap, this.wall, this.wall, this.wall];
   addedFaces: THREE.Material[] = [this.added, this.added, this.cap, this.added, this.added, this.added];
@@ -90,6 +104,9 @@ export class Materials {
     this.furnDark.color.set(p.furnDark);
     this.furnLine.color.set(p.furnLine);
     const accent = new THREE.Color(p.accent);
+    this.accent = accent;
+    for (const m of this.colored.values()) m.dispose();
+    this.colored.clear();
     for (const z of ZONES) {
       this.zones[z].color.set(p.zones[z]);
       this.selected[z].color.set(p.zones[z]).lerp(accent, 0.22);
@@ -99,6 +116,8 @@ export class Materials {
   dispose(): void {
     const all = [this.wall, this.cap, this.door, this.entry, this.glass, this.ground, this.demo, this.added, this.furn, this.furnDark, this.furnLine, ...Object.values(this.zones), ...Object.values(this.selected)];
     for (const m of all) m.dispose();
+    for (const m of this.colored.values()) m.dispose();
+    this.colored.clear();
   }
 }
 
@@ -126,7 +145,8 @@ export function buildGroup(m: Model3D, mats: Materials, selectedKey: string | nu
     const shape = new THREE.Shape(f.polygon.map((p) => new THREE.Vector2(p.x, p.y)));
     const geo = new THREE.ExtrudeGeometry(shape, { depth: 3, bevelEnabled: false });
     const zone: ZoneKey = f.use ?? 'none';
-    const mesh = new THREE.Mesh(geo, f.key === selectedKey ? mats.selected[zone] : mats.zones[zone]);
+    const sel = f.key === selectedKey;
+    const mesh = new THREE.Mesh(geo, f.color ? mats.finish(f.color, sel, 0.8) : sel ? mats.selected[zone] : mats.zones[zone]);
     mesh.rotation.x = Math.PI / 2; // (x, y) del plano → (x, z); el grosor queda de −3 a 0
     mesh.receiveShadow = true;
     mesh.userData = { key: f.key, labelAt: f.labelAt } satisfies FloorInfo;
@@ -149,6 +169,16 @@ export function buildGroup(m: Model3D, mats: Materials, selectedKey: string | nu
     walls.add(mesh);
   }
   for (const p of m.panes) walls.add(boxMesh(p, mats.glass));
+  for (const f of m.fixtures) {
+    const mesh = boxMesh(f, mats.furn);
+    mesh.castShadow = false;
+    walls.add(mesh);
+  }
+  for (const p of m.finishes) {
+    const mesh = boxMesh(p, mats.finish(p.color, false, p.kind === 'tile' ? 0.35 : 0.95));
+    mesh.receiveShadow = true;
+    walls.add(mesh);
+  }
   root.add(walls);
 
   if (m.furniture.length) {

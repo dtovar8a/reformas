@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { EditorScreen } from './editor/EditorScreen';
 import type { FileStore } from './storage/fileStore';
 import { Repository } from './storage/repository';
 import { loadStorage, type StorageStatus } from './storage/settings';
 import { ProjectsScreen } from './ui/ProjectsScreen';
 import { StorageScreen } from './ui/StorageScreen';
+import { UpdateBanner } from './ui/UpdateBanner';
 
 /** Ruta en el hash: "#/" es la lista de proyectos y "#/proyecto/<carpeta>" un proyecto. */
 function parseHash(): { project: string | null } {
@@ -42,12 +43,18 @@ export function App() {
     go(null);
   };
 
-  if (!status) return <div className="screen-message muted">Cargando…</div>;
-  if (!repo || changing) {
-    return (
+  let screen: ReactNode;
+  if (!status) screen = <div className="screen-message muted">Cargando…</div>;
+  else if (!repo || changing) {
+    screen = (
       <StorageScreen pending={status.state === 'needs-permission' && !changing ? status.handle : null} onReady={ready} onCancel={changing ? () => setChanging(false) : undefined} />
     );
-  }
-  if (route.project) return <EditorScreen key={route.project} repo={repo} dir={route.project} onBack={() => go(null)} />;
-  return <ProjectsScreen repo={repo} onOpen={(dir) => go(dir)} onChangeStorage={() => setChanging(true)} />;
+  } else if (route.project) screen = <EditorScreen key={route.project} repo={repo} dir={route.project} onBack={() => go(null)} />;
+  else screen = <ProjectsScreen repo={repo} onOpen={(dir) => go(dir)} onChangeStorage={() => setChanging(true)} />;
+  return (
+    <>
+      {screen}
+      <UpdateBanner />
+    </>
+  );
 }

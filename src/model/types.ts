@@ -64,7 +64,26 @@ export interface RoomTag {
   y: number;
   name: string;
   use: RoomUse | null;
+  /** Acabados de la estancia (suelo, pintura, alicatado). */
+  finish?: RoomFinish;
 }
+
+export type FloorKind = 'tarima' | 'laminado' | 'vinilico' | 'porcelanico' | 'ceramico' | 'microcemento' | 'terrazo' | 'moqueta';
+
+/** Acabados de una estancia. Lo que no se pone queda sin definir (no cuenta en las mediciones). */
+export interface RoomFinish {
+  floor?: FloorKind;
+  /** Color del suelo; sin poner, el de su tipo. */
+  floorColor?: string;
+  /** Color de la pintura de las paredes; sin poner, sin pintar. */
+  paint?: string;
+  /** Altura del alicatado en cm desde el suelo; 0 o sin poner, sin alicatar; TILE_FULL, hasta el techo. */
+  tile?: number;
+  tileColor?: string;
+}
+
+/** Alicatado hasta el techo (la altura de cada muro). */
+export const TILE_FULL = 999;
 
 /**
  * Mueble colocado en el plano. Sus medidas son las reales (no cambian al fijar la escala).
@@ -90,12 +109,40 @@ export interface Furniture {
   mirror: boolean;
 }
 
+export type FixtureKind =
+  | 'enchufe'
+  | 'enchufe-doble'
+  | 'toma-cocina'
+  | 'interruptor'
+  | 'conmutador'
+  | 'luz-techo'
+  | 'aplique'
+  | 'tv'
+  | 'datos'
+  | 'termostato'
+  | 'agua-fria'
+  | 'agua-caliente'
+  | 'desague';
+
+/** Punto de instalación: enchufe, interruptor, punto de luz, toma de agua… */
+export interface Fixture {
+  id: Id;
+  kind: FixtureKind;
+  x: number;
+  y: number;
+  /** Hacia dónde mira, en grados (en los de pared, hacia dentro de la estancia). */
+  rotation: number;
+  /** Altura desde el suelo en cm. */
+  height: number;
+}
+
 export interface Plan {
   nodes: Record<Id, PlanNode>;
   walls: Record<Id, Wall>;
   openings: Record<Id, Opening>;
   rooms: Record<Id, RoomTag>;
   furniture: Record<Id, Furniture>;
+  fixtures: Record<Id, Fixture>;
 }
 
 /** Posición y escala del plano de fondo (forma parte del deshacer). */

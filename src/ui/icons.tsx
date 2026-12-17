@@ -83,3 +83,31 @@ export const IconPlus = () => (
     <path d="M12 5v14M5 12h14" />
   </Icon>
 );
+/** Enchufe: placa redonda con las dos clavijas. */
+export const IconPlug = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="8" />
+    <circle cx="9" cy="12" r="1.2" fill="currentColor" />
+    <circle cx="15" cy="12" r="1.2" fill="currentColor" />
+  </Icon>
+);
+export const IconAlert = () => (
+  <Icon>
+    <path d="M12 4l9 16H3z" />
+    <path d="M12 10v4.5" />
+    <circle cx="12" cy="17.2" r="0.6" fill="currentColor" />
+  </Icon>
+);
+export const IconPrint = () => (
+  <Icon>
+    <path d="M7 9V3h10v6" />
+    <path d="M7 17H4v-7h16v7h-3" />
+    <path d="M7 14h10v7H7z" />
+  </Icon>
+);
+export const IconBudget = () => (
+  <Icon>
+    <path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" />
+    <path d="M9 8h6M9 12h6M9 16h3" />
+  </Icon>
+);
