@@ -156,4 +156,32 @@ describe('muebles en 3D', () => {
     expect(m.furniture[0].shape === 'box' && m.furniture[0].box.z1).toBe(120);
     expect(buildModel(p, { cut: null, furniture: false }).furniture).toHaveLength(0);
   });
+
+  it('los complementos llevan su color, con macetas que se abren y copas de bolas; los muebles, sin color', () => {
+    let p = room().plan;
+    [p] = addFurniture(p, { type: 'planta-grande', x: 100, y: 100, width: 70, depth: 70, height: 140 });
+    [p] = addFurniture(p, { type: 'lampara-pie', x: 250, y: 100, width: 40, depth: 40, height: 160 });
+    [p] = addFurniture(p, { type: 'mesa-comedor', x: 200, y: 220, width: 160, depth: 90, height: 75 });
+    const parts = buildModel(p, { cut: null }).furniture;
+    const of = (type: string) => parts.filter((q) => q.furnitureId === Object.values(p.furniture).find((f) => f.type === type)!.id);
+    const plant = of('planta-grande');
+    expect(plant.some((q) => q.shape === 'ball' && /^#/.test(q.color ?? ''))).toBe(true);
+    expect(plant.some((q) => q.shape === 'cyl' && (q.taper ?? 1) > 1)).toBe(true);
+    // Las bolas de la copa, dentro del alto de la planta.
+    for (const q of plant) if (q.shape === 'ball') expect(q.z1).toBeLessThanOrEqual(140 + 1e-9);
+    expect(of('lampara-pie').some((q) => q.m === 'light' && q.shape === 'cyl' && (q.taper ?? 1) < 1)).toBe(true);
+    expect(of('mesa-comedor').every((q) => q.color === undefined && q.m === 'furn')).toBe(true);
+  });
+
+  it('un espejo redondo es un disco plano de cara a la sala, delante de su aro', () => {
+    let p = room().plan;
+    [p] = addFurniture(p, { type: 'espejo-redondo', x: 100, y: 7, width: 60, depth: 4, height: 60, elevation: 130 });
+    const parts = buildModel(p, { cut: null }).furniture;
+    const glass = parts.find((q) => q.m === 'mirror')!;
+    expect(glass).toMatchObject({ shape: 'disc', rx: 27, thickness: 4, z0: 133, z1: 187 });
+    expect(glass.shape === 'disc' && glass.c.x).toBeCloseTo(100, 6);
+    expect(glass.shape === 'disc' && glass.c.y).toBeCloseTo(7, 6);
+    const rim = parts.find((q) => q.shape === 'disc' && q.color)!;
+    expect(rim).toMatchObject({ rx: 30, thickness: 3.5, z0: 130, z1: 190 });
+  });
 });

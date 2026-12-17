@@ -405,6 +405,14 @@ function Options3D() {
           <button type="button" onClick={() => st.request3d('cenital')} title="Desde arriba">
             Cenital
           </button>
+          <button
+            type="button"
+            onClick={() => st.request3d('tour')}
+            aria-label="Visita virtual"
+            title="Visita virtual: recorre la vivienda desde la puerta de entrada, con una vista dentro de cada estancia; se puede grabar como vídeo"
+          >
+            Visita
+          </button>
         </div>
         <button type="button" className="btn btn-small" onClick={() => st.request3d('image')} title="Guardar lo que se ve como imagen PNG">
           Guardar imagen

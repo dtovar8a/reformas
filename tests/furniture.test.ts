@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CATALOG, catalogItem, planOrder } from '../src/furniture/catalog';
+import { CATALOG, catalogItem, planOrder, restHeight, snapPlaced, type Part } from '../src/furniture/catalog';
 import { addFurniture, duplicateFurniture, furnitureAt, rotateFurniture, snapFurniture, updateFurniture } from '../src/model/furniture';
 import { addWall, deleteItems, emptyPlan, sanitizePlan, scalePlan, type Target, type WallProps } from '../src/model/plan';
 
@@ -208,5 +208,156 @@ describe('catálogo', () => {
 
   it('un tipo desconocido se dibuja como mueble a medida', () => {
     expect(catalogItem('no-existe').id).toBe('caja');
+  });
+});
+
+describe('complementos', () => {
+  const decor = CATALOG.filter((i) => i.cat === 'plantas' || i.cat === 'deco' || i.cat === 'espejos' || i.cat === 'luz');
+  const ids = (cat: string) => CATALOG.filter((i) => i.cat === cat).map((i) => i.id);
+  /** Caja que ocupa una pieza: [x0, x1, y0, y1, z0, z1]. */
+  const extent = (p: Part): number[] =>
+    p.k === 'box'
+      ? [p.x, p.x + p.w, p.y, p.y + p.d, p.z0, p.z0 + p.h]
+      : p.k === 'disc'
+        ? [p.cx - p.rx, p.cx + p.rx, p.y, p.y + p.d, p.z0, p.z0 + p.h]
+        : [p.cx - p.rx, p.cx + p.rx, p.cy - p.ry, p.cy + p.ry, p.z0, p.z0 + p.h];
+
+  it('hay plantas, cuadros de varios tamaños, espejos, relojes, lámparas y objetos', () => {
+    expect(ids('plantas')).toEqual(['planta-grande', 'olivo', 'cactus', 'sansevieria', 'kentia', 'bambu', 'jardinera-flores', 'planta-colgante', 'maceta-pequena']);
+    expect(ids('luz')).toEqual(['lampara-pie', 'lampara-arco', 'lampara-mesa', 'lampara-techo']);
+    expect(ids('deco')).toEqual(expect.arrayContaining(['cuadro-pequeno', 'cuadro-mediano', 'cuadro-grande', 'triptico', 'galeria', 'reloj-pared', 'reloj-grande', 'reloj-pie', 'cortinas', 'acuario']));
+    const area = (id: string) => catalogItem(id).w * catalogItem(id).h;
+    expect(area('cuadro-pequeno')).toBeLessThan(area('cuadro-mediano'));
+    expect(area('cuadro-mediano')).toBeLessThan(area('cuadro-grande'));
+  });
+
+  it('cada pieza cabe en las medidas del complemento (lo pintado de un cuadro asoma 1 cm como mucho)', () => {
+    for (const i of decor) {
+      for (const [w, d, h] of [[i.w, i.d, i.h], [i.w * 1.5, i.d * 1.3, i.h * 0.8]]) {
+        for (const p of i.body(w, d, h)) {
+          const [x0, x1, y0, y1, z0, z1] = extent(p);
+          const where = `${i.id} (${w} × ${d} × ${h}): ${JSON.stringify(p)}`;
+          expect(x0, where).toBeGreaterThanOrEqual(-0.01);
+          expect(x1, where).toBeLessThanOrEqual(w + 0.01);
+          expect(y0, where).toBeGreaterThanOrEqual(-0.01);
+          expect(y1, where).toBeLessThanOrEqual(d + 1);
+          expect(z0, where).toBeGreaterThanOrEqual(-0.01);
+          expect(z1, where).toBeLessThanOrEqual(h + 0.01);
+        }
+      }
+    }
+  });
+
+  it('van de color: hojas verdes, pantallas encendidas, espejos; las plantas, en verde también en el plano', () => {
+    const colors = (id: string) => catalogItem(id).body(catalogItem(id).w, catalogItem(id).d, catalogItem(id).h).map((p) => p.color);
+    for (const id of ids('plantas')) expect(colors(id).some((c) => c && /^#[3-9a][0-9a-f][89a-f]/.test(c) && parseInt(c.slice(3, 5), 16) > parseInt(c.slice(1, 3), 16))).toBe(true);
+    for (const id of ['lampara-pie', 'lampara-arco', 'lampara-mesa', 'lampara-techo']) expect(catalogItem(id).body(40, 40, 160).some((p) => p.m === 'light')).toBe(true);
+    for (const id of ['planta-grande', 'olivo', 'kentia', 'maceta-pequena']) expect(catalogItem(id).plan(60, 60).some((p) => 'fill' in p && p.fill === 'plant')).toBe(true);
+    // Los cuadros, colgados de la pared: poco hondos y a una altura.
+    for (const id of ['cuadro-pequeno', 'cuadro-mediano', 'cuadro-grande', 'triptico', 'galeria', 'reloj-pared', 'espejo-redondo']) {
+      expect(catalogItem(id).d).toBeLessThanOrEqual(5);
+      expect(catalogItem(id).z0).toBeGreaterThanOrEqual(100);
+    }
+  });
+
+  it('espejos cuadrados, redondos y de otros formatos, para el recibidor y el baño (los de baño salen también en Baño)', () => {
+    const mirrors = ids('espejos');
+    expect(mirrors).toEqual([
+      'espejo-redondo',
+      'espejo-sol',
+      'espejo-arco',
+      'espejo-ventana',
+      'espejo-cuadrado',
+      'espejo-clasico',
+      'espejos-trio',
+      'espejo-cuerpo',
+      'espejo-pie',
+      'espejo-bano-led',
+      'espejo-bano-redondo-led',
+      'espejo-bano-cuadrado',
+      'espejo-bano-ovalado',
+      'espejo-bano-capsula',
+      'espejo-bano-doble',
+      'espejo-bano-armario',
+      'espejo-bano-aplique',
+    ]);
+    const body = (id: string) => catalogItem(id).body(catalogItem(id).w, catalogItem(id).d, catalogItem(id).h);
+    for (const id of mirrors) expect(body(id).some((p) => p.m === 'mirror'), id).toBe(true);
+    // Los redondos y ovalados, con la luna en un disco plano de cara al frente; los cuadrados, en una caja.
+    const discs = (id: string) => body(id).flatMap((p) => (p.k === 'disc' && p.m === 'mirror' ? [p] : []));
+    for (const id of ['espejo-redondo', 'espejo-sol', 'espejo-arco', 'espejo-clasico', 'espejo-bano-redondo-led', 'espejo-bano-ovalado', 'espejo-bano-capsula']) {
+      expect(discs(id).length, id).toBeGreaterThan(0);
+    }
+    expect(discs('espejos-trio')).toHaveLength(3);
+    const oval = discs('espejo-bano-ovalado')[0];
+    expect(oval.h).toBeGreaterThan(2 * oval.rx + 20);
+    for (const id of ['espejo-cuadrado', 'espejo-bano-cuadrado']) {
+      expect(catalogItem(id).w).toBe(catalogItem(id).h);
+      expect(body(id).some((p) => p.k === 'box' && p.m === 'mirror')).toBe(true);
+    }
+    // Los de baño, también en Baño; con luz los de tira LED y el del aplique.
+    expect(CATALOG.filter((i) => i.also?.includes('bano')).map((i) => i.id)).toEqual(mirrors.filter((id) => id.startsWith('espejo-bano')));
+    for (const id of ['espejo-bano-led', 'espejo-bano-redondo-led', 'espejo-bano-aplique']) expect(body(id).some((p) => p.m === 'light'), id).toBe(true);
+    // Colgados (menos el de pie), poco hondos salvo el armario y el aplique; los de baño, por encima del lavabo.
+    for (const id of mirrors.filter((m) => m !== 'espejo-pie')) {
+      expect(catalogItem(id).z0, id).toBeGreaterThan(0);
+      if (id !== 'espejo-bano-armario' && id !== 'espejo-bano-aplique') expect(catalogItem(id).d, id).toBeLessThanOrEqual(5);
+    }
+    for (const id of mirrors.filter((m) => m.startsWith('espejo-bano'))) expect(catalogItem(id).z0, id).toBeGreaterThan(catalogItem('lavabo').h + 15);
+    // Los dos del lavabo doble, cada uno encima de su seno.
+    const sinks = catalogItem('lavabo-doble').body(140, 50, 85).flatMap((p) => (p.k === 'cyl' ? [p.cx] : []));
+    expect(discs('espejo-bano-doble').map((p) => p.cx)).toEqual(sinks);
+  });
+
+  it('un espejo de baño se pega a la pared encima del lavabo y se centra con él', () => {
+    let p = room();
+    [p] = addFurniture(p, { type: 'lavabo', x: 200, y: 27.5, width: 80, depth: 45, height: 85 });
+    const m = catalogItem('espejo-bano-led');
+    const f = { type: m.id, x: 192, y: 12, rotation: 0, width: m.w, depth: m.d, height: m.h, elevation: m.z0! };
+    expect(snapPlaced(p, f, { tol: 20, backToWall: true })).toMatchObject({ x: 200, y: 6.5, rotation: 0, elevation: 115 });
+  });
+
+  it('los pequeños se posan encima del mueble que tienen debajo: en su superficie, no en otros complementos', () => {
+    expect(CATALOG.filter((i) => i.rests).map((i) => i.id)).toEqual(['maceta-pequena', 'lampara-mesa', 'libros', 'jarron', 'frutero', 'acuario', 'globo']);
+    let p = room();
+    const put = (type: string, x: number, y: number, elevation = 0) => {
+      const i = catalogItem(type);
+      const [np, id] = addFurniture(p, { type, x, y, width: i.w, depth: i.d, height: i.h, elevation });
+      p = np;
+      return id;
+    };
+    const table = put('mesa-comedor', 100, 100);
+    put('cama-150', 300, 150);
+    put('chimenea-obra', 200, 260);
+    put('sofa-2', 100, 240);
+    put('mueble-alto', 330, 40, 150);
+    put('puf', 40, 40);
+    expect(restHeight(p, { x: 100, y: 100 })).toBe(75);
+    expect(restHeight(p, { x: 300, y: 180 })).toBe(50); // el colchón, no el cabecero
+    expect(restHeight(p, { x: 200, y: 255 })).toBe(Math.min(115, 260 * 0.45) + 6); // la repisa
+    expect(restHeight(p, { x: 100, y: 240 })).toBe(42); // el asiento
+    expect(restHeight(p, { x: 330, y: 40 })).toBe(220); // encima del mueble alto
+    expect(restHeight(p, { x: 40, y: 40 })).toBe(0); // un puf no hace de mesa
+    expect(restHeight(p, { x: 200, y: 150 })).toBe(0);
+    expect(restHeight(p, { x: 100, y: 100 }, table)).toBe(0);
+    // Al colocarlo, la maceta sube a la mesa; un sillón no.
+    const pot = catalogItem('maceta-pequena');
+    expect(snapPlaced(p, { type: 'maceta-pequena', x: 110, y: 95, rotation: 0, width: pot.w, depth: pot.d, height: pot.h, elevation: 0 }, { tol: 5 }).elevation).toBe(75);
+    expect(snapPlaced(p, { type: 'sillon', x: 110, y: 95, rotation: 0, width: 85, depth: 85, height: 80, elevation: 0 }, { tol: 5 }).elevation).toBe(0);
+  });
+
+  it('un cuadro se centra encima del sofá y un mueble alto se alinea con los bajos; a la misma altura, al lado', () => {
+    let p = room();
+    [p] = addFurniture(p, { type: 'sofa-3', x: 150, y: 50, width: 210, depth: 90, height: 80 });
+    [p] = addFurniture(p, { type: 'mueble-bajo', x: 360, y: 35, width: 60, depth: 60, height: 90 });
+    // El cuadro, contra la pared de arriba y a 9 cm del centro del sofá: se centra.
+    const art = { x: 141, y: 8, rotation: 0, width: 120, depth: 4 };
+    expect(snapFurniture(p, art, { tol: 20, z: [110, 190] })).toMatchObject({ x: 150, y: 7, rotation: 0 });
+    // Sin alturas, el sofá lo apartaría a un lado (y aquí no cabe: se queda donde está).
+    expect(snapFurniture(p, art, { tol: 20 }).x).toBe(141);
+    // Un mueble alto encima del bajo, a ras de él; otro bajo, al lado.
+    const unit = { x: 353, y: 22.5, rotation: 0, width: 60, depth: 35 };
+    expect(snapFurniture(p, unit, { tol: 20, z: [150, 220] }).x).toBe(360);
+    expect(snapFurniture(p, { x: 310, y: 35, rotation: 0, width: 60, depth: 60 }, { tol: 20, z: [0, 90] }).x).toBe(300);
   });
 });

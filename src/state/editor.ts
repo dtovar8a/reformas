@@ -53,7 +53,7 @@ export interface View3DOptions {
 
 /** Petición a la vista 3D; seq cambia en cada una para poder repetirla. */
 export interface View3DRequest {
-  kind: 'general' | 'cenital' | 'image';
+  kind: 'general' | 'cenital' | 'image' | 'tour';
   seq: number;
 }
 

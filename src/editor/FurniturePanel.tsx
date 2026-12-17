@@ -37,7 +37,7 @@ export function FurniturePanel() {
 
   const items = useMemo(() => {
     const q = fold(query.trim());
-    return CATALOG.filter((i) => (filter === 'todos' || i.cat === filter) && (!q || fold(i.name).includes(q)));
+    return CATALOG.filter((i) => (filter === 'todos' || i.cat === filter || (filter !== 'mios' && !!i.also?.includes(filter))) && (!q || fold(i.name).includes(q)));
   }, [filter, query]);
   const myItems = useMemo(() => {
     const q = fold(query.trim());

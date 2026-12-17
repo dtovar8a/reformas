@@ -11,6 +11,8 @@ import './styles/app.css';
 import { App } from './App';
 import { diffWalls } from './model/diff';
 import { detectRooms } from './model/rooms';
+import { planTour } from './model/tour';
+import { catalogItem } from './furniture/catalog';
 import { flushSave, pendingSave, useEditor } from './state/editor';
 import { DirFileStore } from './storage/fileStore';
 import { Repository } from './storage/repository';
@@ -32,6 +34,6 @@ window.addEventListener('beforeunload', (e) => {
 });
 
 // Acceso para las pruebas automáticas (e2e/smoke.mjs).
-(window as unknown as { __reformas: unknown }).__reformas = { useEditor, DirFileStore, Repository, detectRooms, diffWalls };
+(window as unknown as { __reformas: unknown }).__reformas = { useEditor, DirFileStore, Repository, detectRooms, diffWalls, planTour, catalogItem };
 
 createRoot(document.getElementById('root')!).render(<App />);

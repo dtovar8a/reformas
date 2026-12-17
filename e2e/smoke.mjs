@@ -1262,6 +1262,117 @@ try {
   }
 
   // ---------------------------------------------------------------------------
+  // Visita virtual: entra por la puerta y se para en cada estancia; se puede grabar en vídeo.
+  {
+    const expected = await state(() => {
+      const { useEditor } = window.__reformas;
+      return window.__reformas.planTour(useEditor.getState().doc.plan).stops.map((st) => st.name);
+    });
+    await page.getByRole('button', { name: '3D', exact: true }).click();
+    await page.locator('.l3d-layer[data-ready="1"]').waitFor({ timeout: 20000 });
+    await page.getByRole('button', { name: 'Visita virtual' }).click();
+    const bar = page.getByRole('region', { name: 'Visita virtual' });
+    await bar.waitFor();
+    check(expected.length === 3 && (await bar.getByTestId('tour-room').innerText()).toUpperCase() === expected[0].toUpperCase(), `empieza la visita por la entrada (${expected.join(' → ')})`);
+    await page.waitForTimeout(1200);
+    await shot('visita-entrada');
+    // Pausa y de parada en parada con la flecha: cada vista, dentro de su estancia.
+    await page.keyboard.press('Space');
+    for (let i = 0; i < expected.length; i++) {
+      await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(300);
+      const name = await bar.getByTestId('tour-room').innerText();
+      check(name.toUpperCase() === expected[i].toUpperCase(), `la visita llega a ${expected[i]}`);
+      await shot(`visita-${i + 1}`);
+    }
+    check(await bar.getByRole('button', { name: 'Estancia siguiente' }).isDisabled(), 'en la última estancia no hay siguiente');
+    // Grabar: empieza desde la entrada; al parar, descarga el vídeo.
+    const rec = bar.getByRole('button', { name: 'Grabar vídeo' });
+    if (await rec.count()) {
+      await rec.click();
+      await bar.getByText('Grabando', { exact: true }).waitFor({ timeout: 15000 });
+      await page.waitForTimeout(2500);
+      const [video] = await Promise.all([page.waitForEvent('download'), bar.getByRole('button', { name: 'Parar y guardar' }).click()]);
+      const videoPath = join(out, video.suggestedFilename().replace(/[^\w.-]+/g, '_'));
+      await video.saveAs(videoPath);
+      const size = (await import('node:fs')).statSync(videoPath).size;
+      check(/visita virtual\.(mp4|webm)$/.test(video.suggestedFilename()) && size > 10000, `graba la visita en vídeo (${video.suggestedFilename()}, ${Math.round(size / 1024)} KB)`);
+    } else {
+      console.log('  (este navegador no graba vídeo: sin botón)');
+    }
+    await page.keyboard.press('Escape');
+    check((await bar.count()) === 0, 'Esc sale de la visita');
+    await page.waitForTimeout(400);
+    await shot('visita-salida');
+    await page.getByRole('button', { name: '2D', exact: true }).click();
+  }
+
+  // Complementos: una lámpara de mesa se posa encima de la mesa y un cuadro se cuelga en la pared.
+  {
+    const spot = await state(() => {
+      const { useEditor, detectRooms } = window.__reformas;
+      const p = useEditor.getState().doc.plan;
+      const t = Object.values(p.furniture).find((m) => m.type === 'mesa-comedor');
+      if (!t) return null;
+      const r = detectRooms(p).rooms.find((q) => {
+        const xs = q.inner.map((v) => v.x);
+        const ys = q.inner.map((v) => v.y);
+        return t.x > Math.min(...xs) && t.x < Math.max(...xs) && t.y > Math.min(...ys) && t.y < Math.max(...ys);
+      });
+      return { table: t, top: Math.min(...r.inner.map((v) => v.y)) };
+    });
+    check(!!spot, 'hay una mesa para probar los complementos');
+    const { table, top } = spot;
+    await page.keyboard.press('f');
+    await page.keyboard.press('m');
+    await page.getByLabel('Buscar muebles').fill('');
+    await page.getByRole('button', { name: 'Iluminación', exact: true }).click();
+    await page.getByRole('button', { name: /^Lámpara de mesa/ }).click();
+    await clickWorld({ x: table.x + 40, y: table.y });
+    await page.keyboard.press('Escape');
+    const lamp = (await furn()).find((m) => m.type === 'lampara-mesa');
+    check(lamp && lamp.elevation === table.height, `la lámpara de mesa se posa encima de la mesa (a ${lamp?.elevation} cm)`);
+    await page.keyboard.press('m');
+    await page.getByRole('button', { name: 'Decoración', exact: true }).click();
+    await page.getByRole('button', { name: /^Cuadro grande/ }).click();
+    await clickWorld({ x: table.x + 50, y: top + 12 });
+    await page.keyboard.press('Escape');
+    const art = (await furn()).find((m) => m.type === 'cuadro-grande');
+    check(art && art.elevation === 110 && Math.abs(art.y - (top + 2)) < 0.6 && art.rotation === 0, `el cuadro se cuelga en la pared, a 110 cm (${art && [art.x, art.y, art.elevation].join(', ')})`);
+    await page.keyboard.press('m');
+    await page.getByRole('button', { name: 'Plantas', exact: true }).click();
+    await page.getByRole('button', { name: /^Planta grande/ }).click();
+    await clickWorld({ x: table.x + 120, y: table.y + 130 });
+    await page.keyboard.press('Escape');
+    check((await furn()).some((m) => m.type === 'planta-grande' && m.elevation === 0), 'pone una planta en el suelo');
+    // Espejos: los de baño salen también en Baño; el doble se cuelga encima del lavabo doble, centrado con él.
+    const sink = (await furn()).find((m) => m.type === 'lavabo-doble');
+    await page.keyboard.press('m');
+    await page.getByRole('button', { name: 'Espejos', exact: true }).click();
+    const mirrorNames = await page.locator('.fu-card .fu-name').allTextContents();
+    check(mirrorNames.length === 17 && mirrorNames.includes('Espejo sol (rayos de latón)'), `el catálogo trae ${mirrorNames.length} espejos, cuadrados, redondos y de otros formatos`);
+    await page.getByRole('button', { name: 'Baño', exact: true }).click();
+    const bathMirrors = (await page.locator('.fu-card .fu-name').allTextContents()).filter((n) => /^(Espejo|Armario de baño)/.test(n));
+    check(bathMirrors.length === 8, `los espejos de baño salen también en Baño (${bathMirrors.length})`);
+    await page.getByRole('button', { name: /^Espejos redondos para lavabo doble/ }).click();
+    await clickWorld({ x: sink.x + 21, y: sink.y + 8 });
+    await page.keyboard.press('Escape');
+    const glass = (await furn()).find((m) => m.type === 'espejo-bano-doble');
+    check(
+      glass && glass.elevation === 115 && glass.rotation === sink.rotation && Math.abs(glass.y - sink.y) < 0.6 && Math.abs(glass.x - (sink.x + 23.5)) < 0.6,
+      `el espejo doble se cuelga en la pared del lavabo doble, centrado con él (${glass && [glass.x, glass.y, glass.elevation, glass.rotation + '°'].join(', ')}; lavabo en ${sink.x}, ${sink.y})`,
+    );
+    await page.waitForTimeout(200);
+    await shot('complementos');
+    await page.getByRole('button', { name: '3D', exact: true }).click();
+    await page.locator('.l3d-layer[data-ready="1"]').waitFor({ timeout: 20000 });
+    await page.waitForTimeout(400);
+    check((await page.getByRole('region', { name: 'Visita virtual' }).count()) === 0, 'al volver a la vista 3D no se repite la visita');
+    await shot('complementos-3d');
+    await page.getByRole('button', { name: '2D', exact: true }).click();
+  }
+
+  // ---------------------------------------------------------------------------
   // Fase 6: aplicación instalable y sin conexión.
   const manifest = await page.evaluate(async () => (await fetch(document.querySelector('link[rel="manifest"]').href)).json());
   check(manifest.display === 'standalone' && manifest.icons.some((i) => i.sizes === '512x512' && i.purpose === 'maskable'), `tiene manifiesto de aplicación instalable (${manifest.name})`);

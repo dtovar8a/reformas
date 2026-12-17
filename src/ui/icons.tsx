@@ -111,3 +111,25 @@ export const IconBudget = () => (
     <path d="M9 8h6M9 12h6M9 16h3" />
   </Icon>
 );
+export const IconPlay = () => (
+  <Icon>
+    <path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none" />
+  </Icon>
+);
+export const IconPause = () => (
+  <Icon>
+    <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor" stroke="none" />
+  </Icon>
+);
+export const IconPrev = () => (
+  <Icon>
+    <path d="M6 5v14" />
+    <path d="M18 5.5v13L8.5 12z" fill="currentColor" stroke="none" />
+  </Icon>
+);
+export const IconNext = () => (
+  <Icon>
+    <path d="M18 5v14" />
+    <path d="M6 5.5v13l9.5-6.5z" fill="currentColor" stroke="none" />
+  </Icon>
+);

@@ -1,25 +1,16 @@
 // Catálogo de muebles precargados. Cada mueble se dibuja con unas pocas primitivas en 2D (símbolo de
-// plano) y en 3D (cajas y cilindros, como en el artefacto), calculadas a partir de sus medidas, así
-// que se pueden cambiar ancho, fondo y alto sin deformar los detalles.
-//
-// Coordenadas propias de cada mueble: origen en la esquina trasera izquierda, x a lo ancho (0…w) e
-// y a lo hondo (0…d), de la trasera (contra la pared) al frente. Alturas desde la base del mueble.
+// plano) y en 3D (cajas, cilindros y bolas, como en el artefacto), calculadas a partir de sus medidas,
+// así que se pueden cambiar ancho, fondo y alto sin deformar los detalles. Las primitivas y sus
+// coordenadas están en parts.ts; los complementos (plantas, cuadros, espejos, relojes, lámparas…), en decor.ts.
 
-export type Fill = 'paper' | 'none' | 'dark' | 'glass';
+import { restElevation, snapFurniture, type FurnitureSnap } from '../model/furniture';
+import type { Furniture, Id, Plan, Vec } from '../model/types';
+import { DECOR } from './decor';
+import { box, circle, cyl, ellipse, legs, lim, line, rect, type Part, type Prim } from './parts';
 
-export type Prim =
-  | { k: 'rect'; x: number; y: number; w: number; h: number; r?: number; fill?: Fill; dash?: boolean }
-  | { k: 'line'; x1: number; y1: number; x2: number; y2: number; dash?: boolean }
-  | { k: 'ellipse'; cx: number; cy: number; rx: number; ry: number; fill?: Fill; dash?: boolean }
-  | { k: 'poly'; pts: [number, number][]; fill?: Fill; dash?: boolean };
+export type { Fill, Mat, Part, Prim } from './parts';
 
-export type Mat = 'furn' | 'dark' | 'glass';
-
-export type Part =
-  | { k: 'box'; x: number; y: number; w: number; d: number; z0: number; h: number; m: Mat }
-  | { k: 'cyl'; cx: number; cy: number; rx: number; ry: number; z0: number; h: number; m: Mat };
-
-export type Category = 'salon' | 'comedor' | 'dormitorio' | 'cocina' | 'bano' | 'trabajo' | 'otros';
+export type Category = 'salon' | 'comedor' | 'dormitorio' | 'cocina' | 'bano' | 'trabajo' | 'plantas' | 'deco' | 'espejos' | 'luz' | 'otros';
 
 export const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'salon', label: 'Salón' },
@@ -28,6 +19,10 @@ export const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'cocina', label: 'Cocina' },
   { id: 'bano', label: 'Baño' },
   { id: 'trabajo', label: 'Trabajo' },
+  { id: 'plantas', label: 'Plantas' },
+  { id: 'deco', label: 'Decoración' },
+  { id: 'espejos', label: 'Espejos' },
+  { id: 'luz', label: 'Iluminación' },
   { id: 'otros', label: 'Otros' },
 ];
 
@@ -35,6 +30,8 @@ export interface CatalogItem {
   id: string;
   name: string;
   cat: Category;
+  /** Otras categorías en las que sale también en el catálogo: los espejos de baño, en Baño. */
+  also?: Category[];
   /** Medidas por defecto en cm. */
   w: number;
   d: number;
@@ -57,29 +54,22 @@ export interface CatalogItem {
    * de una silla, que queda bajo el tablero de la mesa aunque el respaldo sea más alto. Sin ella, el alto.
    */
   top?(h: number): number;
+  /**
+   * Altura sobre la que se posan los complementos pequeños, si no es el alto: el colchón de una cama,
+   * el asiento de un sofá, la repisa de una chimenea.
+   */
+  surface?(h: number): number;
+  /**
+   * Complemento pequeño (una maceta, una lámpara de mesa, unos libros): al colocarlo o moverlo se posa
+   * encima del mueble que tenga debajo.
+   */
+  rests?: true;
   plan(w: number, d: number): Prim[];
   body(w: number, d: number, h: number): Part[];
 }
 
 // ---------------------------------------------------------------------------
 // Ayudas
-
-type RectOpts = { r?: number; fill?: Fill; dash?: boolean };
-const rect = (x: number, y: number, w: number, h: number, o: RectOpts = {}): Prim => ({ k: 'rect', x, y, w, h, ...o });
-const line = (x1: number, y1: number, x2: number, y2: number, dash = false): Prim => ({ k: 'line', x1, y1, x2, y2, dash });
-const ellipse = (cx: number, cy: number, rx: number, ry: number, o: { fill?: Fill; dash?: boolean } = {}): Prim => ({ k: 'ellipse', cx, cy, rx, ry, ...o });
-const circle = (cx: number, cy: number, r: number, o: { fill?: Fill; dash?: boolean } = {}) => ellipse(cx, cy, r, r, o);
-const box = (x: number, y: number, w: number, d: number, z0: number, h: number, m: Mat = 'furn'): Part => ({ k: 'box', x, y, w, d, z0, h, m });
-const cyl = (cx: number, cy: number, rx: number, ry: number, z0: number, h: number, m: Mat = 'furn'): Part => ({ k: 'cyl', cx, cy, rx, ry, z0, h, m });
-const lim = (v: number, max: number) => Math.min(v, max);
-
-/** Cuatro patas cuadradas en las esquinas. */
-const legs = (w: number, d: number, h: number, s = 5, inset = 3): Part[] => [
-  box(inset, inset, s, s, 0, h),
-  box(w - inset - s, inset, s, s, 0, h),
-  box(inset, d - inset - s, s, s, 0, h),
-  box(w - inset - s, d - inset - s, s, s, 0, h),
-];
 
 /** Mesa de patas: tablero de 4 cm. */
 const tableBody = (w: number, d: number, h: number): Part[] => [box(0, 0, w, d, h - 4, 4), ...legs(w, d, h - 4, 6, 4)];
@@ -174,6 +164,7 @@ const cabinet = (front = true) => ({
 function sofa(seats: number) {
   const dims = (w: number, d: number) => ({ arm: lim(18, w * 0.15), back: lim(20, d * 0.22) });
   return {
+    surface: (h: number) => lim(42, h),
     plan(w: number, d: number): Prim[] {
       const { arm, back } = dims(w, d);
       const out: Prim[] = [rect(0, 0, w, d, { r: 6 }), rect(0, 0, w, back, { r: 4 }), rect(0, 0, arm, d, { r: 4 }), rect(w - arm, 0, arm, d, { r: 4 })];
@@ -191,6 +182,7 @@ function sofa(seats: number) {
 function bed(pillows: number) {
   const HB = 7;
   return {
+    surface: (h: number) => lim(50, h),
     plan(w: number, d: number): Prim[] {
       const pw = (w - 12 - (pillows - 1) * 6) / pillows;
       const out: Prim[] = [rect(0, 0, w, d, { r: 3 }), rect(0, 0, w, HB)];
@@ -248,6 +240,7 @@ export const CATALOG: CatalogItem[] = [
     w: 260,
     d: 160,
     h: 80,
+    surface: (h) => lim(42, h),
     plan(w, d) {
       const md = lim(95, d * 0.6);
       const cw = lim(95, w * 0.4);
@@ -309,6 +302,8 @@ export const CATALOG: CatalogItem[] = [
     w: 140,
     d: 60,
     h: 260,
+    // Lo que se pone encima, en la repisa.
+    surface: (h) => Math.min(115, h * 0.45) + 6,
     // Solera de piedra delante, jambas, boca del hogar con la leña, repisa y campana hasta el techo.
     plan(w, d) {
       const dm = d - 12;
@@ -738,6 +733,8 @@ export const CATALOG: CatalogItem[] = [
     plan: (w, d) => [rect(0, 0, w, d, { fill: 'dark' })],
     body: (w, d, h) => [box(0, 0, w, d, 0, h)],
   },
+
+  ...DECOR,
 ];
 
 /** Altura de lo que se ve desde arriba de un mueble colocado (ver `top`). */
@@ -757,3 +754,38 @@ const BY_ID = new Map(CATALOG.map((i) => [i.id, i]));
 export const catalogItem = (type: string): CatalogItem => BY_ID.get(type) ?? BY_ID.get('caja')!;
 
 export const hasCatalogItem = (type: string): boolean => BY_ID.has(type);
+
+/** Los complementos no hacen de apoyo de otros (ni una maceta encima de un cuadro o de una lámpara). */
+const DECOR_CATS = new Set<Category>(['plantas', 'deco', 'espejos', 'luz']);
+
+/**
+ * A qué altura se posa un complemento pequeño puesto en p: encima del mueble que haya debajo (en su
+ * superficie: el colchón, el asiento, la repisa…), o en el suelo.
+ */
+export const restHeight = (plan: Plan, p: Vec, exclude?: Id): number =>
+  restElevation(plan, p, (f) => {
+    const item = catalogItem(f.type);
+    return DECOR_CATS.has(item.cat) ? null : item.surface?.(f.height) ?? f.height;
+  }, exclude);
+
+/**
+ * Dónde queda un mueble que se coloca o se mueve: pegado a la pared con el imán (centrado en el muro si
+ * es de doble cara; encima o debajo de los vecinos que están a otra altura) y, si es un complemento
+ * pequeño, posado encima del mueble que tenga debajo. `id`: el mueble que se mueve, que no cuenta.
+ */
+export function snapPlaced(
+  plan: Plan,
+  f: Pick<Furniture, 'type' | 'x' | 'y' | 'rotation' | 'width' | 'depth' | 'height' | 'elevation'> & { id?: Id },
+  opts: { tol: number; backToWall?: boolean },
+): FurnitureSnap & { elevation: number } {
+  const item = catalogItem(f.type);
+  const z0 = item.rests ? restHeight(plan, f, f.id) : f.elevation;
+  const sn = snapFurniture(plan, f, {
+    tol: opts.tol,
+    backToWall: opts.backToWall,
+    exclude: f.id ? new Set([f.id]) : undefined,
+    center: !!item.through,
+    z: [z0, z0 + f.height],
+  });
+  return { ...sn, elevation: item.rests ? restHeight(plan, sn, f.id) : f.elevation };
+}

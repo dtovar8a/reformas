@@ -56,6 +56,20 @@ export function furnitureAt(plan: Plan, p: Vec, tol = 0): Furniture | null {
   return best;
 }
 
+/**
+ * Altura a la que queda algo puesto en p encima de los muebles: la superficie más alta de los que
+ * tiene debajo (`surface` da la de cada uno, o null si no sirve de apoyo), o 0, el suelo.
+ */
+export function restElevation(plan: Plan, p: Vec, surface: (f: Furniture) => number | null, exclude?: Id): number {
+  let z = 0;
+  for (const f of Object.values(plan.furniture)) {
+    if (f.id === exclude || !pointInFurniture(f, p)) continue;
+    const top = surface(f);
+    if (top !== null) z = Math.max(z, f.elevation + top);
+  }
+  return Math.round(z * 10) / 10;
+}
+
 export type FurnitureInput = Omit<Furniture, 'id' | 'label' | 'elevation' | 'mirror' | 'rotation'> & Partial<Pick<Furniture, 'label' | 'elevation' | 'mirror' | 'rotation'>>;
 
 export function addFurniture(plan: Plan, input: FurnitureInput): [Plan, Id] {
@@ -131,11 +145,18 @@ export interface SnapOptions {
    * Así también se pega a las separaciones, que no tienen cara.
    */
   center?: boolean;
+  /**
+   * Alturas que ocupa (desde, hasta). Un vecino a otra altura no lo empuja a un lado: se alinea con él,
+   * centrado o por un borde (un cuadro sobre el sofá, un mueble alto sobre los bajos). Sin ellas, todos
+   * los vecinos cuentan como a la misma altura.
+   */
+  z?: [number, number];
 }
 
 /**
  * Pega un mueble a la pared más cercana: lo alinea con ella, lo apoya en su cara y, a lo largo de la
- * pared, lo encaja contra un muro perpendicular (una esquina) o junto a otro mueble alineado.
+ * pared, lo encaja contra un muro perpendicular (una esquina) o junto a otro mueble alineado (o
+ * encima o debajo de él, si se dan las alturas: ver SnapOptions.z).
  * Conserva el lado que da a la pared (la trasera, un costado…) salvo con backToWall.
  */
 export function snapFurniture(plan: Plan, f: Footprint, opts: SnapOptions): FurnitureSnap {
@@ -200,7 +221,13 @@ export function snapFurniture(plan: Plan, f: Footprint, opts: SnapOptions): Furn
     if (Math.abs(Math.abs(oOff) - oHalf - b.t / 2) > 2) continue; // no está contra la misma pared
     const oAlong = dot(rel, b.u);
     const oAlong2 = (b.even ? o.width : o.depth) / 2;
-    consider(oAlong > b.along ? oAlong - oAlong2 - b.along2 : oAlong + oAlong2 + b.along2);
+    const z = opts.z;
+    if (z && (z[1] <= o.elevation + 0.5 || z[0] >= o.elevation + o.height - 0.5)) {
+      // Encima o debajo: centrado, o con un borde a ras del suyo.
+      consider(oAlong);
+      consider(oAlong - oAlong2 + b.along2);
+      consider(oAlong + oAlong2 - b.along2);
+    } else consider(oAlong > b.along ? oAlong - oAlong2 - b.along2 : oAlong + oAlong2 + b.along2);
   }
   if (Number.isFinite(bestShift)) shift = bestShift;
 

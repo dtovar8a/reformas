@@ -127,6 +127,8 @@ function Help() {
         <dd>Exportar el plano (imprimir, PDF o PNG)</dd>
         <dt>Supr</dt>
         <dd>Borrar la selección</dd>
+        <dt>Espacio · ← → · Esc</dt>
+        <dd>En la visita virtual (3D): pausa, estancia anterior o siguiente, salir</dd>
       </dl>
     </section>
   );

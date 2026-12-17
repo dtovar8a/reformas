@@ -43,10 +43,16 @@ export interface Leaf extends Box {
   glass?: boolean;
 }
 
-/** Pieza de un mueble: un prisma o un cilindro (elíptico), ya en coordenadas del plano. */
-export type FurniturePart = { furnitureId: Id; m: Mat } & (
+/**
+ * Pieza de un mueble: un prisma, un cilindro (elíptico, que puede abrirse o cerrarse hacia arriba), un
+ * elipsoide o un disco de cara al frente, ya en coordenadas del plano. `color` la pinta (complementos); sin él, va su material.
+ */
+export type FurniturePart = { furnitureId: Id; m: Mat; color?: string } & (
   | { shape: 'box'; box: Box }
-  | { shape: 'cyl'; c: Vec; rx: number; ry: number; /** Giro del eje rx, en radianes. */ angle: number; z0: number; z1: number }
+  | { shape: 'cyl'; c: Vec; rx: number; ry: number; /** Giro del eje rx, en radianes. */ angle: number; z0: number; z1: number; /** Radio de arriba en partes del de abajo. */ taper?: number }
+  | { shape: 'ball'; c: Vec; rx: number; ry: number; angle: number; z0: number; z1: number }
+  /** Disco de cara al frente: c es su centro en planta, rx su radio a lo ancho y thickness su grueso. */
+  | { shape: 'disc'; c: Vec; rx: number; thickness: number; angle: number; z0: number; z1: number }
 );
 
 export interface Floor {
@@ -252,10 +258,15 @@ export function buildModel(plan: Plan, opts: Options): Model3D {
           z1 = Math.min(z1, opts.cut);
         }
         top = Math.max(top, z1);
+        const look = { furnitureId: f.id, m: p.m, ...(p.color ? { color: p.color } : {}) };
         if (p.k === 'box') {
-          furniture.push({ furnitureId: f.id, m: p.m, shape: 'box', box: { c: at(p.x + p.w / 2, p.y + p.d / 2), u: ux, length: p.w, thickness: p.d, z0, z1 } });
+          furniture.push({ ...look, shape: 'box', box: { c: at(p.x + p.w / 2, p.y + p.d / 2), u: ux, length: p.w, thickness: p.d, z0, z1 } });
+        } else if (p.k === 'cyl') {
+          furniture.push({ ...look, shape: 'cyl', c: at(p.cx, p.cy), rx: p.rx, ry: p.ry, angle: Math.atan2(ux.y, ux.x), z0, z1, ...(p.taper ? { taper: p.taper } : {}) });
+        } else if (p.k === 'disc') {
+          furniture.push({ ...look, shape: 'disc', c: at(p.cx, p.y + p.d / 2), rx: p.rx, thickness: p.d, angle: Math.atan2(ux.y, ux.x), z0, z1 });
         } else {
-          furniture.push({ furnitureId: f.id, m: p.m, shape: 'cyl', c: at(p.cx, p.cy), rx: p.rx, ry: p.ry, angle: Math.atan2(ux.y, ux.x), z0, z1 });
+          furniture.push({ ...look, shape: 'ball', c: at(p.cx, p.cy), rx: p.rx, ry: p.ry, angle: Math.atan2(ux.y, ux.x), z0, z1 });
         }
       }
     }

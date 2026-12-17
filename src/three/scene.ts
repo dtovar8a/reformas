@@ -61,6 +61,8 @@ const std = (roughness: number) => new THREE.MeshStandardMaterial({ roughness, m
 /** Materiales compartidos por todas las piezas. */
 export class Materials {
   wall = std(0.95);
+  /** Techo de las estancias, que solo se ve en la visita virtual (desde dentro). */
+  ceiling = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
   cap = std(0.9);
   door = std(0.8);
   entry = std(0.8);
@@ -70,6 +72,9 @@ export class Materials {
   added = std(0.9);
   furn = std(0.85);
   furnDark = std(0.5);
+  /** Pantallas y bombillas encendidas, y espejos: no cambian con el tema. */
+  light = new THREE.MeshStandardMaterial({ color: '#fff4dc', emissive: '#ffd27a', emissiveIntensity: 0.85, roughness: 0.9, metalness: 0 });
+  mirror = new THREE.MeshStandardMaterial({ color: '#dfe8ec', roughness: 0.12, metalness: 0.35 });
   furnLine = new THREE.LineBasicMaterial();
   zones = Object.fromEntries(ZONES.map((z) => [z, std(1)])) as Record<ZoneKey, THREE.MeshStandardMaterial>;
   selected = Object.fromEntries(ZONES.map((z) => [z, std(1)])) as Record<ZoneKey, THREE.MeshStandardMaterial>;
@@ -93,6 +98,7 @@ export class Materials {
 
   apply(p: Palette): void {
     this.wall.color.set(p.wall);
+    this.ceiling.color.set(p.wall);
     this.cap.color.set(p.cap);
     this.door.color.set(p.door);
     this.entry.color.set(p.entry);
@@ -114,7 +120,7 @@ export class Materials {
   }
 
   dispose(): void {
-    const all = [this.wall, this.cap, this.door, this.entry, this.glass, this.ground, this.demo, this.added, this.furn, this.furnDark, this.furnLine, ...Object.values(this.zones), ...Object.values(this.selected)];
+    const all = [this.wall, this.ceiling, this.cap, this.door, this.entry, this.glass, this.ground, this.demo, this.added, this.furn, this.furnDark, this.light, this.mirror, this.furnLine, ...Object.values(this.zones), ...Object.values(this.selected)];
     for (const m of all) m.dispose();
     for (const m of this.colored.values()) m.dispose();
     this.colored.clear();
@@ -154,6 +160,18 @@ export function buildGroup(m: Model3D, mats: Materials, selectedKey: string | nu
   }
   root.add(floors);
 
+  // Techos a la altura de los muros, escondidos: los enciende la visita virtual.
+  const ceilings = new THREE.Group();
+  ceilings.name = 'techos';
+  ceilings.visible = false;
+  for (const f of m.floors) {
+    const mesh = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(f.polygon.map((p) => new THREE.Vector2(p.x, p.y)))), mats.ceiling);
+    mesh.rotation.x = Math.PI / 2;
+    mesh.position.y = m.top - 0.3;
+    ceilings.add(mesh);
+  }
+  root.add(ceilings);
+
   const walls = new THREE.Group();
   walls.name = 'muros';
   for (const w of m.walls) {
@@ -182,23 +200,32 @@ export function buildGroup(m: Model3D, mats: Materials, selectedKey: string | nu
   root.add(walls);
 
   if (m.furniture.length) {
-    // Muebles como en el artefacto: blancos con un contorno fino gris; el vidrio, sin sombra.
+    // Muebles como en el artefacto: blancos con un contorno fino gris; el vidrio, sin sombra. Los
+    // complementos, de su color y sin contorno.
     const furn = new THREE.Group();
     furn.name = 'muebles';
+    const byMat = { glass: mats.glass, dark: mats.furnDark, light: mats.light, mirror: mats.mirror } as const;
     for (const part of m.furniture) {
-      const mat = part.m === 'glass' ? mats.glass : part.m === 'dark' ? mats.furnDark : mats.furn;
+      const mat = part.m === 'furn' ? (part.color ? mats.finish(part.color, false, 0.75) : mats.furn) : byMat[part.m];
       let mesh: THREE.Mesh;
       if (part.shape === 'box') {
         mesh = boxMesh(part.box, mat);
-        if (part.m === 'furn') mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), mats.furnLine));
+        if (part.m === 'furn' && !part.color) mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), mats.furnLine));
+      } else if (part.shape === 'disc') {
+        // Cilindro tumbado, con el eje hacia el frente del mueble.
+        mesh = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 48).rotateX(Math.PI / 2), mat);
+        mesh.scale.set(part.rx, (part.z1 - part.z0) / 2, part.thickness);
+        mesh.position.set(part.c.x, (part.z0 + part.z1) / 2, part.c.y);
+        mesh.rotation.y = -part.angle;
       } else {
-        mesh = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 28), mat);
-        mesh.scale.set(part.rx, part.z1 - part.z0, part.ry);
+        const geo = part.shape === 'ball' ? new THREE.SphereGeometry(1, 24, 16) : new THREE.CylinderGeometry(part.taper ?? 1, 1, 1, 28);
+        mesh = new THREE.Mesh(geo, mat);
+        mesh.scale.set(part.rx, part.shape === 'ball' ? (part.z1 - part.z0) / 2 : part.z1 - part.z0, part.ry);
         mesh.position.set(part.c.x, (part.z0 + part.z1) / 2, part.c.y);
         mesh.rotation.y = -part.angle;
       }
-      mesh.castShadow = part.m !== 'glass';
-      mesh.receiveShadow = part.m !== 'glass';
+      mesh.castShadow = part.m !== 'glass' && part.m !== 'light';
+      mesh.receiveShadow = part.m !== 'glass' && part.m !== 'light';
       furn.add(mesh);
     }
     root.add(furn);
