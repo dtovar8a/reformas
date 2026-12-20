@@ -9,7 +9,7 @@ import { diffWalls } from '../model/diff';
 import { openingRange, openingsOfWall, planBounds, wallFrame, wallPieces, type Bounds } from '../model/plan';
 import { detectRooms } from '../model/rooms';
 import { furnitureAxes } from '../model/furniture';
-import { catalogItem, type Mat } from '../furniture/catalog';
+import { catalogItem, type Fin, type Mat } from '../furniture/catalog';
 import type { Id, Plan, RoomUse, Vec } from '../model/types';
 import { isSeparator, isWindowKind } from '../model/types';
 import { finishPanels, floorColor } from '../model/finishes';
@@ -45,10 +45,12 @@ export interface Leaf extends Box {
 
 /**
  * Pieza de un mueble: un prisma, un cilindro (elíptico, que puede abrirse o cerrarse hacia arriba), un
- * elipsoide o un disco de cara al frente, ya en coordenadas del plano. `color` la pinta (complementos); sin él, va su material.
+ * elipsoide o un disco de cara al frente, ya en coordenadas del plano. `color` la pinta (complementos);
+ * `fin` le da el acabado de mueble (solo con los acabados encendidos); sin ninguno, va su material.
+ * `r` redondea las aristas de una caja.
  */
-export type FurniturePart = { furnitureId: Id; m: Mat; color?: string } & (
-  | { shape: 'box'; box: Box }
+export type FurniturePart = { furnitureId: Id; m: Mat; color?: string; fin?: Fin } & (
+  | { shape: 'box'; box: Box; r?: number }
   | { shape: 'cyl'; c: Vec; rx: number; ry: number; /** Giro del eje rx, en radianes. */ angle: number; z0: number; z1: number; /** Radio de arriba en partes del de abajo. */ taper?: number }
   | { shape: 'ball'; c: Vec; rx: number; ry: number; angle: number; z0: number; z1: number }
   /** Disco de cara al frente: c es su centro en planta, rx su radio a lo ancho y thickness su grueso. */
@@ -258,9 +260,9 @@ export function buildModel(plan: Plan, opts: Options): Model3D {
           z1 = Math.min(z1, opts.cut);
         }
         top = Math.max(top, z1);
-        const look = { furnitureId: f.id, m: p.m, ...(p.color ? { color: p.color } : {}) };
+        const look = { furnitureId: f.id, m: p.m, ...(p.color ? { color: p.color } : {}), ...(p.fin && withFinishes ? { fin: p.fin } : {}) };
         if (p.k === 'box') {
-          furniture.push({ ...look, shape: 'box', box: { c: at(p.x + p.w / 2, p.y + p.d / 2), u: ux, length: p.w, thickness: p.d, z0, z1 } });
+          furniture.push({ ...look, shape: 'box', box: { c: at(p.x + p.w / 2, p.y + p.d / 2), u: ux, length: p.w, thickness: p.d, z0, z1 }, ...(p.r ? { r: p.r } : {}) });
         } else if (p.k === 'cyl') {
           furniture.push({ ...look, shape: 'cyl', c: at(p.cx, p.cy), rx: p.rx, ry: p.ry, angle: Math.atan2(ux.y, ux.x), z0, z1, ...(p.taper ? { taper: p.taper } : {}) });
         } else if (p.k === 'disc') {

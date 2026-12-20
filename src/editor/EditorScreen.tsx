@@ -413,9 +413,17 @@ function Options3D() {
           >
             Visita
           </button>
+          <button
+            type="button"
+            onClick={() => st.request3d('walk')}
+            aria-label="Paseo libre"
+            title="Paseo libre en primera persona: anda con W A S D o las flechas (o con el mando en una pantalla táctil) y mira arrastrando. Empieza en la estancia seleccionada o, si no hay, al entrar"
+          >
+            Paseo
+          </button>
         </div>
-        <button type="button" className="btn btn-small" onClick={() => st.request3d('image')} title="Guardar lo que se ve como imagen PNG">
-          Guardar imagen
+        <button type="button" className="btn btn-small" onClick={() => st.request3d('image')} aria-label="Guardar imagen" title="Guardar lo que se ve como imagen PNG">
+          Imagen
         </button>
       </div>
       <div className="options-right">

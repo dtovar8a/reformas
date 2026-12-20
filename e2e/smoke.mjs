@@ -1307,6 +1307,124 @@ try {
     await page.getByRole('button', { name: '2D', exact: true }).click();
   }
 
+  // Paseo libre: anda con el teclado y con el mando, mira arrastrando, va a donde se hace doble clic,
+  // salta de estancia, no atraviesa las paredes y se puede seguir paseando desde la visita.
+  {
+    const bar = page.getByRole('region', { name: 'Paseo' });
+    const pose = () => bar.evaluate((el) => ({ x: Number(el.dataset.x), y: Number(el.dataset.y), yaw: Number(el.dataset.yaw) }));
+    const moved = (a, b) => Math.round(Math.hypot(a.x - b.x, a.y - b.y));
+    const turn = (a, b) => ((b.yaw - a.yaw + 540) % 360) - 180;
+    const room = () => bar.getByTestId('walk-room').innerText();
+    const hold = async (keys, ms) => {
+      for (const k of keys) await page.keyboard.down(k);
+      await page.waitForTimeout(ms);
+      for (const k of keys) await page.keyboard.up(k);
+      await page.waitForTimeout(400);
+    };
+    const names = await state(() => window.__reformas.planTour(window.__reformas.useEditor.getState().doc.plan).stops.map((st) => st.name));
+    await state(() => window.__reformas.useEditor.getState().select({}));
+    await page.getByRole('button', { name: '3D', exact: true }).click();
+    await page.locator('.l3d-layer[data-ready="1"]').waitFor({ timeout: 20000 });
+    await page.getByRole('button', { name: 'Paseo libre' }).click();
+    await bar.waitFor();
+    await page.waitForTimeout(300);
+    check((await room()).toUpperCase() === names[0].toUpperCase() && (await page.locator('.l3d-layer').isHidden()), `el paseo empieza al entrar, en ${names[0]}, sin los nombres encima`);
+    await shot('paseo');
+    let p0 = await pose();
+    await hold(['w'], 800);
+    let p1 = await pose();
+    check(moved(p0, p1) > 60, `anda hacia delante con W (${moved(p0, p1)} cm)`);
+    await hold(['ArrowRight'], 500);
+    const p2 = await pose();
+    check(turn(p1, p2) > 25 && turn(p1, p2) < 80, `gira con la flecha derecha (${turn(p1, p2)}°)`);
+    const box = await page.locator('.v3d-canvas').boundingBox();
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    for (let i = 1; i <= 10; i++) await page.mouse.move(cx - i * 15, cy);
+    await page.mouse.up();
+    const p3 = await pose();
+    check(turn(p2, p3) > 20 && turn(p2, p3) < 40, `arrastrar a la izquierda mira a la derecha (${turn(p2, p3)}°)`);
+
+    await bar.getByLabel('Ir a').selectOption({ label: names[1] });
+    await page.waitForTimeout(300);
+    check((await room()).toUpperCase() === names[1].toUpperCase(), `«Ir a» lleva a ${names[1]}`);
+
+    // El mando de las pantallas táctiles (aquí, con el ratón): hacia arriba anda hacia delante.
+    await bar.getByLabel('Ir a').selectOption({ label: names[0] });
+    await page.waitForTimeout(300);
+    const stick = page.locator('.walk-stick');
+    await stick.evaluate((el) => (el.style.display = 'block'));
+    const sb = await stick.boundingBox();
+    p0 = await pose();
+    await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(sb.x + sb.width / 2, sb.y + 4, { steps: 4 });
+    await page.waitForTimeout(700);
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+    p1 = await pose();
+    check(moved(p0, p1) > 40 && Math.abs(turn(p0, p1)) < 1, `el mando en pantalla hace andar hacia delante (${moved(p0, p1)} cm)`);
+    await stick.evaluate((el) => (el.style.display = ''));
+
+    // Doble clic en el suelo, mirando un poco hacia abajo: va allí.
+    await bar.getByLabel('Ir a').selectOption({ label: names[0] });
+    await page.waitForTimeout(300);
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    for (let i = 1; i <= 10; i++) await page.mouse.move(cx, cy - i * 15);
+    await page.mouse.up();
+    p0 = await pose();
+    await page.mouse.dblclick(cx, box.y + box.height * 0.66);
+    await page.waitForTimeout(1200);
+    p1 = await pose();
+    check(moved(p0, p1) > 40, `con doble clic en el suelo va allí (${moved(p0, p1)} cm)`);
+
+    // Un clic en el plano pequeño lleva a ese sitio.
+    const mb = await page.locator('.walk-map').boundingBox();
+    p0 = await pose();
+    await page.mouse.click(mb.x + mb.width * 0.5, mb.y + mb.height * 0.5);
+    await page.waitForTimeout(300);
+    p1 = await pose();
+    check(moved(p0, p1) > 30, `un clic en el plano pequeño lleva allí (${moved(p0, p1)} cm)`);
+
+    // Corriendo un buen rato hacia delante, acaba dentro de una estancia: no atraviesa las paredes.
+    await hold(['Shift', 'w'], 4000);
+    const p4 = await pose();
+    const inRoom = await page.evaluate(({ x, y }) => {
+      const { useEditor, detectRooms } = window.__reformas;
+      const inside = (poly) => {
+        let c = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+          const a = poly[i];
+          const b = poly[j];
+          if (a.y > y !== b.y > y && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) c = !c;
+        }
+        return c;
+      };
+      return detectRooms(useEditor.getState().doc.plan).rooms.some((r) => inside(r.inner));
+    }, p4);
+    check(inRoom, `corriendo contra las paredes no las atraviesa (${p4.x}, ${p4.y})`);
+    await shot('paseo-2');
+
+    await page.keyboard.press('Escape');
+    check((await bar.count()) === 0 && (await page.locator('.l3d-layer').isVisible()), 'Esc sale del paseo y vuelven los nombres');
+
+    // Desde la visita: «Pasear desde aquí» sigue en el paseo donde iba la visita.
+    await page.getByRole('button', { name: 'Visita virtual' }).click();
+    const tourBar = page.getByRole('region', { name: 'Visita virtual' });
+    await tourBar.waitFor();
+    await page.waitForTimeout(1500);
+    await tourBar.getByRole('button', { name: 'Pasear desde aquí' }).click();
+    await bar.waitFor();
+    check((await tourBar.count()) === 0, 'desde la visita se sigue paseando desde donde iba');
+    await page.getByRole('button', { name: 'General', exact: true }).click();
+    const left = await bar.waitFor({ state: 'detached', timeout: 3000 }).then(() => true, () => false);
+    check(left, 'General sale del paseo');
+    await page.getByRole('button', { name: '2D', exact: true }).click();
+  }
+
   // Complementos: una lámpara de mesa se posa encima de la mesa y un cuadro se cuelga en la pared.
   {
     const spot = await state(() => {

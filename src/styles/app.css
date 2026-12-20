@@ -2377,6 +2377,58 @@ p {
 .tour-note {
   margin: 0;
 }
+/* Paseo libre: la barra es la de la visita; el plano pequeño, arriba a la derecha; el mando táctil,
+   abajo a la izquierda, por encima de la barra. */
+.v3d.is-walking .v3d-canvas {
+  cursor: grab;
+}
+.v3d.is-walking .v3d-canvas:active {
+  cursor: grabbing;
+}
+.walk-map {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: min(220px, 40%);
+  height: 160px;
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  cursor: crosshair;
+  z-index: 3;
+}
+.walk-stick {
+  display: none;
+  position: absolute;
+  left: 20px;
+  bottom: 176px;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  border: 1px solid var(--hair);
+  background: color-mix(in srgb, var(--paper) 70%, transparent);
+  box-shadow: var(--shadow);
+  touch-action: none;
+  z-index: 3;
+}
+.walk-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 46px;
+  height: 46px;
+  margin: -23px 0 0 -23px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.85;
+  pointer-events: none;
+}
+@media (any-pointer: coarse) {
+  .walk-stick {
+    display: block;
+  }
+}
 .tour-error {
   flex-direction: row;
   align-items: center;

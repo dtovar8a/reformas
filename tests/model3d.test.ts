@@ -135,11 +135,12 @@ describe('buildModel', () => {
 
 describe('muebles en 3D', () => {
   it('coloca las piezas giradas con el mueble y respeta el reflejo', () => {
-    // Silla de 45 × 50 girada 90°: su respaldo (trasera, y local 0…6) queda a la izquierda en pantalla.
+    // Silla de 45 × 50 girada 90°: la tabla del respaldo (trasera, y local 1,5…4, la única pieza que
+    // empieza por encima del asiento) queda a la izquierda en pantalla.
     let [p] = addFurniture(emptyPlan(), { type: 'silla', x: 100, y: 100, width: 45, depth: 50, height: 85, rotation: 90 });
     let m = buildModel(p, { cut: null });
-    const back = m.furniture.find((f) => f.shape === 'box' && f.box.z1 === 85)!;
-    expect(back.shape === 'box' && back.box.c.x).toBeCloseTo(100 + 25 - 3, 6);
+    const back = m.furniture.find((f) => f.shape === 'box' && f.box.z0 > 50)!;
+    expect(back.shape === 'box' && back.box.c.x).toBeCloseTo(100 + 25 - 2.75, 6);
     expect(back.shape === 'box' && back.box.c.y).toBeCloseTo(100, 6);
     // Reflejado, la chaise longue pasa de la derecha a la izquierda.
     [p] = addFurniture(emptyPlan(), { type: 'sofa-chaise', x: 0, y: 0, width: 260, depth: 160, height: 80, mirror: true });
@@ -152,8 +153,11 @@ describe('muebles en 3D', () => {
     let [p] = addFurniture(emptyPlan(), { type: 'mueble-alto', x: 0, y: 0, width: 60, depth: 35, height: 70, elevation: 150 });
     [p] = addFurniture(p, { type: 'armario', x: 200, y: 0, width: 200, depth: 60, height: 230 });
     const m = buildModel(p, { cut: CUT_HEIGHT });
-    expect(m.furniture).toHaveLength(1);
-    expect(m.furniture[0].shape === 'box' && m.furniture[0].box.z1).toBe(120);
+    const wardrobe = Object.values(p.furniture).find((f) => f.type === 'armario')!.id;
+    const top = (f: (typeof m.furniture)[number]) => (f.shape === 'box' ? f.box.z1 : f.z1);
+    expect(m.furniture.length).toBeGreaterThan(1);
+    expect(m.furniture.every((f) => f.furnitureId === wardrobe)).toBe(true);
+    expect(Math.max(...m.furniture.map(top))).toBe(120);
     expect(buildModel(p, { cut: null, furniture: false }).furniture).toHaveLength(0);
   });
 
@@ -171,6 +175,11 @@ describe('muebles en 3D', () => {
     for (const q of plant) if (q.shape === 'ball') expect(q.z1).toBeLessThanOrEqual(140 + 1e-9);
     expect(of('lampara-pie').some((q) => q.m === 'light' && q.shape === 'cyl' && (q.taper ?? 1) < 1)).toBe(true);
     expect(of('mesa-comedor').every((q) => q.color === undefined && q.m === 'furn')).toBe(true);
+    // Con «Acabados», de roble; sin ellos, la maqueta blanca (sin acabado), con las mismas piezas.
+    expect(of('mesa-comedor').every((q) => q.fin === 'oak')).toBe(true);
+    const plain = buildModel(p, { cut: null, finishes: false }).furniture;
+    expect(plain.some((q) => q.fin)).toBe(false);
+    expect(plain).toHaveLength(parts.length);
   });
 
   it('un espejo redondo es un disco plano de cara a la sala, delante de su aro', () => {

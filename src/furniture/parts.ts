@@ -19,9 +19,59 @@ export type Prim =
  */
 export type Mat = 'furn' | 'dark' | 'glass' | 'light' | 'mirror';
 
-/** `color` pinta la pieza (plantas, cuadros, telas…); sin él, el material. */
+/**
+ * Acabados de los muebles, con su color y cómo refleja la luz: maderas, telas, lacados, piedra,
+ * metales, cerámica, cristal negro y luces (una pantalla, las brasas, las llamas). Solo se ven con «Acabados»
+ * encendido; sin él, los muebles son la maqueta blanca del artefacto.
+ */
+export const FIN = {
+  oak: { color: '#c39a6b', rough: 0.6 },
+  oakLight: { color: '#dcc29b', rough: 0.6 },
+  walnut: { color: '#6f4a31', rough: 0.55 },
+  fabric: { color: '#a29d93', rough: 0.95 },
+  fabricDark: { color: '#4b5157', rough: 0.95 },
+  fabricWarm: { color: '#b8a385', rough: 0.95 },
+  cushion: { color: '#c99a3d', rough: 0.95 },
+  linen: { color: '#f2efe8', rough: 0.95 },
+  duvet: { color: '#a8b7c3', rough: 0.95 },
+  mattress: { color: '#f5f3ee', rough: 0.9 },
+  rug: { color: '#c9b99f', rough: 1 },
+  lacquer: { color: '#f1efea', rough: 0.4 },
+  lacquerGrey: { color: '#d3d0c8', rough: 0.4 },
+  plinth: { color: '#4f5357', rough: 0.6 },
+  stone: { color: '#e8e6e1', rough: 0.22 },
+  stoneDark: { color: '#5b5d5f', rough: 0.5 },
+  plaster: { color: '#ece9e3', rough: 0.95 },
+  steel: { color: '#c7cacc', rough: 0.3, metal: 0.85 },
+  steelDark: { color: '#8b9094', rough: 0.35, metal: 0.8 },
+  chrome: { color: '#e4e6e8', rough: 0.12, metal: 1 },
+  blackMetal: { color: '#2a2c2f', rough: 0.45, metal: 0.6 },
+  brass: { color: '#c9a24c', rough: 0.3, metal: 0.9 },
+  ceramic: { color: '#fafaf8', rough: 0.12 },
+  ceramicShade: { color: '#c3cbcf', rough: 0.15 },
+  blackGlass: { color: '#141618', rough: 0.08 },
+  rubber: { color: '#26282a', rough: 0.9 },
+  soot: { color: '#1d1c1b', rough: 1 },
+  bookRed: { color: '#9c3b32', rough: 0.8 },
+  bookNavy: { color: '#2e4566', rough: 0.8 },
+  bookGreen: { color: '#4f6b4a', rough: 0.8 },
+  bookOchre: { color: '#c79a3c', rough: 0.8 },
+  bookCream: { color: '#e9e0cc', rough: 0.8 },
+  bookGrey: { color: '#6d7175', rough: 0.8 },
+  lamp: { color: '#fff4dc', rough: 0.9, emissive: '#ffd27a' },
+  ember: { color: '#e0581c', rough: 0.9, emissive: '#ff4a0a' },
+  flame: { color: '#ffb03a', rough: 0.9, emissive: '#ff7a00' },
+} as const satisfies Record<string, { color: string; rough: number; metal?: number; emissive?: string }>;
+
+export type Fin = keyof typeof FIN;
+
+/**
+ * `color` pinta la pieza siempre (plantas, cuadros, telas de los complementos); `fin` le pone el
+ * acabado de mueble (solo con «Acabados»); sin ninguno, el material `m`. `r` redondea las aristas
+ * de una caja (cojines, colchones, encimeras).
+ */
 export type Part =
-  | { k: 'box'; x: number; y: number; w: number; d: number; z0: number; h: number; m: Mat; color?: string }
+  | { k: 'box'; x: number; y: number; w: number; d: number; z0: number; h: number; m: Mat; color?: string; fin?: Fin; r?: number }
   | {
       k: 'cyl';
       cx: number;
@@ -32,16 +82,17 @@ export type Part =
       h: number;
       m: Mat;
       color?: string;
+      fin?: Fin;
       /** Radio de arriba en partes del de abajo: más de 1, se abre (una maceta); menos, se cierra (una pantalla). */
       taper?: number;
     }
   /** Elipsoide metido en la caja de cx ± rx, cy ± ry y z0…z0 + h: copas, hojas, flores, discos de reloj. */
-  | { k: 'ball'; cx: number; cy: number; rx: number; ry: number; z0: number; h: number; m: Mat; color?: string }
+  | { k: 'ball'; cx: number; cy: number; rx: number; ry: number; z0: number; h: number; m: Mat; color?: string; fin?: Fin }
   /**
    * Disco plano de cara al frente, como una moneda contra la pared: redondo u ovalado, de cx ± rx a lo
    * ancho, z0…z0 + h de alto y y…y + d de grueso. Espejos redondos y sus marcos.
    */
-  | { k: 'disc'; cx: number; y: number; d: number; rx: number; z0: number; h: number; m: Mat; color?: string };
+  | { k: 'disc'; cx: number; y: number; d: number; rx: number; z0: number; h: number; m: Mat; color?: string; fin?: Fin };
 
 // ---------------------------------------------------------------------------
 // Ayudas
@@ -54,6 +105,38 @@ export const circle = (cx: number, cy: number, r: number, o: { fill?: Fill; dash
 export const box = (x: number, y: number, w: number, d: number, z0: number, h: number, m: Mat = 'furn'): Part => ({ k: 'box', x, y, w, d, z0, h, m });
 export const cyl = (cx: number, cy: number, rx: number, ry: number, z0: number, h: number, m: Mat = 'furn'): Part => ({ k: 'cyl', cx, cy, rx, ry, z0, h, m });
 export const lim = (v: number, max: number) => Math.min(v, max);
+
+// ---------------------------------------------------------------------------
+// Piezas con acabado, para los muebles
+
+/** Caja con acabado (y aristas redondeadas de radio r, si se da). */
+export const fbox = (x: number, y: number, w: number, d: number, z0: number, h: number, fin: Fin, r?: number, m: Mat = 'furn'): Part => ({
+  k: 'box',
+  x,
+  y,
+  w,
+  d,
+  z0,
+  h,
+  m,
+  fin,
+  ...(r ? { r } : {}),
+});
+/** Cilindro redondo con acabado, que se abre (taper > 1) o se cierra hacia arriba. */
+export const fcyl = (cx: number, cy: number, r: number, z0: number, h: number, fin: Fin, taper = 1, m: Mat = 'furn'): Part => ({
+  k: 'cyl',
+  cx,
+  cy,
+  rx: r,
+  ry: r,
+  z0,
+  h,
+  m,
+  fin,
+  ...(taper !== 1 ? { taper } : {}),
+});
+/** Disco de cara al frente con acabado (la puerta de una lavadora). */
+export const fdisc = (cx: number, y: number, d: number, rx: number, z0: number, h: number, fin: Fin, m: Mat = 'furn'): Part => ({ k: 'disc', cx, y, d, rx, z0, h, m, fin });
 
 /** Cuatro patas cuadradas en las esquinas. */
 export const legs = (w: number, d: number, h: number, s = 5, inset = 3): Part[] => [

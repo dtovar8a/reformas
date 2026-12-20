@@ -3,6 +3,8 @@
 // geometrías se rehacen y se liberan con cada cambio del plano.
 
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { FIN, type Fin } from '../furniture/parts';
 import type { RoomUse } from '../model/types';
 import type { Box, Model3D } from './model3d';
 
@@ -80,6 +82,42 @@ export class Materials {
   selected = Object.fromEntries(ZONES.map((z) => [z, std(1)])) as Record<ZoneKey, THREE.MeshStandardMaterial>;
   /** Materiales de los acabados, por color (y el de la estancia seleccionada). */
   private colored = new Map<string, THREE.MeshStandardMaterial>();
+  /** Acabados de los muebles (madera, tela, metal…): no cambian con el tema. */
+  private fins = new Map<Fin, THREE.MeshStandardMaterial>();
+  /** Entorno que reflejan los metales, la cerámica, el cristal y los espejos. */
+  private env: THREE.Texture | null = null;
+  fin(key: Fin): THREE.MeshStandardMaterial {
+    let m = this.fins.get(key);
+    if (!m) {
+      const f: { color: string; rough: number; metal?: number; emissive?: string } = FIN[key];
+      m = new THREE.MeshStandardMaterial({ color: f.color, roughness: f.rough, metalness: f.metal ?? 0 });
+      if (f.emissive) {
+        m.emissive.set(f.emissive);
+        m.emissiveIntensity = 0.9;
+      }
+      this.envFor(m, f.metal ?? 0, f.rough);
+      this.fins.set(key, m);
+    }
+    return m;
+  }
+  /**
+   * Lo que refleja cada material: mucho los metales; poco lo demás, que el entorno también aclara lo
+   * que no es metal y, con mucho, la cerámica blanca se queda sin sombras (una bañera parece maciza).
+   */
+  private envFor(m: THREE.MeshStandardMaterial, metal: number, rough: number): void {
+    m.envMap = this.env;
+    m.envMapIntensity = metal > 0.5 ? 1 : rough < 0.3 ? 0.25 : 0.12;
+    m.needsUpdate = true;
+  }
+  setEnv(tex: THREE.Texture | null): void {
+    this.env = tex;
+    for (const [key, m] of this.fins) {
+      const f: { rough: number; metal?: number } = FIN[key];
+      this.envFor(m, f.metal ?? 0, f.rough);
+    }
+    this.envFor(this.mirror, 1, 0.1);
+    this.mirror.envMapIntensity = 1;
+  }
   private accent = new THREE.Color('#23527c');
   finish(color: string, selected = false, roughness = 0.9): THREE.MeshStandardMaterial {
     const key = `${color}|${selected ? 1 : 0}|${roughness}`;
@@ -124,11 +162,51 @@ export class Materials {
     for (const m of all) m.dispose();
     for (const m of this.colored.values()) m.dispose();
     this.colored.clear();
+    for (const m of this.fins.values()) m.dispose();
+    this.fins.clear();
   }
 }
 
-function boxMesh(b: Box, mat: THREE.Material | THREE.Material[], grow = 0): THREE.Mesh {
-  const g = new THREE.BoxGeometry(b.length + grow, b.z1 - b.z0 + grow / 2, b.thickness + grow);
+// Geometrías de tamaño 1 que comparten todas las piezas de los muebles (cada una con su escala): un
+// mueble con detalle tiene decenas de piezas (una estantería, sus libros) y así no se crea una
+// geometría por pieza. No se liberan con el modelo (ver disposeGroup).
+const shared = <T extends THREE.BufferGeometry>(g: T): T => {
+  g.userData.shared = true;
+  return g;
+};
+const UNIT_BOX = shared(new THREE.BoxGeometry(1, 1, 1));
+const UNIT_EDGES = shared(new THREE.EdgesGeometry(UNIT_BOX));
+const UNIT_BALL = shared(new THREE.SphereGeometry(1, 24, 16));
+const UNIT_DISC = shared(new THREE.CylinderGeometry(1, 1, 1, 48).rotateX(Math.PI / 2));
+const UNIT_CYL = new Map<number, THREE.CylinderGeometry>();
+const unitCyl = (taper: number) => {
+  let g = UNIT_CYL.get(taper);
+  if (!g) UNIT_CYL.set(taper, (g = shared(new THREE.CylinderGeometry(taper, 1, 1, 28))));
+  return g;
+};
+
+/** Caja de un mueble: la geometría compartida con su escala, o redondeada a su medida. */
+function partBox(b: Box, mat: THREE.Material, round: number, outline: THREE.LineBasicMaterial | null): THREE.Mesh {
+  const w = b.length;
+  const h = b.z1 - b.z0;
+  const d = b.thickness;
+  const r = Math.min(round, w / 2, h / 2, d / 2) * 0.999;
+  if (r > 0.05) return boxMesh(b, mat, 0, round);
+  const mesh = new THREE.Mesh(UNIT_BOX, mat);
+  mesh.scale.set(w, h, d);
+  mesh.position.set(b.c.x, (b.z0 + b.z1) / 2, b.c.y);
+  mesh.rotation.y = -Math.atan2(b.u.y, b.u.x);
+  if (outline) mesh.add(new THREE.LineSegments(UNIT_EDGES, outline));
+  return mesh;
+}
+
+function boxMesh(b: Box, mat: THREE.Material | THREE.Material[], grow = 0, round = 0): THREE.Mesh {
+  const w = b.length + grow;
+  const h = b.z1 - b.z0 + grow / 2;
+  const d = b.thickness + grow;
+  // Aristas redondeadas, sin pasar de la mitad del lado más corto.
+  const r = Math.min(round, w / 2, h / 2, d / 2) * 0.999;
+  const g = r > 0.05 ? new RoundedBoxGeometry(w, h, d, 3, r) : new THREE.BoxGeometry(w, h, d);
   const mesh = new THREE.Mesh(g, mat);
   mesh.position.set(b.c.x, (b.z0 + b.z1) / 2 + grow / 4, b.c.y);
   mesh.rotation.y = -Math.atan2(b.u.y, b.u.x);
@@ -200,32 +278,32 @@ export function buildGroup(m: Model3D, mats: Materials, selectedKey: string | nu
   root.add(walls);
 
   if (m.furniture.length) {
-    // Muebles como en el artefacto: blancos con un contorno fino gris; el vidrio, sin sombra. Los
-    // complementos, de su color y sin contorno.
+    // Muebles como en el artefacto: blancos con un contorno fino gris; el vidrio, sin sombra. Con los
+    // acabados, cada pieza con el suyo (madera, tela, metal…) y sin contorno. Los complementos, de su
+    // color y sin contorno. Las piezas redondeadas (cojines, colchones), sin contorno.
     const furn = new THREE.Group();
     furn.name = 'muebles';
     const byMat = { glass: mats.glass, dark: mats.furnDark, light: mats.light, mirror: mats.mirror } as const;
     for (const part of m.furniture) {
-      const mat = part.m === 'furn' ? (part.color ? mats.finish(part.color, false, 0.75) : mats.furn) : byMat[part.m];
+      const mat = part.fin ? mats.fin(part.fin) : part.m === 'furn' ? (part.color ? mats.finish(part.color, false, 0.75) : mats.furn) : byMat[part.m];
       let mesh: THREE.Mesh;
       if (part.shape === 'box') {
-        mesh = boxMesh(part.box, mat);
-        if (part.m === 'furn' && !part.color) mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), mats.furnLine));
+        mesh = partBox(part.box, mat, part.r ?? 0, part.m === 'furn' && !part.color && !part.fin && !part.r ? mats.furnLine : null);
       } else if (part.shape === 'disc') {
         // Cilindro tumbado, con el eje hacia el frente del mueble.
-        mesh = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 48).rotateX(Math.PI / 2), mat);
+        mesh = new THREE.Mesh(UNIT_DISC, mat);
         mesh.scale.set(part.rx, (part.z1 - part.z0) / 2, part.thickness);
         mesh.position.set(part.c.x, (part.z0 + part.z1) / 2, part.c.y);
         mesh.rotation.y = -part.angle;
       } else {
-        const geo = part.shape === 'ball' ? new THREE.SphereGeometry(1, 24, 16) : new THREE.CylinderGeometry(part.taper ?? 1, 1, 1, 28);
-        mesh = new THREE.Mesh(geo, mat);
+        mesh = new THREE.Mesh(part.shape === 'ball' ? UNIT_BALL : unitCyl(part.taper ?? 1), mat);
         mesh.scale.set(part.rx, part.shape === 'ball' ? (part.z1 - part.z0) / 2 : part.z1 - part.z0, part.ry);
         mesh.position.set(part.c.x, (part.z0 + part.z1) / 2, part.c.y);
         mesh.rotation.y = -part.angle;
       }
-      mesh.castShadow = part.m !== 'glass' && part.m !== 'light';
-      mesh.receiveShadow = part.m !== 'glass' && part.m !== 'light';
+      const lit = part.m === 'light' || part.fin === 'lamp' || part.fin === 'ember' || part.fin === 'flame';
+      mesh.castShadow = part.m !== 'glass' && !lit;
+      mesh.receiveShadow = part.m !== 'glass' && !lit;
       furn.add(mesh);
     }
     root.add(furn);
@@ -244,6 +322,6 @@ export function buildGroup(m: Model3D, mats: Materials, selectedKey: string | nu
 
 export function disposeGroup(g: THREE.Object3D): void {
   g.traverse((o) => {
-    if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) o.geometry.dispose();
+    if ((o instanceof THREE.Mesh || o instanceof THREE.LineSegments) && !o.geometry.userData.shared) o.geometry.dispose();
   });
 }

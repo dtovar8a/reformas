@@ -1,12 +1,14 @@
 // Vista 3D del plano, como la del artefacto: muros con tapa oscura, suelos por zona, sol con sombras,
 // vistas General y Cenital, muros bajos (corte a 120 cm) y nombres de las estancias. También la visita
-// virtual: la cámara, a la altura de los ojos, entra por la puerta y recorre las estancias.
+// virtual: la cámara, a la altura de los ojos, entra por la puerta y recorre las estancias; y el paseo
+// libre, en primera persona, con el teclado, el ratón o el dedo.
 // Se carga aparte (import dinámico) para que Three.js no pese al abrir la aplicación.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { downloadBlob } from '../ui/download';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { diffWallsCached } from '../model/diff';
 import { num2 } from '../model/format';
 import { ObrasLegend } from '../editor/ObrasLegend';
@@ -18,6 +20,10 @@ import { buildGroup, disposeGroup, Materials, readPalette, type FloorInfo } from
 import { buildTimeline, planTour, samplePose, type Timeline, type Tour } from '../model/tour';
 import { TourRecorder, videoMime } from './recorder';
 import { TourBar, type TourControls, type TourUi } from './TourBar';
+import { collide, placeAt, stepWalk, walkSetup, type WalkInput, type WalkPose, type WalkSetup, type WalkState } from '../model/walk';
+import type { Vec } from '../model/types';
+import { drawMap, mapToPlan, miniMap, paintMap, type MiniMap } from './minimap';
+import { WalkBar, type WalkControls, type WalkUi } from './WalkBar';
 
 type Preset = 'general' | 'cenital';
 
@@ -42,6 +48,23 @@ interface TourRun {
   onEnd(): void;
 }
 
+/** Paseo en marcha: dónde está, hacia dónde mira y qué se está pulsando. */
+interface WalkRun {
+  st: WalkState;
+  /** Mirada arriba (positivo) o abajo, en radianes. */
+  pitch: number;
+  keys: Set<string>;
+  stick: Vec | null;
+  /** Ir a un punto del suelo (doble clic): de dónde a dónde, desde cuándo y en cuánto (s). */
+  glide: { from: Vec; to: Vec; t0: number; dur: number } | null;
+  last: number;
+  setup: WalkSetup;
+  map: MiniMap;
+  /** Lo fijo del plano pequeño, ya dibujado (se rehace si cambia el tamaño o el tema). */
+  mapBase: HTMLCanvasElement | null;
+  onMove(run: WalkRun): void;
+}
+
 interface Ctx {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
@@ -59,6 +82,9 @@ interface Ctx {
   tour: TourRun | null;
   tourBegin: (run: TourRun) => void;
   tourEnd: () => void;
+  walk: WalkRun | null;
+  walkBegin: (run: WalkRun) => void;
+  walkEnd: () => void;
 }
 
 const FOV = 35;
@@ -66,6 +92,9 @@ const FOV = 35;
 const TOUR_FOV = 62;
 const EYE = 160;
 const PITCH = (-7 * Math.PI) / 180;
+/** En el paseo: hasta dónde se mira arriba y abajo, y cuánto gira la vista por píxel arrastrado. */
+const MAX_PITCH = (55 * Math.PI) / 180;
+const LOOK = (0.2 * Math.PI) / 180;
 const ease = (k: number) => (k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2);
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -93,10 +122,15 @@ export default function View3D() {
   const [tourError, setTourError] = useState<string | null>(null);
   const fillRef = useRef<HTMLDivElement>(null);
   const touring = !!tourUi;
+  const [walkUi, setWalkUi] = useState<WalkUi | null>(null);
+  const walking = !!walkUi;
+  const mapRef = useRef<HTMLCanvasElement>(null);
+  const walkRootRef = useRef<HTMLDivElement>(null);
 
   const plan = useMemo(() => (v3d.source === 'draft' ? draft : (versionPlan(v3d.source) ?? draft)), [v3d.source, draft, versions]);
-  // En la visita, los muros enteros (sin el corte de «Muros bajos»).
-  const cut = v3d.cut && !touring;
+  // En la visita y en el paseo, los muros enteros (sin el corte de «Muros bajos»).
+  const firstPerson = touring || walking;
+  const cut = v3d.cut && !firstPerson;
   const model: Model3D = useMemo(
     () => buildModel(plan, { cut: cut ? CUT_HEIGHT : null, ref: obrasPlan, furniture: showFurniture, finishes: v3d.finishes }),
     [plan, cut, obrasPlan, showFurniture, v3d.finishes],
@@ -145,6 +179,11 @@ export default function View3D() {
     scene.add(sun, sun.target);
 
     const mats = new Materials();
+    // Un entorno de estudio para que los metales, la cerámica y los espejos tengan qué reflejar.
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new RoomEnvironment();
+    const env = pmrem.fromScene(envScene, 0.04).texture;
+    mats.setEnv(env);
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mats.ground);
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -4;
@@ -155,6 +194,7 @@ export default function View3D() {
       const p = readPalette();
       mats.apply(p);
       scene.background = new THREE.Color(p.paper);
+      if (ctx.walk) ctx.walk.mapBase = null;
       ctx.request();
     };
 
@@ -176,6 +216,34 @@ export default function View3D() {
     const ahead = new THREE.Vector3();
     const tick = () => {
       raf = 0;
+      const walk = ctx.walk;
+      if (walk) {
+        const now = performance.now();
+        const dt = Math.min(0.05, (now - walk.last) / 1000);
+        walk.last = now;
+        let busy: boolean;
+        if (walk.glide) {
+          const g = walk.glide;
+          const k = Math.min(1, (now - g.t0) / (g.dur * 1000));
+          const e = ease(k);
+          walk.st = { ...walk.st, pos: { x: g.from.x + (g.to.x - g.from.x) * e, y: g.from.y + (g.to.y - g.from.y) * e }, vel: { x: 0, y: 0 } };
+          if (k >= 1) walk.glide = null;
+          busy = true;
+        } else {
+          const input = walkInput(walk);
+          walk.st = stepWalk(walk.setup.blocks, walk.st, input, dt);
+          busy = input.forward !== 0 || input.strafe !== 0 || input.turn !== 0 || walk.st.vel.x !== 0 || walk.st.vel.y !== 0;
+        }
+        const { pos, yaw } = walk.st;
+        camera.position.set(pos.x, EYE, pos.y);
+        const cp = Math.cos(walk.pitch);
+        ahead.set(pos.x + Math.cos(yaw) * cp * 100, EYE + Math.sin(walk.pitch) * 100, pos.y + Math.sin(yaw) * cp * 100);
+        camera.lookAt(ahead);
+        render();
+        walk.onMove(walk);
+        if (busy) requestFrame();
+        return;
+      }
       const run = ctx.tour;
       if (run) {
         const now = performance.now();
@@ -230,39 +298,76 @@ export default function View3D() {
     });
     controls.addEventListener('change', requestFrame);
 
-    // Al entrar en la visita se guarda la cámara de fuera, para volver a ella al salir.
+    // Al entrar en la visita o en el paseo se guarda la cámara de fuera, para volver a ella al salir
+    // (también si se pasa de la una al otro).
     let saved: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
     const ceilings = (on: boolean) => {
       const g = ctx.model?.getObjectByName('techos');
       if (g) g.visible = on;
     };
-    const tourBegin = (run: TourRun) => {
-      if (!ctx.tour) saved = { pos: camera.position.clone(), target: controls.target.clone() };
-      tween = null;
-      ctx.tour = run;
-      controls.enabled = false;
-      camera.fov = TOUR_FOV;
+    const setFirstPerson = (on: boolean) => {
+      if (on) {
+        if (!saved) saved = { pos: camera.position.clone(), target: controls.target.clone() };
+        tween = null;
+        controls.enabled = false;
+        camera.fov = TOUR_FOV;
+      } else {
+        controls.enabled = true;
+        camera.fov = FOV;
+        if (saved) {
+          camera.position.copy(saved.pos);
+          controls.target.copy(saved.target);
+          saved = null;
+        }
+        controls.update();
+      }
       camera.updateProjectionMatrix();
-      ceilings(true);
-      run.last = performance.now();
+      ceilings(on);
       requestFrame();
+    };
+    const tourBegin = (run: TourRun) => {
+      ctx.walk = null;
+      ctx.tour = run;
+      run.last = performance.now();
+      setFirstPerson(true);
     };
     const tourEnd = () => {
       ctx.tour = null;
-      controls.enabled = true;
-      camera.fov = FOV;
-      camera.updateProjectionMatrix();
-      if (saved) {
-        camera.position.copy(saved.pos);
-        controls.target.copy(saved.target);
-        saved = null;
-      }
-      ceilings(false);
-      controls.update();
-      requestFrame();
+      if (!ctx.walk) setFirstPerson(false);
+    };
+    const walkBegin = (run: WalkRun) => {
+      ctx.tour?.rec?.cancel();
+      ctx.tour = null;
+      ctx.walk = run;
+      run.last = performance.now();
+      setFirstPerson(true);
+    };
+    const walkEnd = () => {
+      ctx.walk = null;
+      if (!ctx.tour) setFirstPerson(false);
     };
 
-    const ctx: Ctx = { renderer, scene, camera, controls, sun, ground, mats, model: null, labels: [], bounds: null, request: requestFrame, goTo, render, tour: null, tourBegin, tourEnd };
+    const ctx: Ctx = {
+      renderer,
+      scene,
+      camera,
+      controls,
+      sun,
+      ground,
+      mats,
+      model: null,
+      labels: [],
+      bounds: null,
+      request: requestFrame,
+      goTo,
+      render,
+      tour: null,
+      tourBegin,
+      tourEnd,
+      walk: null,
+      walkBegin,
+      walkEnd,
+    };
     ctxRef.current = ctx;
     applyTheme();
 
@@ -283,27 +388,78 @@ export default function View3D() {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     mq.addEventListener('change', applyTheme);
 
-    // Clic (sin arrastrar) en un suelo: selecciona la estancia.
+    // Clic (sin arrastrar) en un suelo: selecciona la estancia. En el paseo, arrastrar mira alrededor
+    // (se agarra la vista, como en un mapa) y un doble clic o doble toque lleva allí: al punto del suelo
+    // o, en un mueble o una pared, hasta él.
     let down: { x: number; y: number } | null = null;
+    let look: { x: number; y: number; id: number } | null = null;
+    let lastTap: { t: number; x: number; y: number } | null = null;
+    const ndcOf = (e: { clientX: number; clientY: number }) => {
+      const r = renderer.domElement.getBoundingClientRect();
+      return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    };
+    const goToFloor = (e: PointerEvent) => {
+      const walk = ctx.walk;
+      if (!walk || !ctx.model) return;
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(ndcOf(e), camera);
+      // Lo primero que se ve bajo el puntero (mirando al techo, nada).
+      const hit = ray.intersectObjects(ctx.model.children, true).find((h) => h.object.visible && !(h.object instanceof THREE.LineSegments));
+      if (!hit || hit.object.parent?.name === 'techos') return;
+      const to = collide(walk.setup.blocks, { x: hit.point.x, y: hit.point.z });
+      const d = Math.hypot(to.x - walk.st.pos.x, to.y - walk.st.pos.y);
+      if (reducedMotion() || d < 1) walk.st = { ...walk.st, pos: to, vel: { x: 0, y: 0 } };
+      else walk.glide = { from: walk.st.pos, to, t0: performance.now(), dur: Math.min(0.9, Math.max(0.25, d / 450)) };
+      requestFrame();
+    };
     const onDown = (e: PointerEvent) => {
       down = { x: e.clientX, y: e.clientY };
+      if (ctx.walk && e.button === 0 && !look) {
+        look = { x: e.clientX, y: e.clientY, id: e.pointerId };
+        renderer.domElement.setPointerCapture(e.pointerId);
+      }
+    };
+    const onMove = (e: PointerEvent) => {
+      const walk = ctx.walk;
+      if (!walk || !look || e.pointerId !== look.id) return;
+      walk.st = { ...walk.st, yaw: walk.st.yaw - (e.clientX - look.x) * LOOK };
+      walk.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, walk.pitch + (e.clientY - look.y) * LOOK));
+      look.x = e.clientX;
+      look.y = e.clientY;
+      requestFrame();
     };
     const onUp = (e: PointerEvent) => {
+      if (look && e.pointerId === look.id) look = null;
+      const tap = !!down && Math.hypot(e.clientX - down.x, e.clientY - down.y) <= 6 && e.button === 0;
+      if (ctx.walk) {
+        down = null;
+        if (!tap) return;
+        const now = performance.now();
+        if (lastTap && now - lastTap.t < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) {
+          lastTap = null;
+          goToFloor(e);
+        } else lastTap = { t: now, x: e.clientX, y: e.clientY };
+        return;
+      }
       if (!down || ctx.tour || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4 || e.button !== 0) return;
       down = null;
       const s = useEditor.getState();
       if (s.v3d.source !== 'draft' || !ctx.model) return;
-      const r = renderer.domElement.getBoundingClientRect();
-      const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       const ray = new THREE.Raycaster();
-      ray.setFromCamera(ndc, camera);
+      ray.setFromCamera(ndcOf(e), camera);
       const floors = ctx.model.getObjectByName('suelos');
       const hit = floors ? ray.intersectObjects(floors.children, false)[0] : undefined;
       const info = hit?.object.userData as FloorInfo | undefined;
       s.select(info?.labelAt ? { room: info.labelAt } : {});
     };
+    const onCancel = (e: PointerEvent) => {
+      if (look && e.pointerId === look.id) look = null;
+      down = null;
+    };
     renderer.domElement.addEventListener('pointerdown', onDown);
+    renderer.domElement.addEventListener('pointermove', onMove);
     renderer.domElement.addEventListener('pointerup', onUp);
+    renderer.domElement.addEventListener('pointercancel', onCancel);
     layer.dataset.ready = '1';
 
     return () => {
@@ -316,6 +472,11 @@ export default function View3D() {
       if (ctx.model) disposeGroup(ctx.model);
       ground.geometry.dispose();
       mats.dispose();
+      env.dispose();
+      envScene.traverse((o) => {
+        if (o instanceof THREE.Mesh) o.geometry.dispose();
+      });
+      pmrem.dispose();
       renderer.dispose();
       renderer.domElement.remove();
       layer.replaceChildren();
@@ -335,7 +496,7 @@ export default function View3D() {
     ctx.model = buildGroup(model, ctx.mats, selectedKey);
     ctx.scene.add(ctx.model);
     const ceil = ctx.model.getObjectByName('techos');
-    if (ceil) ceil.visible = !!ctx.tour;
+    if (ceil) ceil.visible = !!(ctx.tour || ctx.walk);
 
     const first = !ctx.bounds;
     ctx.bounds = model.bounds;
@@ -395,7 +556,13 @@ export default function View3D() {
     seenSeq.current = request.seq;
     if (request.kind === 'image') void saveImage(ctx, layerRef.current!.style.display !== 'none');
     else if (request.kind === 'tour') startTour();
-    else if (!ctx.tour) ctx.goTo(request.kind);
+    else if (request.kind === 'walk') startWalk();
+    else {
+      // General o Cenital: sale de la visita o del paseo.
+      if (ctx.tour) ctl.exit();
+      if (ctx.walk) walkCtl.exit();
+      ctx.goTo(request.kind);
+    }
     // Solo cuando llega una petición nueva.
   }, [request?.seq]);
 
@@ -426,6 +593,7 @@ export default function View3D() {
       return;
     }
     setTourError(null);
+    setWalkUi(null);
     ctx.tour?.rec?.cancel();
     const tl = buildTimeline(tour);
     lastStop.current = -1;
@@ -539,6 +707,12 @@ export default function View3D() {
           ctxRef.current?.request();
         });
       },
+      walkHere() {
+        const run = live();
+        if (!run || run.rec) return;
+        const p = samplePose(run.tl, run.t);
+        startWalkRef.current({ at: { x: p.x, y: p.y }, yaw: p.yaw });
+      },
       exit() {
         const ctx = ctxRef.current;
         ctx?.tour?.rec?.cancel();
@@ -548,15 +722,142 @@ export default function View3D() {
     };
   }, [saveVideo]);
 
+  // ---------------------------------------------------------------------------
+  // Paseo libre
+
+  const lastPlace = useRef(-1);
+
+  /** Tras cada paso: la estancia en la que está, el plano pequeño y su posición (para las pruebas). */
+  const onWalkMove = useCallback((run: WalkRun) => {
+    const here = placeAt(run.setup.places, run.st.pos);
+    const i = here ? run.setup.places.indexOf(here) : -1;
+    if (i >= 0 && i !== lastPlace.current) {
+      lastPlace.current = i;
+      setWalkUi((u) => u && { ...u, current: i });
+    }
+    const root = walkRootRef.current;
+    if (root) {
+      root.dataset.x = run.st.pos.x.toFixed(1);
+      root.dataset.y = run.st.pos.y.toFixed(1);
+      root.dataset.yaw = String(Math.round((((run.st.yaw * 180) / Math.PI) % 360 + 360) % 360));
+    }
+    const cv = mapRef.current;
+    const camera = ctxRef.current?.camera;
+    if (!cv || !camera || !cv.clientWidth || !cv.clientHeight) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (!run.mapBase || run.mapBase.width !== Math.max(1, Math.round(cv.clientWidth * dpr)) || run.mapBase.height !== Math.max(1, Math.round(cv.clientHeight * dpr))) {
+      run.mapBase = paintMap(run.map, cv);
+    }
+    const hfov = 2 * Math.atan(Math.tan((TOUR_FOV * Math.PI) / 360) * camera.aspect);
+    drawMap(run.map, cv, run.mapBase, run.st.pos, run.st.yaw, hfov);
+  }, []);
+
+  const startWalk = (from?: WalkPose) => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    const selected = v3d.source === 'draft' ? useEditor.getState().selection.room : null;
+    const setup = walkSetup(plan, selected);
+    const pose = from ?? setup.start;
+    if (!pose) {
+      setTourError('Para pasear hace falta al menos una estancia: dibuja los muros de la vivienda.');
+      return;
+    }
+    setTourError(null);
+    setTourUi(null);
+    lastPlace.current = -1;
+    const run: WalkRun = {
+      st: { pos: collide(setup.blocks, pose.at), yaw: pose.yaw, vel: { x: 0, y: 0 } },
+      pitch: PITCH,
+      keys: new Set(),
+      stick: null,
+      glide: null,
+      last: performance.now(),
+      setup,
+      map: miniMap(setup),
+      mapBase: null,
+      onMove: onWalkMove,
+    };
+    ctx.walkBegin(run);
+    const here = placeAt(setup.places, run.st.pos);
+    lastPlace.current = here ? setup.places.indexOf(here) : -1;
+    setWalkUi({ names: setup.places.map((p) => p.name), current: lastPlace.current, touch: window.matchMedia('(any-pointer: coarse)').matches });
+  };
+  const startWalkRef = useRef(startWalk);
+  startWalkRef.current = startWalk;
+
+  // Si cambia el plano a mitad del paseo (deshacer), lo que choca y las estancias se ponen al día.
+  useEffect(() => {
+    const walk = ctxRef.current?.walk;
+    if (!walk) return;
+    const setup = walkSetup(plan);
+    walk.setup = setup;
+    walk.map = miniMap(setup);
+    walk.mapBase = null;
+    walk.st = { ...walk.st, pos: collide(setup.blocks, walk.st.pos) };
+    lastPlace.current = -1;
+    setWalkUi((u) => u && { ...u, names: setup.places.map((p) => p.name), current: -1 });
+    ctxRef.current!.request();
+  }, [plan]);
+
+  const walkCtl: WalkControls = useMemo(() => {
+    const live = () => ctxRef.current?.walk ?? null;
+    const wake = () => ctxRef.current?.request();
+    const idle = (w: WalkRun) => !w.keys.size && !w.stick && !w.glide && !w.st.vel.x && !w.st.vel.y;
+    return {
+      key(k, isDown) {
+        const w = live();
+        if (!w) return;
+        if (isDown) {
+          if (idle(w)) w.last = performance.now();
+          w.keys.add(k);
+        } else w.keys.delete(k);
+        wake();
+      },
+      clearKeys() {
+        live()?.keys.clear();
+        wake();
+      },
+      stick(v) {
+        const w = live();
+        if (!w) return;
+        if (v && idle(w)) w.last = performance.now();
+        w.stick = v;
+        wake();
+      },
+      jump(i) {
+        const w = live();
+        const p = w?.setup.places[i];
+        if (!w || !p) return;
+        w.glide = null;
+        w.st = { pos: p.pose.at, yaw: p.pose.yaw, vel: { x: 0, y: 0 } };
+        w.pitch = PITCH;
+        wake();
+      },
+      mapClick(px, py, cw, ch) {
+        const w = live();
+        if (!w) return;
+        w.glide = null;
+        w.st = { ...w.st, pos: collide(w.setup.blocks, mapToPlan(w.map, cw, ch, px, py)), vel: { x: 0, y: 0 } };
+        wake();
+      },
+      redraw: wake,
+      exit() {
+        ctxRef.current?.walkEnd();
+        setWalkUi(null);
+      },
+    };
+  }, []);
+
   // Si se cambia de vista (2D) a media visita, se cancela la grabación (lo hace el desmontaje).
   const canRecord = useMemo(() => videoMime() !== null, []);
 
   if (failed) return <div className="v3d v3d-failed muted">{failed}</div>;
   return (
-    <div ref={hostRef} className={`v3d ${touring ? 'is-touring' : ''}`}>
-      <div ref={layerRef} className="l3d-layer" style={{ display: v3d.labels && !touring ? '' : 'none' }} aria-hidden="true" />
-      {obrasPlan && !touring && <ObrasLegend diff={diffWallsCached(obrasPlan, plan)} />}
+    <div ref={hostRef} className={`v3d ${touring ? 'is-touring' : ''} ${walking ? 'is-walking' : ''}`}>
+      <div ref={layerRef} className="l3d-layer" style={{ display: v3d.labels && !firstPerson ? '' : 'none' }} aria-hidden="true" />
+      {obrasPlan && !firstPerson && <ObrasLegend diff={diffWallsCached(obrasPlan, plan)} />}
       {tourUi && <TourBar ui={tourUi} ctl={ctl} fillRef={fillRef} canRecord={canRecord} />}
+      {walkUi && <WalkBar ui={walkUi} ctl={walkCtl} mapRef={mapRef} rootRef={walkRootRef} />}
       {tourError && (
         <div className="tour tour-error" role="alert">
           <p>{tourError}</p>
@@ -567,6 +868,18 @@ export default function View3D() {
       )}
     </div>
   );
+}
+
+/** Lo que se pide al andar: teclas (W A S D, flechas, Mayús) y el mando de la pantalla táctil. */
+function walkInput(w: WalkRun): WalkInput {
+  const has = (...k: string[]) => k.some((x) => w.keys.has(x));
+  const clamp1 = (v: number) => Math.max(-1, Math.min(1, v));
+  return {
+    forward: clamp1((has('w', 'arrowup') ? 1 : 0) - (has('s', 'arrowdown') ? 1 : 0) - (w.stick?.y ?? 0)),
+    strafe: clamp1((has('d') ? 1 : 0) - (has('a') ? 1 : 0) + (w.stick?.x ?? 0)),
+    turn: (has('arrowright') ? 1 : 0) - (has('arrowleft') ? 1 : 0),
+    run: has('shift'),
+  };
 }
 
 /** Guarda lo que se ve como PNG, con los nombres de las estancias dibujados encima. */

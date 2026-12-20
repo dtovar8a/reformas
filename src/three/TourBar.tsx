@@ -1,5 +1,6 @@
 // Barra de la visita virtual, encima de la vista 3D: estancia en la que está, avance con una marca por
-// estancia (para saltar a ella), anterior, pausa, siguiente, velocidad, grabar vídeo y salir.
+// estancia (para saltar a ella), anterior, pausa, siguiente, velocidad, grabar vídeo, pasear desde
+// donde está y salir.
 // Atajos: espacio (pausa), ← y → (estancia anterior y siguiente), Esc (salir).
 
 import { useEffect, type RefObject } from 'react';
@@ -27,6 +28,8 @@ export interface TourControls {
   step(dir: 1 | -1): void;
   setRate(r: number): void;
   record(): void;
+  /** Deja la visita y sigue en el paseo libre desde donde está. */
+  walkHere(): void;
   exit(): void;
 }
 
@@ -104,6 +107,9 @@ export function TourBar({ ui, ctl, fillRef, canRecord }: { ui: TourUi; ctl: Tour
             {ui.recording ? 'Parar y guardar' : 'Grabar vídeo'}
           </button>
         )}
+        <button type="button" className="btn btn-small" onClick={ctl.walkHere} disabled={lock} title="Deja la visita y sigue paseando a tu aire desde aquí">
+          Pasear desde aquí
+        </button>
         <button type="button" className="btn btn-small" onClick={ctl.exit} title="Salir de la visita (Esc)">
           Salir
         </button>

@@ -3,6 +3,14 @@ import { CATALOG, catalogItem, planOrder, restHeight, snapPlaced, type Part } fr
 import { addFurniture, duplicateFurniture, furnitureAt, rotateFurniture, snapFurniture, updateFurniture } from '../src/model/furniture';
 import { addWall, deleteItems, emptyPlan, sanitizePlan, scalePlan, type Target, type WallProps } from '../src/model/plan';
 
+/** Caja que ocupa una pieza de un mueble: [x0, x1, y0, y1, z0, z1]. */
+const extent = (p: Part): number[] =>
+  p.k === 'box'
+    ? [p.x, p.x + p.w, p.y, p.y + p.d, p.z0, p.z0 + p.h]
+    : p.k === 'disc'
+      ? [p.cx - p.rx, p.cx + p.rx, p.y, p.y + p.d, p.z0, p.z0 + p.h]
+      : [p.cx - p.rx, p.cx + p.rx, p.cy - p.ry, p.cy + p.ry, p.z0, p.z0 + p.h];
+
 const T: WallProps = { thickness: 10, height: 260, kind: 'tabique' };
 const free = (x: number, y: number): Target => ({ kind: 'free', point: { x, y } });
 
@@ -62,13 +70,19 @@ describe('snapFurniture', () => {
     expect(snapFurniture(room(), { ...corner, x: 52, y: 248 }, { tol: 20, backToWall: true })).toMatchObject({ x: 50, y: 250, rotation: 180, corner: 'right' });
     // En medio de la pared no hay esquina.
     expect(snapFurniture(room(), { ...corner, x: 200, y: 52 }, { tol: 20, backToWall: true }).corner).toBeUndefined();
-    // Los muebles de esquina de cocina son de rincón y dibujan una L.
-    for (const id of ['esquina-baja', 'esquina-alta']) {
+    // Los muebles de esquina de cocina son de rincón y dibujan una L: brazos de 60 (el bajo) y 35 cm
+    // (el alto), con frentes y tiradores, y nada en el hueco de la L.
+    for (const [id, t] of [['esquina-baja', 60], ['esquina-alta', 35]] as const) {
       const item = catalogItem(id);
       expect(item.id).toBe(id);
       expect(item.corner).toBe(true);
       expect(item.plan(item.w, item.d)[0].k).toBe('poly');
-      expect(item.body(item.w, item.d, item.h)).toHaveLength(2);
+      const parts = item.body(item.w, item.d, item.h);
+      expect(parts.length).toBeGreaterThan(4);
+      for (const p of parts) {
+        const [x0, , y0] = extent(p);
+        expect(x0 >= t && y0 >= t, `${id}: ${JSON.stringify(p)}`).toBe(false);
+      }
     }
   });
 
@@ -146,28 +160,83 @@ describe('catálogo', () => {
     }
   });
 
+  const furnitureOnly = CATALOG.filter((i) => !['plantas', 'deco', 'espejos', 'luz'].includes(i.cat));
+
+  it('las piezas de los muebles no se salen de su planta ni bajan del suelo, con cualquier medida', () => {
+    for (const i of furnitureOnly) {
+      for (const [w, d, h] of [[i.w, i.d, i.h], [i.w * 1.4, i.d * 0.8, i.h * 1.1], [i.w * 0.7, i.d * 1.2, i.h * 0.8]]) {
+        for (const p of i.body(w, d, h)) {
+          const [x0, x1, y0, y1, z0, z1] = extent(p);
+          const where = `${i.id} (${w} × ${d} × ${h}): ${JSON.stringify(p)}`;
+          expect(x0, where).toBeGreaterThanOrEqual(-0.01);
+          expect(x1, where).toBeLessThanOrEqual(w + 0.01);
+          expect(y0, where).toBeGreaterThanOrEqual(-0.01);
+          expect(y1, where).toBeLessThanOrEqual(d + 0.01);
+          expect(z0, where).toBeGreaterThanOrEqual(-0.01);
+          expect(z1, where).toBeGreaterThan(z0);
+        }
+      }
+    }
+  });
+
+  it('los muebles llevan acabados de verdad: tela, madera, lacados, piedra, metal y cerámica', () => {
+    const body = (id: string) => catalogItem(id).body(catalogItem(id).w, catalogItem(id).d, catalogItem(id).h);
+    const fins = (id: string) => new Set(body(id).map((p) => p.fin));
+    // Todas las piezas tienen el suyo, menos el vidrio (mamparas, hogares).
+    for (const i of furnitureOnly) for (const p of i.body(i.w, i.d, i.h)) if (p.m !== 'glass') expect(p.fin, `${i.id}: ${JSON.stringify(p)}`).toBeDefined();
+    expect(fins('sofa-3')).toEqual(new Set(['walnut', 'fabric', 'cushion']));
+    // Cojines y colchones, con las aristas redondeadas: tres de asiento y tres de respaldo entre los brazos.
+    expect(body('sofa-3').filter((p) => p.k === 'box' && p.fin === 'fabric' && (p.r ?? 0) >= 5 && p.x >= 18 && p.x + p.w <= 192)).toHaveLength(6);
+    expect(body('cama-150').some((p) => p.k === 'box' && p.fin === 'mattress' && (p.r ?? 0) > 0)).toBe(true);
+    expect(body('cama-150').filter((p) => p.fin === 'linen' && p.k === 'box' && p.h > 10)).toHaveLength(2);
+    expect(fins('mesa-comedor')).toEqual(new Set(['oak']));
+    expect([...fins('mueble-bajo')]).toEqual(expect.arrayContaining(['lacquerGrey', 'stone', 'plinth', 'blackMetal']));
+    expect(fins('fregadero').has('chrome') && fins('fregadero').has('steel')).toBe(true);
+    expect(fins('frigorifico').has('steel')).toBe(true);
+    expect(fins('inodoro').has('ceramic') && fins('lavabo').has('chrome')).toBe(true);
+    // Una estantería con libros de colores; las chimeneas, con brasas y llamas.
+    expect(body('estanteria').filter((p) => String(p.fin).startsWith('book')).length).toBeGreaterThan(20);
+    for (const id of ['chimenea-obra', 'chimenea-empotrada', 'chimenea-doble', 'bioetanol-doble', 'estufa-lena', 'chimenea-suspendida']) {
+      expect(fins(id).has('ember'), id).toBe(true);
+      expect(body(id).some((p) => p.k === 'ball' && p.m === 'light'), id).toBe(true);
+    }
+  });
+
+  it('las mesas con sillas llevan sillas de verdad a los dos lados, de cara a la mesa', () => {
+    const parts = catalogItem('comedor-4').body(150, 170, 75);
+    const backs = parts.filter((p) => p.k === 'box' && p.fin === 'oak' && p.z0 > 55 && p.d < 3 && p.h > 15);
+    expect(backs).toHaveLength(4);
+    // Los respaldos, por fuera: dos pegados al borde de arriba y dos al de abajo.
+    expect(backs.filter((p) => p.k === 'box' && p.y < 5)).toHaveLength(2);
+    expect(backs.filter((p) => p.k === 'box' && p.y > 165)).toHaveLength(2);
+  });
+
   it('trae muebles de despensa en la cocina', () => {
     const pantry = CATALOG.filter((i) => /despensa/i.test(i.name));
     expect(pantry.map((i) => i.id)).toEqual(['columna-despensa', 'despensa-extraible', 'estanteria-despensa', 'esquina-despensa']);
     expect(pantry.every((i) => i.cat === 'cocina')).toBe(true);
-    // La columna lleva un tirador, o dos desde 80 cm de ancho.
+    // La columna lleva una puerta abajo y otra arriba, cada una con su tirador; desde 80 cm, de dos hojas.
     const col = catalogItem('columna-despensa');
-    expect(col.body(60, 60, 220).filter((p) => p.m === 'dark')).toHaveLength(1);
-    expect(col.body(90, 60, 220).filter((p) => p.m === 'dark')).toHaveLength(2);
-    // La estantería en esquina es de rincón: baldas en L que no se salen de los brazos de 40 cm.
+    const handles = (w: number) => col.body(w, 60, 220).filter((p) => p.k === 'box' && p.fin === 'blackMetal');
+    expect(handles(60)).toHaveLength(2);
+    expect(handles(90)).toHaveLength(4);
+    // La estantería en esquina es de rincón: baldas en L, con botes y cajas, que no se salen de los
+    // brazos de 40 cm.
     const ell = catalogItem('esquina-despensa');
     expect(ell.corner).toBe(true);
     const parts = ell.body(120, 120, 200);
     expect(parts.length).toBeGreaterThan(10);
+    expect(parts.some((p) => p.k === 'cyl' && p.fin === 'ceramic')).toBe(true);
     for (const p of parts) {
-      if (p.k !== 'box') throw new Error('se esperaban cajas');
-      expect(p.x).toBeGreaterThanOrEqual(0);
-      expect(p.y).toBeGreaterThanOrEqual(0);
-      expect(p.x + p.w).toBeLessThanOrEqual(120);
-      expect(p.y + p.d).toBeLessThanOrEqual(120);
+      const [x0, x1, y0, y1, z0, z1] = extent(p);
+      expect(x0).toBeGreaterThanOrEqual(0);
+      expect(y0).toBeGreaterThanOrEqual(0);
+      expect(x1).toBeLessThanOrEqual(120);
+      expect(y1).toBeLessThanOrEqual(120);
       // Nada en el hueco de la L (x e y más allá de 40 a la vez).
-      expect(p.x >= 40 && p.y >= 40).toBe(false);
-      expect(p.z0 + p.h).toBeLessThanOrEqual(200);
+      expect(x1 > 40 && y1 > 40, JSON.stringify(p)).toBe(false);
+      expect(z0).toBeGreaterThanOrEqual(0);
+      expect(z1).toBeLessThanOrEqual(200);
     }
   });
 
@@ -214,13 +283,6 @@ describe('catálogo', () => {
 describe('complementos', () => {
   const decor = CATALOG.filter((i) => i.cat === 'plantas' || i.cat === 'deco' || i.cat === 'espejos' || i.cat === 'luz');
   const ids = (cat: string) => CATALOG.filter((i) => i.cat === cat).map((i) => i.id);
-  /** Caja que ocupa una pieza: [x0, x1, y0, y1, z0, z1]. */
-  const extent = (p: Part): number[] =>
-    p.k === 'box'
-      ? [p.x, p.x + p.w, p.y, p.y + p.d, p.z0, p.z0 + p.h]
-      : p.k === 'disc'
-        ? [p.cx - p.rx, p.cx + p.rx, p.y, p.y + p.d, p.z0, p.z0 + p.h]
-        : [p.cx - p.rx, p.cx + p.rx, p.cy - p.ry, p.cy + p.ry, p.z0, p.z0 + p.h];
 
   it('hay plantas, cuadros de varios tamaños, espejos, relojes, lámparas y objetos', () => {
     expect(ids('plantas')).toEqual(['planta-grande', 'olivo', 'cactus', 'sansevieria', 'kentia', 'bambu', 'jardinera-flores', 'planta-colgante', 'maceta-pequena']);
