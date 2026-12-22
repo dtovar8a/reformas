@@ -27,6 +27,8 @@ export interface Wall {
   thickness: number;
   height: number;
   kind: WallKind;
+  /** Bloqueado: no se mueve (ni sus nudos), ni cambia de medidas, ni se borra. */
+  locked?: boolean;
 }
 
 export type OpeningKind = 'abatible' | 'doble' | 'corredera' | 'empotrada' | 'paso' | 'ventana' | 'balconera';
@@ -50,6 +52,39 @@ export interface Opening {
   entry?: boolean;
   /** Puerta doble exterior (a una terraza o un balcón): hojas acristaladas. */
   exterior?: boolean;
+  /** Diseño, color y manilla de la puerta; lo que no tenga, lo toma de General (Plan.general.door). */
+  look?: DoorLook;
+  /** Cómo está la hoja; sin poner, abierta (a 90° las abatibles, recogida la corredera), como en el plano. */
+  position?: 'entreabierta' | 'cerrada';
+  /** Bloqueada (las ventanas): no se mueve, ni cambia de medidas, ni se borra; su muro tampoco se mueve. */
+  locked?: boolean;
+}
+
+/** Diseño de la hoja de una puerta (ver DOOR_STYLES). */
+export type DoorStyle = 'lisa' | 'rayas-v' | 'rayas-h' | 'clasica' | 'cristal' | 'franja' | 'granero' | 'industrial';
+/** Manilla o tirador de una puerta (ver DOOR_HANDLES). */
+export type DoorHandle = 'manilla' | 'placa' | 'pomo' | 'tirador' | 'unero';
+/** Acabado de la manilla. */
+export type HandleFinish = 'inox' | 'negro' | 'laton' | 'cromo';
+
+/** Cómo se ve una puerta. Cada cosa que falte se toma de General y, si tampoco está, la de serie. */
+export interface DoorLook {
+  style?: DoorStyle;
+  /** Color de la hoja (y del tapajuntas); sin poner, el de las puertas del tema. */
+  color?: string;
+  handle?: DoorHandle;
+  handleFinish?: HandleFinish;
+}
+
+/**
+ * Acabados generales de la vivienda (Superficies › General): suelo y techo de todas las estancias (salvo
+ * las de uso Exterior) y aspecto de todas las puertas. Cada estancia o puerta puede cambiarlos.
+ */
+export interface GeneralFinish {
+  floor?: FloorKind;
+  floorColor?: string;
+  ceilingColor?: string;
+  door?: DoorLook;
 }
 
 export type RoomUse = 'dia' | 'noche' | 'trabajo' | 'agua' | 'paso' | 'exterior';
@@ -80,6 +115,10 @@ export interface RoomFinish {
   /** Altura del alicatado en cm desde el suelo; 0 o sin poner, sin alicatar; TILE_FULL, hasta el techo. */
   tile?: number;
   tileColor?: string;
+  /** Falso techo: altura libre en cm desde el suelo; sin poner, sin falso techo. */
+  ceiling?: number;
+  /** Color del techo; sin poner, blanco (como las paredes sin pintar). Se ve desde dentro: visita y paseo. */
+  ceilingColor?: string;
 }
 
 /** Alicatado hasta el techo (la altura de cada muro). */
@@ -107,6 +146,46 @@ export interface Furniture {
   elevation: number;
   /** Reflejado de izquierda a derecha (chaise longue a la izquierda…). */
   mirror: boolean;
+  /** Personas y mascotas (los «habitantes»): su postura, pelo y ropa. */
+  figure?: FigureLook;
+  /** Opciones del catálogo elegidas (la mampara de un plato de ducha y sus perfiles): clave → valor. */
+  options?: Record<string, string>;
+  /** Grupo al que pertenece (ver Plan.groups). */
+  group?: Id;
+}
+
+/**
+ * Varios muebles (y habitantes) que se tratan como uno: se seleccionan, se mueven y se giran juntos.
+ * Sus elementos son los muebles con ese `group`; un grupo tiene siempre dos o más.
+ */
+export interface FurnitureGroup {
+  id: Id;
+  /** Nombre propio; vacío para «Grupo». */
+  name: string;
+  /** Orientación del grupo, en grados: la de su recuadro y su tirador de giro. */
+  rotation: number;
+}
+
+export type FigurePose = 'pie' | 'sentado' | 'tumbado';
+
+export type Outfit = 'pijama' | 'deporte' | 'casual' | 'elegante';
+
+/**
+ * Aspecto de un habitante. Las mascotas solo usan la postura y el pelo (su pelaje). Los colores van
+ * en hexadecimal (#rrggbb).
+ */
+export interface FigureLook {
+  pose: FigurePose;
+  /** Color del pelo, o del pelaje en las mascotas. */
+  hair: string;
+  skin: string;
+  outfit: Outfit;
+  /** Color de la prenda de arriba: la camiseta, el jersey, la chaqueta, el vestido o el pijama entero. */
+  top: string;
+  /** Color de la de abajo: el pantalón o las mallas. */
+  bottom: string;
+  /** Tumbado: cuánto se levanta la cabeza (la almohada, el brazo del sofá), en cm. */
+  lift?: number;
 }
 
 export type FixtureKind =
@@ -136,6 +215,39 @@ export interface Fixture {
   height: number;
 }
 
+export type StructureKind = 'pilar' | 'pilar-redondo' | 'viga' | 'bajante' | 'patinillo';
+
+export const STRUCTURE_KINDS: StructureKind[] = ['pilar', 'pilar-redondo', 'viga', 'bajante', 'patinillo'];
+
+/** Uso de una bajante. */
+export type DownpipeUse = 'fecales' | 'pluviales';
+
+/**
+ * Elemento fijo de la estructura o de las instalaciones del edificio: pilares, vigas y descuelgues,
+ * bajantes y patinillos. Todos son un rectángulo (o un círculo) en planta, con centro y giro.
+ */
+export interface Structure {
+  id: Id;
+  kind: StructureKind;
+  /** Centro en planta. */
+  x: number;
+  y: number;
+  /** Giro en grados, como los muebles. */
+  rotation: number;
+  /** Largo (en la viga, de un extremo a otro); en el pilar redondo y la bajante, el diámetro. */
+  width: number;
+  /** Fondo; en la viga, su ancho. */
+  depth: number;
+  /** Viga: canto, lo que cuelga por debajo del techo. */
+  drop?: number;
+  /** Bajante: fecales o pluviales. */
+  use?: DownpipeUse;
+  /** Bajante forrada: lado de la caja de placa de yeso que la tapa; sin poner, vista. */
+  box?: number;
+  /** Bloqueado: no se mueve, ni gira, ni cambia de medidas, ni se borra hasta desbloquearlo. */
+  locked?: boolean;
+}
+
 export interface Plan {
   nodes: Record<Id, PlanNode>;
   walls: Record<Id, Wall>;
@@ -143,6 +255,10 @@ export interface Plan {
   rooms: Record<Id, RoomTag>;
   furniture: Record<Id, Furniture>;
   fixtures: Record<Id, Fixture>;
+  structure: Record<Id, Structure>;
+  groups: Record<Id, FurnitureGroup>;
+  /** Acabados generales (ver GeneralFinish); sin poner, ninguno. */
+  general?: GeneralFinish;
 }
 
 /** Posición y escala del plano de fondo (forma parte del deshacer). */
@@ -182,6 +298,8 @@ export interface ProjectMeta {
   created: string;
   modified: string;
   background: Background | null;
+  /** Giro de la vista 2D en grados (horario), para verlo siempre igual al abrirlo. El plano no gira. */
+  viewRotation?: number;
 }
 
 export interface Draft {
@@ -199,6 +317,8 @@ export interface Version {
   name: string;
   note: string;
   date: string;
+  /** Cuándo se cambió su plano por última vez (al guardar en ella el borrador), si se ha cambiado. */
+  edited?: string;
   /** Versión de la que parte. */
   parent: Id | null;
   plan: Plan;

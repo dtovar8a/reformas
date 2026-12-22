@@ -4,7 +4,7 @@
 // blanca. Medidas en cm y en coordenadas del mueble (ver parts.ts): x a lo ancho, y de la trasera (0)
 // al frente (d), alturas desde la base.
 
-import { fbox, fcyl, fdisc, type Fin, type Mat, type Part } from './parts';
+import { cyl, fbox, fcyl, fdisc, type Fin, type Mat, type Part } from './parts';
 
 /** Holgura entre puertas y cajones, grueso de los frentes y lo que asoman los tiradores. */
 export const GAP = 0.4;
@@ -489,6 +489,180 @@ export function jars(x0: number, x1: number, z: number, space: number, d: number
     i++;
   }
   return out;
+}
+
+/**
+ * Una pieza de menaje puesta en una balda desde x, con `room` cm libres a lo ancho, apoyada en z, en
+ * un hueco de `space` cm de alto y d de fondo: su ancho y sus piezas, o null si no cabe.
+ */
+type Ware = (x: number, room: number, z: number, space: number, d: number, seed: number) => { w: number; parts: Part[] } | null;
+/** `lean`: va apoyada en la pared (platos de pie, la tabla de cortar), así que no sale en la fila de delante. */
+type WareKind = { put: Ware; lean?: true };
+
+const MUGS: Fin[] = ['ceramic', 'glazeBlue', 'glazeSage', 'terracotta'];
+const PANTRY: Fin[] = ['pasta', 'rice', 'lentils'];
+
+const WARE: WareKind[] = [
+  // Platos de pie contra la pared: dos llanos y uno de postre delante, más pequeño y de otro color.
+  {
+    lean: true,
+    put(x, room, z, space, d) {
+      const D = Math.min(26, space - 1, room);
+      if (D < 16 || d < 8) return null;
+      const plate = (i: number, k: number, fin: Fin) => fdisc(x + D / 2, 0.5 + i * 1.4, 1, (D * k) / 2, z, D * k, fin);
+      return { w: D, parts: [plate(0, 1, 'ceramic'), plate(1, 1, 'ceramic'), plate(2, 0.78, 'glazeSage')] };
+    },
+  },
+  // Pila de platos, un poco abiertos hacia arriba.
+  {
+    put(x, room, z, space, d, seed) {
+      const R = Math.min(13, d * 0.45, room / 2);
+      const n = Math.min(6, Math.floor((space - 1) / 1.6));
+      if (R < 7.5 || n < 3) return null;
+      const fin: Fin = rnd(seed) < 0.5 ? 'ceramic' : 'glazeSage';
+      return { w: 2 * R, parts: Array.from({ length: n }, (_, i) => fcyl(x + R, d / 2, R / 1.08, z + i * 1.6, 1.2, fin, 1.08)) };
+    },
+  },
+  // Tres cuencos encajados unos en otros.
+  {
+    put(x, room, z, space, d, seed) {
+      const R = Math.min(8, d * 0.42, room / 2);
+      const bh = R * 0.7;
+      if (R < 5 || space < bh + 5.5) return null;
+      const fin: Fin = rnd(seed) < 0.5 ? 'glazeBlue' : 'ceramic';
+      return { w: 2 * R, parts: [0, 1, 2].map((i) => fcyl(x + R, d / 2, R / 1.6, z + i * 2.4, bh, fin, 1.6)) };
+    },
+  },
+  // Tazas de colores, con el asa a la derecha.
+  {
+    put(x, room, z, space, d, seed) {
+      const r = 4;
+      const step = 11.5;
+      const n = Math.min(3, Math.floor((room + 1.3) / step));
+      if (n < 2 || space < 10.5 || d < 2 * r + 2) return null;
+      const out: Part[] = [];
+      for (let i = 0; i < n; i++) {
+        const cx = x + r + i * step;
+        const fin = MUGS[Math.floor(rnd(seed * 7 + i) * MUGS.length)];
+        out.push(fcyl(cx, d / 2, r, z, 9, fin), fbox(cx + r - 0.4, d / 2 - 0.6, 2.6, 1.2, z + 2, 5, fin, 0.5));
+      }
+      return { w: n * step - 1.3, parts: out };
+    },
+  },
+  // Tarros de cristal con pasta, arroz o lentejas y tapa de madera.
+  {
+    put(x, room, z, space, d, seed) {
+      const r = Math.min(5, d * 0.3);
+      const step = 2 * r + 1.5;
+      const n = Math.min(3, Math.floor((room + 1.5) / step));
+      const top = Math.min(22, space - 2);
+      if (r < 3.5 || n < 2 || top < 12) return null;
+      const out: Part[] = [];
+      for (let i = 0; i < n; i++) {
+        const cx = x + r + i * step;
+        const jh = top * (0.65 + 0.35 * rnd(seed * 5 + i)) - 1.8;
+        out.push(
+          cyl(cx, d / 2, r, r, z, jh, 'glass'),
+          fcyl(cx, d / 2, r - 0.5, z + 0.3, jh * (0.45 + 0.4 * rnd(seed * 9 + i)), PANTRY[Math.floor(rnd(seed * 11 + i) * PANTRY.length)]),
+          fcyl(cx, d / 2, r, z + jh, 1.8, 'oak'),
+        );
+      }
+      return { w: n * step - 1.5, parts: out };
+    },
+  },
+  // Olla de acero o de cobre, con tapa, pomo y asas.
+  {
+    put(x, room, z, space, d, seed) {
+      const r = Math.min(11, d * 0.42, (room - 5) / 2);
+      const ph = Math.min(14, space - 4.5);
+      if (r < 7 || ph < 8) return null;
+      const fin: Fin = rnd(seed) < 0.5 ? 'steel' : 'copper';
+      const cx = x + r + 2.5;
+      const cy = d / 2;
+      return {
+        w: 2 * r + 5,
+        parts: [
+          fcyl(cx, cy, r, z, ph, fin),
+          fcyl(cx, cy, r * 0.97, z + ph, 1, fin, 0.92),
+          fcyl(cx, cy, 1.4, z + ph + 1, 1.8, 'blackMetal'),
+          fbox(x, cy - 1.5, 2.7, 3, z + ph - 3.5, 1.4, 'blackMetal', 0.5),
+          fbox(cx + r - 0.2, cy - 1.5, 2.7, 3, z + ph - 3.5, 1.4, 'blackMetal', 0.5),
+        ],
+      };
+    },
+  },
+  // Tabla de cortar de pie contra la pared, con su asa arriba.
+  {
+    lean: true,
+    put(x, room, z, space, d) {
+      const bw = Math.min(26, room);
+      const bh = Math.min(42, space - 1);
+      if (bw < 16 || bh < 24 || d < 6) return null;
+      const body = bh - 7;
+      return { w: bw, parts: [fbox(x, 0.3, bw, 2, z, body, 'walnut', 1), fbox(x + bw / 2 - 4, 0.3, 8, 2, z + body - 0.5, 7.5, 'walnut', 1)] };
+    },
+  },
+  // Hierbas aromáticas en una maceta de barro.
+  {
+    put(x, room, z, space, d) {
+      const r = Math.min(6, d * 0.35, room / 2);
+      if (r < 4.5 || space < 2.7 * r + 1) return null;
+      const ph = r * 1.4;
+      const cx = x + r;
+      return {
+        w: 2 * r,
+        parts: [
+          fcyl(cx, d / 2, r / 1.15, z, ph, 'terracotta', 1.15),
+          fball(cx - r * 0.25, d / 2, r * 0.75, r * 0.75, z + ph - 1, r * 1.3, 'herb'),
+          fball(cx + r * 0.3, d / 2, r * 0.65, r * 0.65, z + ph - 1, r * 1.1, 'herb'),
+        ],
+      };
+    },
+  },
+  // Vasos de cristal.
+  {
+    put(x, room, z, space, d) {
+      const r = 3.4;
+      const step = 2 * r + 1;
+      const n = Math.min(3, Math.floor((room + 1) / step));
+      if (n < 2 || space < 12 || d < 8) return null;
+      return { w: n * step - 1, parts: Array.from({ length: n }, (_, i) => cyl(x + r + i * step, d / 2, r, r, z, 11, 'glass')) };
+    },
+  },
+];
+
+/** Una fila de menaje a lo largo de la balda, de y = 0 a d; `lean`, con lo que va apoyado en la pared. */
+function wareRow(x0: number, x1: number, z: number, space: number, d: number, seed: number, lean: boolean): Part[] {
+  const out: Part[] = [];
+  const kinds = lean ? WARE : WARE.filter((k) => !k.lean);
+  let x = x0 + 1 + rnd(seed) * 5;
+  let last = -1;
+  for (let i = 0; i < 30; i++) {
+    const start = Math.floor(rnd(seed * 13 + i * 7) * kinds.length);
+    let put: { w: number; parts: Part[] } | null = null;
+    for (let t = 0; t < kinds.length && !put; t++) {
+      const j = (start + t) % kinds.length;
+      if (j === last) continue;
+      put = kinds[j].put(x, x1 - x, z, space, d, seed * 31 + i);
+      if (put) last = j;
+    }
+    if (!put) break;
+    out.push(...put.parts);
+    x += put.w + 2 + rnd(seed * 3 + i) * 5;
+  }
+  return out;
+}
+
+/**
+ * Menaje de cocina en una balda de x0 a x1, apoyado en z, en un hueco de `space` cm de alto y d de
+ * fondo: platos de pie y apilados, cuencos, tazas, tarros de cristal, ollas, una tabla de cortar,
+ * hierbas aromáticas y vasos, sin repetir dos seguidos y con huecos entre ellos. En una balda honda (30
+ * cm o más), en dos filas: detrás, también lo que va apoyado en la pared; delante, lo demás.
+ */
+export function kitchenware(x0: number, x1: number, z: number, space: number, d: number, seed: number): Part[] {
+  if (d < 30) return wareRow(x0, x1, z, space, d, seed, true);
+  const half = d / 2;
+  return [...wareRow(x0, x1, z, space, half, seed, true), ...shift(wareRow(x0, x1, z, space, half, seed + 50, false), 0, half)];
 }
 
 // ---------------------------------------------------------------------------

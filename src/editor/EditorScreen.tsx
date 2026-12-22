@@ -1,11 +1,12 @@
 // Pantalla del editor de un proyecto.
 
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
-import type { OpeningKind, WallKind, FixtureKind } from '../model/types';
-import { DOOR_KINDS, OPENING_DEFAULTS, WALL_DEFAULTS, WINDOW_KINDS } from '../model/types';
+import type { OpeningKind, WallKind, FixtureKind, StructureKind, DownpipeUse } from '../model/types';
+import { DOWNPIPE_USES, STRUCTURES, type StructureDraft } from '../model/structure';
+import { DOOR_KINDS, OPENING_DEFAULTS, STRUCTURE_KINDS, WALL_DEFAULTS, WINDOW_KINDS } from '../model/types';
 import { useEditor, type Panel, type Tool, type ViewMode } from '../state/editor';
 import type { Repository } from '../storage/repository';
-import { IconAlert, IconBack, IconBudget, IconPrint, IconDoor, IconFit, IconHand, IconMeasure, IconPlug, IconRedo, IconSelect, IconSofa, IconUndo, IconWall, IconWindow } from '../ui/icons';
+import { IconAlert, IconBack, IconBudget, IconColumn, IconPrint, IconDoor, IconFit, IconHand, IconMeasure, IconPlug, IconRedo, IconSelect, IconSofa, IconUndo, IconWall, IconWindow } from '../ui/icons';
 import { FIXTURE_GROUPS, FIXTURE_ORDER, FIXTURES } from '../model/fixtures';
 import { BudgetDialog } from './BudgetDialog';
 
@@ -17,6 +18,7 @@ import { BackgroundPanel } from './BackgroundPanel';
 import { CalibrateDialog } from './CalibrateDialog';
 import { FurniturePanel } from './FurniturePanel';
 import { isTyping } from '../ui/keys';
+import { lockableOf, lockCount } from '../model/locks';
 import { Canvas } from './Canvas';
 import { PropertiesPanel } from './PropertiesPanel';
 import { SurfacesPanel } from './SurfacesPanel';
@@ -32,11 +34,12 @@ const TOOLS: { tool: Tool; label: string; key: string; icon: ReactNode }[] = [
   { tool: 'window', label: 'Ventana', key: 'N', icon: <IconWindow /> },
   { tool: 'furniture', label: 'Mueble', key: 'M', icon: <IconSofa /> },
   { tool: 'fixture', label: 'Instalación', key: 'I', icon: <IconPlug /> },
+  { tool: 'structure', label: 'Estructura', key: 'S', icon: <IconColumn /> },
   { tool: 'measure', label: 'Medir', key: 'R', icon: <IconMeasure /> },
   { tool: 'pan', label: 'Mano', key: 'H', icon: <IconHand /> },
 ];
 
-const KEY_TOOL: Record<string, Tool> = { v: 'select', t: 'wall', p: 'door', n: 'window', m: 'furniture', i: 'fixture', r: 'measure', h: 'pan' };
+const KEY_TOOL: Record<string, Tool> = { v: 'select', t: 'wall', p: 'door', n: 'window', m: 'furniture', i: 'fixture', s: 'structure', r: 'measure', h: 'pan' };
 
 /** Enciende la vista de obras respecto a la primera versión (el estado de partida), o la apaga. */
 function toggleObras() {
@@ -83,6 +86,10 @@ export function EditorScreen({ repo, dir, onBack }: { repo: Repository; dir: str
         else if (k === 's') setSaving(true);
         else if (k === 'p') s.setDialog('export');
         else if (k === 'd' && s.selection.furniture.length) s.duplicateSelection();
+        else if (k === 'g' && s.selection.furniture.length) {
+          if (e.shiftKey) s.ungroupSelection();
+          else s.groupSelection();
+        } else if (k === 'l' && e.shiftKey && lockCount(lockableOf(s.doc.plan, s.selection))) s.lockSelection();
         else return;
         e.preventDefault();
         return;
@@ -93,6 +100,7 @@ export function EditorScreen({ repo, dir, onBack }: { repo: Repository; dir: str
       else if (k === 'e') s.setShowRooms(!s.showRooms);
       else if (k === 'o') toggleObras();
       else if (k === 'a' && s.mode === '2d') s.setShowChecks(!s.showChecks);
+      else if ((e.key === '<' || e.key === '>') && s.mode === '2d') s.rotateView(e.key === '<' ? -90 : 90);
       else if (k === 'f') {
         if (s.mode === '3d') s.request3d('general');
         else s.fitView();
@@ -246,6 +254,57 @@ function Seg<T extends string>({ options, value, onChange, label }: { options: {
   );
 }
 
+/** Tipo de elemento de estructura y sus medidas. */
+function StructureOptions({ kind, draft, onKind, onDraft }: { kind: StructureKind; draft: StructureDraft; onKind: (k: StructureKind) => void; onDraft: (d: Partial<StructureDraft>) => void }) {
+  return (
+    <>
+      <label className="field-inline">
+        <span>Tipo</span>
+        <select aria-label="Tipo de elemento" value={kind} onChange={(e) => onKind(e.target.value as StructureKind)}>
+          {STRUCTURE_KINDS.map((k) => (
+            <option key={k} value={k}>
+              {STRUCTURES[k].label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {(kind === 'pilar' || kind === 'patinillo') && (
+        <>
+          <NumberField label="Ancho" unit="cm" min={5} max={300} value={draft.width} onCommit={(v) => onDraft({ width: v })} />
+          <NumberField label="Fondo" unit="cm" min={5} max={300} value={draft.depth} onCommit={(v) => onDraft({ depth: v })} />
+        </>
+      )}
+      {kind === 'pilar-redondo' && <NumberField label="Diámetro" unit="cm" min={5} max={200} value={draft.width} onCommit={(v) => onDraft({ width: v })} />}
+      {kind === 'viga' && (
+        <>
+          <NumberField label="Ancho" unit="cm" min={5} max={200} value={draft.depth} onCommit={(v) => onDraft({ depth: v })} />
+          <NumberField label="Canto" unit="cm" min={1} max={200} value={draft.drop} onCommit={(v) => onDraft({ drop: v })} />
+        </>
+      )}
+      {kind === 'bajante' && (
+        <>
+          <label className="field-inline">
+            <span>Uso</span>
+            <select aria-label="Uso de la bajante" value={draft.use} onChange={(e) => onDraft({ use: e.target.value as DownpipeUse })}>
+              {(Object.keys(DOWNPIPE_USES) as DownpipeUse[]).map((u) => (
+                <option key={u} value={u}>
+                  {DOWNPIPE_USES[u].label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <NumberField label="Ø" unit="cm" min={3} max={50} value={draft.width} onCommit={(v) => onDraft({ width: v })} />
+          <label className="check">
+            <input type="checkbox" checked={draft.boxed} onChange={(e) => onDraft({ boxed: e.target.checked })} />
+            <span>Forrada</span>
+          </label>
+          {draft.boxed && <NumberField label="Caja" unit="cm" min={draft.width} max={100} value={draft.box} onCommit={(v) => onDraft({ box: v })} />}
+        </>
+      )}
+    </>
+  );
+}
+
 function OptionsBar() {
   const tool = useEditor((s) => s.tool);
   const wallKind = useEditor((s) => s.wallKind);
@@ -255,6 +314,8 @@ function OptionsBar() {
   const openingWidth = useEditor((s) => s.openingWidth);
   const fixtureKind = useEditor((s) => s.fixtureKind);
   const fixtureHeight = useEditor((s) => s.fixtureHeight);
+  const structureKind = useEditor((s) => s.structureKind);
+  const structureDrafts = useEditor((s) => s.structureDrafts);
   const showDims = useEditor((s) => s.showDims);
   const showRooms = useEditor((s) => s.showRooms);
   const showFurniture = useEditor((s) => s.showFurniture);
@@ -323,6 +384,14 @@ function OptionsBar() {
               />
             )}
           </>
+        )}
+        {tool === 'structure' && (
+          <StructureOptions
+            kind={structureKind}
+            draft={structureDrafts[structureKind]}
+            onKind={(k) => set({ structureKind: k })}
+            onDraft={(d) => set({ structureDrafts: { ...structureDrafts, [structureKind]: { ...structureDrafts[structureKind], ...d } } })}
+          />
         )}
         {tool === 'furniture' && (
           <span className="muted small">
@@ -417,7 +486,7 @@ function Options3D() {
             type="button"
             onClick={() => st.request3d('walk')}
             aria-label="Paseo libre"
-            title="Paseo libre en primera persona: anda con W A S D o las flechas (o con el mando en una pantalla táctil) y mira arrastrando. Empieza en la estancia seleccionada o, si no hay, al entrar"
+            title="Paseo libre en primera persona: anda con W A S D o las flechas (con Ctrl, ← → van de lado y ↑ ↓ miran arriba o abajo; o con el mando en una pantalla táctil) y mira arrastrando. Empieza en la estancia seleccionada o, si no hay, al entrar"
           >
             Paseo
           </button>

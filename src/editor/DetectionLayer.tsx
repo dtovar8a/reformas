@@ -9,6 +9,10 @@ import { add, mul, norm, perp, sub } from '../model/geometry';
 import { emptyPlan } from '../model/plan';
 import type { Vec } from '../model/types';
 import { OpeningsLayer, polyPath, WallsLayer } from './Layers';
+import { StructureHighlight, StructureLayer } from './StructureLayer';
+import type { DetectedPillar } from '../import/detect/types';
+
+const pillarItem = (c: DetectedPillar) => ({ kind: c.round ? ('pilar-redondo' as const) : ('pilar' as const), x: c.x, y: c.y, rotation: c.rotation, width: c.width, depth: c.depth });
 
 function band(a: Vec, b: Vec, t: number, from = 0, to?: number): Vec[] {
   const u = norm(sub(b, a));
@@ -29,12 +33,19 @@ export const DetectionLayer = memo(function DetectionLayer({ det, excluded, hove
   const dash = { strokeWidth: 1.2 * px, strokeDasharray: `${5 * px} ${4 * px}` };
   const hw = hover ? walls.get(hover) : null;
   const ho = hover && !hw ? det.openings.find((o) => o.id === hover) : null;
+  const hp = hover && !hw && !ho ? det.pillars?.find((c) => c.id === hover) : null;
   return (
     <g pointerEvents="none" className="det">
       <g className="det-preview">
         <WallsLayer plan={preview} />
         <OpeningsLayer plan={preview} px={px} />
+        <StructureLayer plan={preview} px={px} />
       </g>
+      {(det.pillars ?? [])
+        .filter((c) => off.has(c.id))
+        .map((c) => (
+          <StructureHighlight key={c.id} e={pillarItem(c)} px={px} className="det-off" />
+        ))}
       {det.walls
         .filter((w) => off.has(w.id))
         .map((w) => (
@@ -47,6 +58,7 @@ export const DetectionLayer = memo(function DetectionLayer({ det, excluded, hove
         ))}
       {hw && <path d={polyPath(band(hw.a, hw.b, hw.thickness + 4 * px))} className="det-hover" style={{ strokeWidth: 2 * px }} />}
       {ho && walls.get(ho.wallId) && <path d={polyPath(openingBand(walls.get(ho.wallId)!, ho))} className="det-hover" style={{ strokeWidth: 2 * px }} />}
+      {hp && <StructureHighlight e={pillarItem(hp)} px={px} className="det-hover" />}
     </g>
   );
 });

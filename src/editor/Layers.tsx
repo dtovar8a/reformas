@@ -5,10 +5,13 @@ import { memo, useMemo } from 'react';
 import { add, cross, mul, norm, perp, sub } from '../model/geometry';
 import { metres, metres1, cm0, num2 } from '../model/format';
 import { openingRange, openingsOfWall, piecePolygon, planBounds, wallFrame, wallPieces, type Selection, type WallFrame } from '../model/plan';
+import { doorAngle, doorClosed } from '../model/doors';
 import type { Segment } from '../model/diff';
 import type { Room } from '../model/rooms';
 import type { BgImage, BgPlacement, Id, Opening, OpeningKind, Plan, Vec } from '../model/types';
 import { isSeparator } from '../model/types';
+import { readableDeg } from '../state/viewMath';
+import { useViewRotation } from './viewRotation';
 
 const f2 = (v: number) => (Math.round(v * 100) / 100).toString();
 const pt = (p: Vec) => `${f2(p.x)} ${f2(p.y)}`;
@@ -27,6 +30,9 @@ export function Defs({ px }: { px: number }) {
       </pattern>
       <pattern id="hatch" patternUnits="userSpaceOnUse" width="8" height="8" patternTransform="rotate(45)">
         <line x1="0" y1="0" x2="0" y2="8" className="hatch-line" style={{ strokeWidth: 2.2 }} />
+      </pattern>
+      <pattern id="hatch-ink" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)">
+        <line x1="0" y1="0" x2="0" y2="6" className="hatch-ink" style={{ strokeWidth: 1 }} />
       </pattern>
     </defs>
   );
@@ -155,6 +161,9 @@ export const RoomLabels = memo(function RoomLabels({
   /** Al imprimir, las estancias sin nombre llevan solo la superficie. */
   print?: boolean;
 }) {
+  const rot = useViewRotation();
+  // Derechas en pantalla aunque la vista esté girada.
+  const turn = rot ? ` rotate(${f2(-rot)})` : '';
   return (
     <g pointerEvents="none" className="room-labels">
       {rooms.map((r) => {
@@ -163,7 +172,7 @@ export const RoomLabels = memo(function RoomLabels({
         const small = Math.sqrt(r.axisArea * 10000) / px < 70 || (print && !r.name);
         const p = r.labelAt;
         return (
-          <g key={r.key} transform={`translate(${f2(p.x)} ${f2(p.y)}) scale(${f2(px)})`}>
+          <g key={r.key} transform={`translate(${f2(p.x)} ${f2(p.y)})${turn} scale(${f2(px)})`}>
             {!small && (
               <text y={-3} className={`room-name ${r.name ? '' : 'room-unnamed'}`}>
                 {r.name || 'Sin nombre'}
@@ -172,6 +181,11 @@ export const RoomLabels = memo(function RoomLabels({
             <text y={small ? 4 : 11} className="room-area">
               {num2(Math.round(r.area * 100) / 100)} m²
             </text>
+            {!small && r.finish?.ceiling && (
+              <text y={23} className="room-ceiling">
+                falso techo a {(Math.round(r.finish.ceiling) / 100).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m
+              </text>
+            )}
           </g>
         );
       })}
@@ -179,7 +193,7 @@ export const RoomLabels = memo(function RoomLabels({
         const t = plan.rooms[id];
         if (!t) return null;
         return (
-          <g key={id} transform={`translate(${f2(t.x)} ${f2(t.y)}) scale(${f2(px)})`}>
+          <g key={id} transform={`translate(${f2(t.x)} ${f2(t.y)})${turn} scale(${f2(px)})`}>
             <text y={4} className="room-name room-orphan">
               {t.name || 'Sin nombre'} ?
             </text>
@@ -229,11 +243,13 @@ interface SymbolProps {
   side: 1 | -1;
   entry?: boolean;
   exterior?: boolean;
+  /** Abierta (sin poner), entreabierta o cerrada: la hoja se dibuja así; el arco, siempre entero. */
+  position?: Opening['position'];
   px: number;
   className?: string;
 }
 
-export function OpeningSymbol({ f, kind, offset, width, thickness, hinge, side, entry, exterior, px, className }: SymbolProps) {
+export function OpeningSymbol({ f, kind, offset, width, thickness, hinge, side, entry, exterior, position, px, className }: SymbolProps) {
   const s = offset - width / 2;
   const e = offset + width / 2;
   const ps = add(f.a, mul(f.u, s));
@@ -244,6 +260,13 @@ export function OpeningSymbol({ f, kind, offset, width, thickness, hinge, side, 
   const otherP = hinge === 'a' ? pe : ps;
   const jamb = (p: Vec) => <line x1={p.x + f.n.x * h} y1={p.y + f.n.y * h} x2={p.x - f.n.x * h} y2={p.y - f.n.y * h} className="op-jamb" />;
   const cls = `op ${entry ? 'op-entry' : ''} ${className ?? ''}`;
+  const o = { position } as Opening;
+  // Hoja abatible desde la jamba p hacia `along`, girada como esté (90° abierta, 0° cerrada).
+  const t = (doorAngle(o) * Math.PI) / 180;
+  const leafTip = (p: Vec, along: Vec, len: number) => add(p, mul(add(mul(along, Math.cos(t)), mul(nSide, Math.sin(t))), len));
+  // Correderas: cuánto se ha corrido la hoja desde la jamba de las bisagras hacia su lado.
+  const toOther = hinge === 'a' ? f.u : mul(f.u, -1);
+  const slid = mul(toOther, -(1 - doorClosed(o)) * width);
 
   if (kind === 'ventana' || kind === 'balconera') {
     const box = piecePolygon(f, s, e, thickness);
@@ -262,12 +285,13 @@ export function OpeningSymbol({ f, kind, offset, width, thickness, hinge, side, 
 
   if (kind === 'abatible') {
     const tip = add(hingeP, mul(nSide, width));
+    const leaf = leafTip(hingeP, toOther, width);
     const sweep = cross(sub(tip, hingeP), sub(otherP, hingeP)) > 0 ? 1 : 0;
     return (
       <g className={cls}>
         {jamb(ps)}
         {jamb(pe)}
-        <line x1={hingeP.x} y1={hingeP.y} x2={tip.x} y2={tip.y} className="op-leaf" />
+        <line x1={hingeP.x} y1={hingeP.y} x2={leaf.x} y2={leaf.y} className="op-leaf" />
         <path d={`M${pt(tip)}A${f2(width)} ${f2(width)} 0 0 ${sweep} ${pt(otherP)}`} className="op-arc" />
       </g>
     );
@@ -280,10 +304,11 @@ export function OpeningSymbol({ f, kind, offset, width, thickness, hinge, side, 
     const mid = add(f.a, mul(f.u, offset));
     const leaf = (p: Vec) => {
       const tip = add(p, mul(nSide, half));
+      const at = leafTip(p, p === ps ? f.u : mul(f.u, -1), half);
       const sweep = cross(sub(tip, p), sub(mid, p)) > 0 ? 1 : 0;
       return (
         <>
-          <line x1={p.x} y1={p.y} x2={tip.x} y2={tip.y} className="op-leaf" />
+          <line x1={p.x} y1={p.y} x2={at.x} y2={at.y} className="op-leaf" />
           <path d={`M${pt(tip)}A${f2(half)} ${f2(half)} 0 0 ${sweep} ${pt(mid)}`} className="op-arc" />
         </>
       );
@@ -300,9 +325,11 @@ export function OpeningSymbol({ f, kind, offset, width, thickness, hinge, side, 
   }
 
   if (kind === 'corredera') {
-    // Hoja por fuera del muro, en el lado de apertura.
+    // Hoja por fuera del muro, en el lado de apertura: recogida junto al hueco, tapándolo o a medias.
     const off = h + 3;
-    const leaf = [add(ps, mul(nSide, off)), add(pe, mul(nSide, off)), add(pe, mul(nSide, off + 4)), add(ps, mul(nSide, off + 4))];
+    const a = add(ps, slid);
+    const b = add(pe, slid);
+    const leaf = [add(a, mul(nSide, off)), add(b, mul(nSide, off)), add(b, mul(nSide, off + 4)), add(a, mul(nSide, off + 4))];
     return (
       <g className={cls}>
         {jamb(ps)}
@@ -316,7 +343,9 @@ export function OpeningSymbol({ f, kind, offset, width, thickness, hinge, side, 
     // Hoja dentro del muro y, discontinuo, el hueco del tabique donde se esconde.
     const dir = hinge === 'a' ? mul(f.u, -1) : f.u;
     const pocketEnd = add(hingeP, mul(dir, width));
-    const leaf = [add(ps, mul(f.n, 2)), add(pe, mul(f.n, 2)), add(pe, mul(f.n, -2)), add(ps, mul(f.n, -2))];
+    const a = add(ps, slid);
+    const b = add(pe, slid);
+    const leaf = [add(a, mul(f.n, 2)), add(b, mul(f.n, 2)), add(b, mul(f.n, -2)), add(a, mul(f.n, -2))];
     const pocket = [add(hingeP, mul(f.n, h * 0.55)), add(pocketEnd, mul(f.n, h * 0.55)), add(pocketEnd, mul(f.n, -h * 0.55)), add(hingeP, mul(f.n, -h * 0.55))];
     return (
       <g className={cls}>
@@ -373,6 +402,7 @@ interface DimProps {
 
 /** Cota con líneas de referencia y texto centrado, siempre legible. */
 export function Dim({ a, b, offset, text, px, className }: DimProps) {
+  const rot = useViewRotation();
   const d = sub(b, a);
   const l = Math.hypot(d.x, d.y);
   if (l < 1e-6) return null;
@@ -381,8 +411,7 @@ export function Dim({ a, b, offset, text, px, className }: DimProps) {
   const a2 = add(a, mul(n, offset));
   const b2 = add(b, mul(n, offset));
   const mid = { x: (a2.x + b2.x) / 2, y: (a2.y + b2.y) / 2 };
-  let ang = (Math.atan2(u.y, u.x) * 180) / Math.PI;
-  if (ang > 90.01 || ang < -89.99) ang += 180;
+  const ang = readableDeg((Math.atan2(u.y, u.x) * 180) / Math.PI, rot);
   const tick = 4 * px;
   const tk = (p: Vec) => {
     const t1 = add(p, mul({ x: u.x + n.x, y: u.y + n.y }, tick));
@@ -413,6 +442,7 @@ export function Dim({ a, b, offset, text, px, className }: DimProps) {
 
 /** Etiqueta de longitud junto a cada muro y medidas totales. */
 export const AllDimsLayer = memo(function AllDimsLayer({ plan, px, skip }: { plan: Plan; px: number; skip?: Id | null }) {
+  const rot = useViewRotation();
   const b = planBounds(plan);
   return (
     <g pointerEvents="none">
@@ -421,8 +451,7 @@ export const AllDimsLayer = memo(function AllDimsLayer({ plan, px, skip }: { pla
         if (w.id === skip || isSeparator(w) || f.length * (1 / px) < 28) return null;
         const mid = add(f.a, mul(f.u, f.length / 2));
         const p = add(mid, mul(f.n, w.thickness / 2 + 9 * px));
-        let ang = (Math.atan2(f.u.y, f.u.x) * 180) / Math.PI;
-        if (ang > 90.01 || ang < -89.99) ang += 180;
+        const ang = readableDeg((Math.atan2(f.u.y, f.u.x) * 180) / Math.PI, rot);
         return (
           <text
             key={w.id}

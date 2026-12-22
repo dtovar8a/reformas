@@ -46,9 +46,22 @@ export interface DetectedOpening {
   side: 1 | -1;
 }
 
+/** Pilar encontrado en una capa de pilares: centro, medidas y giro (los redondos, con su diámetro). */
+export interface DetectedPillar {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  depth: number;
+  rotation: number;
+  round: boolean;
+}
+
 export interface Detection {
   walls: DetectedWall[];
   openings: DetectedOpening[];
+  /** Pilares de las capas de pilares (solo con las líneas de un DXF). */
+  pillars?: DetectedPillar[];
 }
 
 /** Medidas de los huecos que se buscan, en cm. */

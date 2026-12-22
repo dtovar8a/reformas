@@ -24,6 +24,7 @@ export function DetectPanel() {
   const ops = d.result.openings.filter((o) => !off.has(o.id) && keptWalls.has(o.wallId));
   const doors = ops.filter((o) => DOOR_KINDS.includes(o.kind)).length;
   const windows = ops.filter((o) => isWindowKind(o.kind)).length;
+  const pillars = (d.result.pillars ?? []).filter((c) => !off.has(c.id)).length;
   const removed = d.excluded.length;
 
   const run = async (opts: Parameters<ReturnType<typeof st>['detect']>[0]) => {
@@ -40,6 +41,7 @@ export function DetectPanel() {
       <h3 className="panel-title">Detección automática</h3>
       <p className="det-summary">
         <strong>{plural(walls.length, 'muro', 'muros')}</strong> · {plural(doors, 'puerta o paso', 'puertas y pasos')} · {plural(windows, 'ventana', 'ventanas')}
+        {pillars > 0 && ` · ${plural(pillars, 'pilar', 'pilares')}`}
         {removed > 0 && <span className="muted"> · {plural(removed, 'quitado', 'quitados')}</span>}
       </p>
       <p className="muted small">

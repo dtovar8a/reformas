@@ -1,7 +1,7 @@
 // Lienzo del plano: dibuja las capas y traduce el ratón y el teclado en operaciones del editor.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { add, dist, dot, len, mul, norm, projectOnSegment, sub } from '../model/geometry';
+import { add, dist, dot, len, mul, norm, projectOnSegment, rotate, sub } from '../model/geometry';
 import { cm0, metres } from '../model/format';
 import {
   addOpening,
@@ -14,6 +14,7 @@ import {
   moveWall,
   nearestNode,
   nearestWall,
+  nodeFreedom,
   nodePos,
   openingAt,
   openingCenter,
@@ -21,22 +22,27 @@ import {
   updateOpening,
   upsertRoomTag,
   wallFrame,
+  wallPieces,
   wallsAtNode,
   type Target,
 } from '../model/plan';
 import { newId } from '../model/ids';
-import { addFurniture, furnitureAt, moveFurniture, normDeg, rotateFurniture } from '../model/furniture';
-import { FurnitureHighlight, FurnitureLayer, FurnitureSymbol, rotateHandle } from './FurnitureLayer';
-import { catalogItem, restHeight, snapPlaced } from '../furniture/catalog';
+import { addFurniture, furnitureAt, moveFurniture, normDeg, rotateFurniture, snapFurniture } from '../model/furniture';
+import { expandGroups, groupFrame, placeGroup, rotateGroup, selectedGroup } from '../model/groups';
+import { FurnitureHighlight, FurnitureLayer, FurnitureSymbol, GroupHighlight, groupHandle, rotateHandle } from './FurnitureLayer';
+import { catalogItem, freeElevation, snapPlaced } from '../furniture/catalog';
+import { snapFigure } from '../furniture/figures';
+import { isFigureType } from '../model/figures';
 import { isTyping } from '../ui/keys';
 import { DetectionLayer } from './DetectionLayer';
 import { detectedAt } from '../import/detect/apply';
 import { detectRooms, opensToOutside, roomAt, type Room } from '../model/rooms';
 import { diffWallsCached } from '../model/diff';
-import type { Furniture, Id, OpeningKind, Vec } from '../model/types';
+import type { Furniture, Id, OpeningKind, Structure, Vec } from '../model/types';
 import { isSeparator, WALL_HEIGHT } from '../model/types';
 import { useEditor } from '../state/editor';
-import { screenToWorld, type View } from '../state/viewMath';
+import { rotLabel, screenDeltaToWorld, screenToWorld, visibleBounds, worldToScreen, type View } from '../state/viewMath';
+import { IconNorth, IconRotateLeft, IconRotateRight } from '../ui/icons';
 import {
   AddedLayer,
   AllDimsLayer,
@@ -60,12 +66,16 @@ import {
   polyPath,
 } from './Layers';
 import { ObrasLegend } from './ObrasLegend';
+import { nodeDragBlock, wallDragBlock } from '../model/locks';
 import { snapPoint, type Guide, type SnapResult } from './snap';
 import { ScaleBar } from './ScaleBar';
 import { ChecksCard, ChecksLayer, useIssues } from './Checks';
 import { FixtureHighlight, FixturesLayer, FixtureSymbol } from './FixturesLayer';
 import { addFixture, FIXTURES, fixtureAt, snapFixture } from '../model/fixtures';
 import { AreaBadge } from './AreaBadge';
+import { BeamPreview, LockBadge, StructureHighlight, StructureLayer, StructureLock, StructureSymbol } from './StructureLayer';
+import { uprightAt, useViewRotation, ViewRotation } from './viewRotation';
+import { addStructure, beamBetween, fromDraft, LOCKED_NOTICE, onFloor, snapStructure, structureAt, unlockedIds } from '../model/structure';
 
 type Hover =
   | { kind: 'wall' | 'opening' | 'node'; id: Id }
@@ -74,12 +84,16 @@ type Hover =
   | { kind: 'room'; room: Room }
   | { kind: 'furniture'; id: Id }
   | { kind: 'fixture'; id: Id }
+  | { kind: 'structure'; id: Id }
   /** Tirador de giro del mueble seleccionado. */
   | { kind: 'rotate'; id: Id }
+  /** Tirador de giro del grupo seleccionado. */
+  | { kind: 'rotate-group'; id: Id }
   | null;
 
 /** Vista previa del mueble que se va a colocar. */
-type Ghost = Pick<Furniture, 'x' | 'y' | 'rotation'> & { mirror?: boolean; elevation?: number };
+/** Los habitantes cambian también de medidas y de aspecto al sentarse o tumbarse. */
+type Ghost = Pick<Furniture, 'x' | 'y' | 'rotation'> & Partial<Pick<Furniture, 'mirror' | 'elevation' | 'width' | 'depth' | 'height' | 'figure'>>;
 
 /** Pide al panel de propiedades que ponga el foco en el nombre de la estancia. */
 export const FOCUS_ROOM_NAME = 'reformas:nombre-estancia';
@@ -95,7 +109,11 @@ type Interaction =
   | { kind: 'label'; tagId: Id; grab: Vec; startClient: Vec; started: boolean }
   | { kind: 'furniture'; id: Id; start: Vec; origins: Record<Id, Vec>; startClient: Vec; started: boolean }
   | { kind: 'rotate'; id: Id; startClient: Vec; started: boolean }
+  | { kind: 'rotate-group'; id: Id; startClient: Vec; started: boolean }
   | { kind: 'fixture'; id: Id; start: Vec; origin: Vec; startClient: Vec; started: boolean }
+  | { kind: 'structure'; id: Id; start: Vec; origins: Record<Id, Vec>; startClient: Vec; started: boolean }
+  /** Se intenta arrastrar algo bloqueado: no se mueve; al arrastrar, avisa una vez. */
+  | { kind: 'locked'; startClient: Vec; warned: boolean; notice: string }
   | { kind: 'click'; startClient: Vec };
 
 interface Chain {
@@ -125,6 +143,8 @@ const HINTS: Record<string, string> = {
   window: 'Clic sobre un muro para poner la ventana',
   furniture: 'Elige un mueble en el catálogo y haz clic para colocarlo · se pega a las paredes · G lo gira · Mayús: sin imán · Esc termina',
   fixture: 'Elige el tipo arriba y haz clic: los de pared se pegan a la cara del muro más cercano, del lado del cursor · los de techo y suelo van donde hagas clic',
+  structure:
+    'Elige el tipo arriba · pilares, bajantes y patinillos: clic para ponerlos (se pegan a la cara del muro y a los rincones; los pilares, también a los cruces) · vigas: clic en un extremo y en el otro · G gira · Mayús: sin imán',
   measure: 'Clic en dos puntos para medir · Esc borra la medida',
   pan: 'Arrastra para desplazar el plano · rueda para acercar o alejar',
   calibrate: 'Clic en los dos extremos de una medida que conozcas · Mayús: sin imán',
@@ -184,6 +204,18 @@ export function Canvas() {
   const [marquee, setMarquee] = useState<{ a: Vec; b: Vec } | null>(null);
   const [ghost, setGhost] = useState<Ghost | null>(null);
   const [fixtureGhost, setFixtureGhost] = useState<Ghost | null>(null);
+  const [structGhost, setStructGhost] = useState<Ghost | null>(null);
+  /** Primer extremo de la viga que se está dibujando. */
+  const [beamStart, setBeamStartState] = useState<Vec | null>(null);
+  const beamRef = useRef<Vec | null>(null);
+  const setBeamStart = (p: Vec | null) => {
+    beamRef.current = p;
+    setBeamStartState(p);
+  };
+  /** Giro elegido con G para el pilar o el patinillo que se va a poner (si no lo decide un muro). */
+  const structRot = useRef(0);
+  const structureKind = useEditor((s) => s.structureKind);
+  const structureDrafts = useEditor((s) => s.structureDrafts);
   const showChecks = useEditor((s) => s.showChecks);
   const checkRules = useEditor((s) => s.checkRules);
   /** Giro elegido con G para el mueble que se va a colocar (cuando no lo decide una pared). */
@@ -222,7 +254,14 @@ export function Canvas() {
     setGuides([]);
     setGhost(null);
     setFixtureGhost(null);
+    setStructGhost(null);
+    setBeamStart(null);
   }, [tool]);
+
+  useEffect(() => {
+    setStructGhost(null);
+    setBeamStart(null);
+  }, [structureKind]);
 
   useEffect(() => {
     ghostRot.current = 0;
@@ -266,6 +305,15 @@ export function Canvas() {
     return snapFixture(s.doc.plan, s.fixtureKind, world, fixtureTol());
   };
 
+  /** Pilar, bajante o patinillo que se va a poner: con imán a muros, rincones y (los pilares) nudos. */
+  const computeStructGhost = (world: Vec, shift: boolean): Ghost => {
+    const s = useEditor.getState();
+    const e = fromDraft(s.structureKind, s.structureDrafts[s.structureKind]);
+    if (shift) return { x: Math.round(world.x), y: Math.round(world.y), rotation: structRot.current };
+    const sn = snapStructure(s.doc.plan, e, world, fixtureTol(), structRot.current);
+    return { x: sn.x, y: sn.y, rotation: sn.rotation };
+  };
+
   /** Imán de muebles: a unos 12 px, sin pasar de 30 cm. */
   const furnitureTol = () => Math.min(30, 12 / useEditor.getState().view.zoom);
 
@@ -274,11 +322,13 @@ export function Canvas() {
     const t = s.placing;
     if (!t) return null;
     const cand = { type: t.type, x: world.x, y: world.y, rotation: ghostRot.current, width: t.width, depth: t.depth, height: t.height, elevation: t.elevation };
-    // Los complementos pequeños se posan encima del mueble que tengan debajo, también sin imán.
-    const rests = !!catalogItem(t.type).rests;
+    // Los habitantes, sin imán a las paredes: se sientan o se tumban donde se suelten.
+    if (isFigureType(t.type)) return snapFigure(s.doc.plan, { ...cand, figure: t.figure }, world, { free: shift });
+    // Los complementos pequeños se posan encima del mueble que tengan debajo, también sin imán; lo del
+    // techo, pegado al techo.
     if (shift) {
       const p = { x: Math.round(world.x), y: Math.round(world.y) };
-      return { ...p, rotation: ghostRot.current, ...(rests ? { elevation: restHeight(s.doc.plan, p) } : {}) };
+      return { ...p, rotation: ghostRot.current, elevation: freeElevation(s.doc.plan, t, p) };
     }
     const sn = snapPlaced(s.doc.plan, cand, { tol: furnitureTol() * 2, backToWall: true });
     // Un mueble de rincón se refleja solo para que su brazo vaya por la pared de la esquina.
@@ -293,22 +343,40 @@ export function Canvas() {
       const f = s.doc.plan.furniture[s.selection.furniture[0]];
       if (f && dist(world, rotateHandle(f, 1 / s.view.zoom).handle) < tol * 1.3) return { kind: 'rotate', id: f.id };
     }
+    if (s.showFurniture && s.selection.furniture.length > 1) {
+      const g = selectedGroup(s.doc.plan, s.selection.furniture);
+      const fr = g && groupFrame(s.doc.plan, g.id);
+      if (g && fr && dist(world, groupHandle(fr, 1 / s.view.zoom).handle) < tol * 1.3) return { kind: 'rotate-group', id: g.id };
+    }
     const fx = fixtureAt(s.doc.plan, world, tol / 2);
     if (fx) return { kind: 'fixture', id: fx.id };
     const o = openingAt(s.doc.plan, world, tol);
     if (o) return { kind: 'opening', id: o.id };
     const n = nearestNode(s.doc.plan, world, tol);
     if (n) return { kind: 'node', id: n.id };
+    // Los pilares suelen estar metidos en los muros: van antes que ellos (salvo en el nudo).
+    const se = structureAt(s.doc.plan, world, tol / 2, false);
+    if (se) return { kind: 'structure', id: se.id };
     const w = nearestWall(s.doc.plan, world, tol);
     if (w) return { kind: 'wall', id: w.wall.id };
+    // Las vigas cruzan por encima de todo: van después de los muros y antes que los muebles. Las
+    // bloqueadas dejan coger lo que hay debajo, y se cogen si no hay nada.
+    const beam = structureAt(s.doc.plan, world, tol / 2, true, (e) => !e.locked);
+    if (beam) return { kind: 'structure', id: beam.id };
     if (s.showFurniture) {
       const m = furnitureAt(s.doc.plan, world, tol / 2);
       if (m) return { kind: 'furniture', id: m.id };
     }
+    const lockedBeam = structureAt(s.doc.plan, world, tol / 2, true, (e) => !!e.locked && !onFloor(e));
+    if (lockedBeam) return { kind: 'structure', id: lockedBeam.id };
     if (!rooms || !s.showRooms) return null;
     // Etiquetas de las estancias y, por debajo de todo, la propia estancia.
     const px = 1 / s.view.zoom;
-    const near = (p: Vec) => Math.abs(p.x - world.x) < LABEL_HALF.w * px && Math.abs(p.y - world.y) < LABEL_HALF.h * px;
+    // La etiqueta se lee derecha en pantalla: su caja se mide en pantalla aunque la vista esté girada.
+    const near = (p: Vec) => {
+      const d = rotate(sub(world, p), s.view.rot);
+      return Math.abs(d.x) < LABEL_HALF.w * px && Math.abs(d.y) < LABEL_HALF.h * px;
+    };
     const { rooms: list, orphanTags } = detectRooms(s.doc.plan);
     for (const r of list) if (near(r.labelAt)) return { kind: 'label', room: r, tagId: r.tagId, at: r.labelAt };
     for (const id of orphanTags) {
@@ -401,6 +469,37 @@ export function Canvas() {
         if (id) useEditor.setState({ selection: { ...emptySelection(), fixtures: [id] } });
         break;
       }
+      case 'structure': {
+        const kind = s.structureKind;
+        const draft = s.structureDrafts[kind];
+        let id: Id | null = null;
+        if (kind === 'viga') {
+          // Dos clics: un extremo y el otro.
+          const a = beamRef.current;
+          const sn = doSnap(world, a, shift);
+          if (!a) {
+            setBeamStart(sn.point);
+            break;
+          }
+          if (dist(a, sn.point) < 1) break;
+          const b = beamBetween(a, sn.point);
+          s.commitPlan((p) => {
+            const [np, nid] = addStructure(p, { ...fromDraft(kind, draft), ...b });
+            id = nid;
+            return np;
+          });
+          setBeamStart(null);
+        } else {
+          const g = computeStructGhost(world, shift);
+          s.commitPlan((p) => {
+            const [np, nid] = addStructure(p, { ...fromDraft(kind, draft), x: g.x, y: g.y, rotation: g.rotation });
+            id = nid;
+            return np;
+          });
+        }
+        if (id) useEditor.setState({ selection: { ...emptySelection(), structure: [id] } });
+        break;
+      }
       case 'furniture': {
         const t = s.placing;
         const g = computeGhost(world, shift);
@@ -472,6 +571,10 @@ export function Canvas() {
           inter.current = { kind: 'rotate', id: hit.id, startClient: l, started: false };
           return;
         }
+        if (hit.kind === 'rotate-group') {
+          inter.current = { kind: 'rotate-group', id: hit.id, startClient: l, started: false };
+          return;
+        }
         if (hit.kind === 'fixture') {
           if (e.shiftKey) {
             s.select({ ...sel, fixtures: toggle(sel.fixtures, hit.id) });
@@ -482,13 +585,40 @@ export function Canvas() {
           inter.current = { kind: 'fixture', id: hit.id, start: world, origin: { x: f.x, y: f.y }, startClient: l, started: false };
           return;
         }
+        if (hit.kind === 'structure') {
+          let ids = sel.structure;
+          if (e.shiftKey) {
+            ids = toggle(sel.structure, hit.id);
+            s.select({ ...sel, structure: ids });
+          } else if (!sel.structure.includes(hit.id)) {
+            ids = [hit.id];
+            s.select({ structure: ids });
+          }
+          if (!ids.includes(hit.id)) return;
+          // Lo bloqueado se queda donde está; si no queda nada que mover, avisa al arrastrar.
+          const movable = unlockedIds(s.doc.plan, ids);
+          if (!movable.length) {
+            inter.current = { kind: 'locked', startClient: l, warned: false, notice: LOCKED_NOTICE };
+            return;
+          }
+          const origins: Record<Id, Vec> = {};
+          for (const id of movable) {
+            const m = s.doc.plan.structure[id];
+            origins[id] = { x: m.x, y: m.y };
+          }
+          inter.current = { kind: 'structure', id: movable.includes(hit.id) ? hit.id : movable[0], start: world, origins, startClient: l, started: false };
+          return;
+        }
         if (hit.kind === 'furniture') {
+          // Un clic coge el grupo entero; Ctrl+clic (o doble clic) solo ese elemento.
+          const deep = e.ctrlKey || e.metaKey;
+          const unit = deep ? [hit.id] : expandGroups(s.doc.plan, [hit.id]);
           let ids = sel.furniture;
           if (e.shiftKey) {
-            ids = toggle(sel.furniture, hit.id);
+            ids = unit.every((id) => sel.furniture.includes(id)) ? sel.furniture.filter((id) => !unit.includes(id)) : [...new Set([...sel.furniture, ...unit])];
             s.select({ ...sel, furniture: ids });
-          } else if (!sel.furniture.includes(hit.id)) {
-            ids = [hit.id];
+          } else if (!sel.furniture.includes(hit.id) || (deep && sel.furniture.length > 1)) {
+            ids = unit;
             s.select({ furniture: ids });
           }
           if (!ids.includes(hit.id)) return;
@@ -509,16 +639,29 @@ export function Canvas() {
           if (e.shiftKey) s.select({ ...sel, openings: toggle(sel.openings, hit.id) });
           else if (!sel.openings.includes(hit.id)) s.select({ openings: [hit.id] });
           const o = s.doc.plan.openings[hit.id];
+          // La ventana bloqueada no se desliza por el muro.
+          if (o.locked) {
+            inter.current = { kind: 'locked', startClient: l, warned: false, notice: LOCKED_NOTICE };
+            return;
+          }
           const f = wallFrame(s.doc.plan, s.doc.plan.walls[o.wallId]);
           const at = dot(sub(world, f.a), f.u);
           inter.current = { kind: 'opening', id: hit.id, grab: at - o.offset, startClient: l, started: false };
         } else if (hit.kind === 'node') {
           if (e.shiftKey) s.select({ ...sel, nodes: toggle(sel.nodes, hit.id) });
           else s.select({ nodes: [hit.id] });
-          inter.current = { kind: 'node', id: hit.id, startClient: l, started: false, snap: null };
+          // El nudo de un muro bloqueado no se mueve (o solo se desliza por el muro: moveNodes).
+          const block = nodeDragBlock(s.doc.plan, hit.id);
+          inter.current = block ? { kind: 'locked', startClient: l, warned: false, notice: block } : { kind: 'node', id: hit.id, startClient: l, started: false, snap: null };
         } else {
           if (e.shiftKey) s.select({ ...sel, walls: toggle(sel.walls, hit.id) });
           else if (!sel.walls.includes(hit.id) || sel.walls.length > 1 || sel.openings.length || sel.nodes.length) s.select({ walls: [hit.id] });
+          // El muro bloqueado (o con una ventana bloqueada, o unido a la punta de uno bloqueado) no se arrastra.
+          const block = wallDragBlock(s.doc.plan, hit.id);
+          if (block) {
+            inter.current = { kind: 'locked', startClient: l, warned: false, notice: block };
+            return;
+          }
           const f = wallFrame(s.doc.plan, s.doc.plan.walls[hit.id]);
           inter.current = { kind: 'wall', id: hit.id, start: world, n: f.n, startClient: l, started: false };
         }
@@ -544,9 +687,8 @@ export function Canvas() {
 
     switch (it.kind) {
       case 'pan': {
-        const dx = (l.x - it.startClient.x) / it.view.zoom;
-        const dy = (l.y - it.startClient.y) / it.view.zoom;
-        s.setView({ ...it.view, x: it.view.x - dx, y: it.view.y - dy });
+        const d = screenDeltaToWorld(sub(l, it.startClient), it.view);
+        s.setView({ ...it.view, x: it.view.x - d.x, y: it.view.y - d.y });
         return;
       }
       case 'wall': {
@@ -639,6 +781,37 @@ export function Canvas() {
         s.livePlan((q) => ({ ...q, fixtures: { ...q.fixtures, [f.id]: { ...f, x: g.x, y: g.y, rotation: g.rotation } } }));
         return;
       }
+      case 'locked':
+        if (!it.warned && moved(it.startClient)) {
+          it.warned = true;
+          s.flashNotice(it.notice);
+        }
+        return;
+      case 'structure': {
+        if (!it.started) {
+          if (!moved(it.startClient)) return;
+          it.started = true;
+          s.beginGesture();
+        }
+        const base = useEditor.getState().gestureBase!.plan;
+        const d = sub(world, it.start);
+        const ids = Object.keys(it.origins);
+        const one = ids.length === 1 ? base.structure[ids[0]] : null;
+        if (one && onFloor(one) && !e.shiftKey) {
+          // Uno solo: con imán a muros, rincones y nudos, como al ponerlo.
+          const o = it.origins[one.id];
+          const sn = snapStructure(base, one, { x: o.x + d.x, y: o.y + d.y }, fixtureTol(), one.rotation);
+          s.livePlan((p) => ({ ...p, structure: { ...p.structure, [one.id]: { ...one, x: sn.x, y: sn.y, rotation: sn.rotation } } }));
+        } else {
+          const step = { x: Math.round(d.x), y: Math.round(d.y) };
+          s.livePlan((p) => {
+            const structure = { ...p.structure };
+            for (const id of ids) if (structure[id]) structure[id] = { ...structure[id], x: it.origins[id].x + step.x, y: it.origins[id].y + step.y };
+            return { ...p, structure };
+          });
+        }
+        return;
+      }
       case 'furniture': {
         if (!it.started) {
           if (!moved(it.startClient)) return;
@@ -648,7 +821,13 @@ export function Canvas() {
         const base = useEditor.getState().gestureBase!.plan;
         const d = sub(world, it.start);
         const ids = Object.keys(it.origins);
-        if (ids.length === 1 && base.furniture[it.id]) {
+        if (ids.length === 1 && base.furniture[it.id] && isFigureType(base.furniture[it.id].type)) {
+          // Un habitante: se sienta o se tumba en el mueble sobre el que se suelta.
+          const f = base.furniture[it.id];
+          const o = it.origins[it.id];
+          const sn = snapFigure(base, f, { x: o.x + d.x, y: o.y + d.y }, { free: e.shiftKey });
+          s.livePlan((p) => ({ ...p, furniture: { ...p.furniture, [f.id]: { ...f, ...sn } } }));
+        } else if (ids.length === 1 && base.furniture[it.id]) {
           // Uno solo: con imán a las paredes y a los muebles vecinos.
           const f = base.furniture[it.id];
           const o = it.origins[it.id];
@@ -656,13 +835,38 @@ export function Canvas() {
           let sn: { x: number; y: number; rotation: number; elevation: number; corner?: 'left' | 'right' };
           if (e.shiftKey) {
             const p = { x: Math.round(cand.x), y: Math.round(cand.y) };
-            sn = { ...p, rotation: f.rotation, elevation: catalogItem(f.type).rests ? restHeight(base, p, f.id) : f.elevation };
+            sn = { ...p, rotation: f.rotation, elevation: freeElevation(base, f, p) };
           } else sn = snapPlaced(base, cand, { tol: furnitureTol() });
           const mirror = sn.corner && catalogItem(f.type).corner ? sn.corner === 'right' : f.mirror;
           s.livePlan((p) => ({ ...p, furniture: { ...p.furniture, [f.id]: { ...f, x: sn.x, y: sn.y, rotation: sn.rotation, mirror, elevation: sn.elevation } } }));
         } else {
-          s.livePlan((p) => moveFurniture(p, it.origins, { x: Math.round(d.x), y: Math.round(d.y) }));
+          const g = e.shiftKey ? null : selectedGroup(base, ids);
+          const fr = g && groupFrame(base, g.id);
+          if (g && fr) {
+            // Un grupo entero: con imán a las paredes y a los muebles de al lado, como un mueble.
+            const sn = snapFurniture(base, { ...fr, x: fr.x + d.x, y: fr.y + d.y }, { tol: furnitureTol(), exclude: new Set(ids) });
+            const placed = placeGroup(base, g.id, { x: sn.x, y: sn.y }, sn.rotation);
+            s.livePlan(() => placed);
+          } else s.livePlan((p) => moveFurniture(p, it.origins, { x: Math.round(d.x), y: Math.round(d.y) }));
         }
+        return;
+      }
+      case 'rotate-group': {
+        if (!it.started) {
+          if (!moved(it.startClient)) return;
+          it.started = true;
+          s.beginGesture();
+        }
+        const base = useEditor.getState().gestureBase!.plan;
+        const fr = groupFrame(base, it.id);
+        if (!fr) return;
+        // Como el de un mueble: el tirador está delante del frente del grupo.
+        let deg = (Math.atan2(world.y - fr.y, world.x - fr.x) * 180) / Math.PI - 90;
+        deg = e.shiftKey ? Math.round(deg) : Math.round(deg / 15) * 15;
+        const rotation = normDeg(deg);
+        const placed = placeGroup(base, it.id, fr, rotation);
+        s.livePlan(() => placed);
+        setDragInfo({ text: `${rotation}°`, at: world });
         return;
       }
       case 'rotate': {
@@ -695,7 +899,7 @@ export function Canvas() {
       case 'marquee': {
         if (!it.started && !moved(it.startClient)) return;
         it.started = true;
-        setMarquee({ a: it.start, b: world });
+        setMarquee({ a: it.startClient, b: l });
         return;
       }
     }
@@ -721,6 +925,14 @@ export function Canvas() {
       case 'fixture':
         setFixtureGhost(computeFixtureGhost(world, e.shiftKey));
         break;
+      case 'structure': {
+        if (s.structureKind === 'viga') {
+          const sn = doSnap(world, beamRef.current, e.shiftKey);
+          setSnap(sn);
+          setGuides(sn.guides);
+        } else setStructGhost(computeStructGhost(world, e.shiftKey));
+        break;
+      }
       case 'detect':
         setHoverDet(s.detection ? detectedAt(s.detection.result, world, HIT_PX / s.view.zoom) : null);
         break;
@@ -757,8 +969,12 @@ export function Canvas() {
       case 'bg':
       case 'furniture':
       case 'fixture':
+      case 'structure':
       case 'rotate':
+      case 'rotate-group':
         if (it.started) s.endGesture();
+        return;
+      case 'locked':
         return;
       case 'label': {
         if (!it.started) return;
@@ -770,7 +986,8 @@ export function Canvas() {
       }
       case 'node': {
         if (!it.started) return;
-        const sn = it.snap;
+        // El que se desliza por un muro bloqueado no se une a otro nudo ni a otro muro al soltarlo.
+        const sn = nodeFreedom(useEditor.getState().doc.plan, it.id).kind === 'free' ? it.snap : null;
         if (sn?.target.kind === 'node') {
           const keep = sn.target.id;
           s.livePlan(() => mergeNodes(useEditor.getState().doc.plan, keep, it.id));
@@ -794,16 +1011,22 @@ export function Canvas() {
           else if (!it.additive) s.select({});
           return;
         }
-        const x0 = Math.min(it.start.x, world.x);
-        const x1 = Math.max(it.start.x, world.x);
-        const y0 = Math.min(it.start.y, world.y);
-        const y1 = Math.max(it.start.y, world.y);
-        const inside = (p: Vec) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1;
+        // El recuadro es el de la pantalla: se mira dónde cae cada punto en pantalla.
+        const x0 = Math.min(it.startClient.x, l.x);
+        const x1 = Math.max(it.startClient.x, l.x);
+        const y0 = Math.min(it.startClient.y, l.y);
+        const y1 = Math.max(it.startClient.y, l.y);
+        const inside = (w: Vec) => {
+          const p = worldToScreen(w, s.view, s.viewport);
+          return p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1;
+        };
         const p = s.doc.plan;
         const walls = Object.values(p.walls).filter((w) => inside(p.nodes[w.a]) && inside(p.nodes[w.b])).map((w) => w.id);
         const openings = Object.values(p.openings).filter((o) => inside(openingCenter(p, o))).map((o) => o.id);
-        const furniture = s.showFurniture ? Object.values(p.furniture).filter((m) => inside(m)).map((m) => m.id) : [];
+        // Un elemento de un grupo trae a todo su grupo.
+        const furniture = s.showFurniture ? expandGroups(p, Object.values(p.furniture).filter((m) => inside(m)).map((m) => m.id)) : [];
         const fixtures = Object.values(p.fixtures).filter((f) => inside(f)).map((f) => f.id);
+        const structure = Object.values(p.structure).filter((x) => inside(x)).map((x) => x.id);
         const prev = it.additive ? s.selection : emptySelection();
         s.select({
           walls: [...new Set([...prev.walls, ...walls])],
@@ -811,6 +1034,7 @@ export function Canvas() {
           nodes: prev.nodes,
           furniture: [...new Set([...prev.furniture, ...furniture])],
           fixtures: [...new Set([...prev.fixtures, ...fixtures])],
+          structure: [...new Set([...prev.structure, ...structure])],
         });
         return;
       }
@@ -829,6 +1053,11 @@ export function Canvas() {
     }
     if (s.tool !== 'select') return;
     const hit = hitTest(world);
+    if (hit?.kind === 'furniture') {
+      // Doble clic en un elemento de un grupo: solo ese elemento.
+      if (s.doc.plan.furniture[hit.id]?.group) s.select({ furniture: [hit.id] });
+      return;
+    }
     if (hit?.kind === 'room' || (hit?.kind === 'label' && hit.room)) {
       s.select({ room: hit.kind === 'room' ? world : hit.at });
       setTimeout(() => window.dispatchEvent(new Event(FOCUS_ROOM_NAME)), 0);
@@ -857,6 +1086,13 @@ export function Canvas() {
       e.preventDefault();
       const r = el.getBoundingClientRect();
       const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+      if (e.shiftKey && !e.ctrlKey) {
+        // Con Mayús, la rueda gira la vista: 5° por paso de una rueda normal (algunos navegadores la
+        // pasan a horizontal con Mayús).
+        const d = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * scale;
+        if (d) useEditor.getState().rotateView(Math.max(-45, Math.min(45, d * 0.05)));
+        return;
+      }
       const k = e.ctrlKey ? 0.01 : 0.0015;
       useEditor.getState().zoomAt({ x: e.clientX - r.left, y: e.clientY - r.top }, Math.exp(-e.deltaY * scale * k));
     };
@@ -920,6 +1156,7 @@ export function Canvas() {
         }
         if (numRef.current) setNumBuf('');
         else if (chainRef.current) setChain(null);
+        else if (beamRef.current) setBeamStart(null);
         else if (measureRef.current) setMeasure(null);
         else if (calibRef.current) setCalibA(null);
         else if (s.tool !== 'select') s.setTool('select');
@@ -936,9 +1173,25 @@ export function Canvas() {
         if (s.tool === 'furniture' && s.placing) {
           ghostRot.current = normDeg(ghostRot.current + step);
           setGhost(computeGhost(toWorld(lastLocal.current), false));
-        } else if (s.tool === 'select' && s.selection.furniture.length) {
+        } else if (s.tool === 'structure' && s.structureKind !== 'viga') {
+          structRot.current = normDeg(structRot.current + step);
+          setStructGhost(computeStructGhost(toWorld(lastLocal.current), false));
+        } else if (s.tool === 'select' && (s.selection.furniture.length || s.selection.structure.length)) {
           const ids = s.selection.furniture;
-          s.commitPlan((p) => rotateFurniture(p, ids, step));
+          // La estructura bloqueada no gira.
+          const sids = unlockedIds(s.doc.plan, s.selection.structure);
+          if (sids.length < s.selection.structure.length) s.flashNotice(LOCKED_NOTICE);
+          if (!ids.length && !sids.length) return;
+          // Un grupo gira entero, alrededor de su centro.
+          const g = s.selection.structure.length ? null : selectedGroup(s.doc.plan, ids);
+          s.commitPlan((p) => {
+            if (g) return rotateGroup(p, g.id, step);
+            const q = ids.length ? rotateFurniture(p, ids, step) : p;
+            if (!sids.length) return q;
+            const structure = { ...q.structure };
+            for (const id of sids) if (structure[id]) structure[id] = { ...structure[id], rotation: normDeg(structure[id].rotation + step) };
+            return { ...q, structure };
+          });
         }
       }
     };
@@ -957,9 +1210,8 @@ export function Canvas() {
   // Dibujo
 
   const vp = viewport;
-  const tl = screenToWorld({ x: 0, y: 0 }, view, vp);
-  const br = screenToWorld({ x: vp.w, y: vp.h }, view, vp);
-  const transform = `translate(${vp.w / 2} ${vp.h / 2}) scale(${view.zoom}) translate(${-view.x} ${-view.y})`;
+  const vis = visibleBounds(view, vp);
+  const transform = `translate(${vp.w / 2} ${vp.h / 2})${view.rot ? ` rotate(${view.rot})` : ''} scale(${view.zoom}) translate(${-view.x} ${-view.y})`;
 
   const selWalls = selection.walls;
   const hoverWall = tool === 'select' && hover?.kind === 'wall' && !selWalls.includes(hover.id) ? [hover.id] : null;
@@ -988,11 +1240,24 @@ export function Canvas() {
   })();
 
   const cursorClass = panning ? 'is-panning' : `tool-${tool}`;
+  // El grupo seleccionado (si se ha cogido entero) y el que está bajo el cursor.
+  const selGroup = showFurniture ? selectedGroup(plan, selection.furniture) : null;
+  const selGroupFrame = selGroup ? groupFrame(plan, selGroup.id) : null;
+  const hoverGroupId = showFurniture && tool === 'select' && hover?.kind === 'furniture' && !selection.furniture.includes(hover.id) ? (plan.furniture[hover.id]?.group ?? null) : null;
+  const hoverGroupFrame = hoverGroupId ? groupFrame(plan, hoverGroupId) : null;
 
   const roomsResult = showRooms ? detectRooms(plan) : null;
   const selRoom = selection.room ? roomAt(plan, selection.room) : null;
   const hoverRoom = tool === 'select' && hover && (hover.kind === 'room' || hover.kind === 'label') && hover.room && hover.room.key !== selRoom?.key ? hover.room : null;
   const obras = useMemo(() => (obrasPlan ? diffWallsCached(obrasPlan, plan) : null), [obrasPlan, plan]);
+  // Pilares, bajantes y patinillos de la versión de referencia que ya no están.
+  const removedStructure = useMemo(
+    () => (obrasPlan ? Object.values(obrasPlan.structure).filter((e) => !plan.structure[e.id] && onFloor(e)) : []),
+    [obrasPlan, plan],
+  );
+  const structDraft = structureDrafts[structureKind];
+  const structPreview: Omit<Structure, 'id'> | null =
+    tool === 'structure' && structureKind !== 'viga' && structGhost ? { ...fromDraft(structureKind, structDraft), ...structGhost } : null;
 
   return (
     <div
@@ -1014,10 +1279,11 @@ export function Canvas() {
       onContextMenu={(e) => e.preventDefault()}
       aria-label="Plano"
     >
-      <svg width={vp.w} height={vp.h} className="canvas-svg">
+      <svg width={vp.w} height={vp.h} className="canvas-svg" data-rot={view.rot}>
         <Defs px={px} />
-        <g transform={transform}>
-          <GridLayer x0={tl.x} y0={tl.y} x1={br.x} y1={br.y} zoom={view.zoom} />
+        <ViewRotation.Provider value={view.rot}>
+        <g transform={transform} className="plan-view">
+          <GridLayer x0={vis.minX} y0={vis.minY} x1={vis.maxX} y1={vis.maxY} zoom={view.zoom} />
           {bgImage && bg && bgUrl && bgImage.visible && <BackgroundLayer img={bgImage} place={bg} url={bgUrl} />}
           {roomsResult && <RoomsLayer rooms={roomsResult.rooms} />}
           {hoverRoom && <RoomHighlight room={hoverRoom} className="hover-room" px={px} />}
@@ -1026,6 +1292,18 @@ export function Canvas() {
           {showFurniture && <FurnitureLayer plan={plan} px={px} />}
           <WallsLayer plan={plan} />
           <SeparatorsLayer plan={plan} px={px} />
+          <StructureLayer plan={plan} px={px} />
+          {removedStructure.map((e) => (
+            <StructureHighlight key={e.id} e={e} px={px} className="st-demo" />
+          ))}
+          {selection.structure.map((id) => plan.structure[id] && <StructureHighlight key={id} e={plan.structure[id]} px={px} className="sel-structure" />)}
+          {tool === 'select' && hover?.kind === 'structure' && !selection.structure.includes(hover.id) && plan.structure[hover.id] && (
+            <StructureHighlight e={plan.structure[hover.id]} px={px} className="hover-structure" />
+          )}
+          {[...new Set([...selection.structure, ...(tool === 'select' && hover?.kind === 'structure' ? [hover.id] : [])])].map(
+            (id) => plan.structure[id]?.locked && <StructureLock key={`lock-${id}`} e={plan.structure[id]} px={px} />,
+          )}
+          {structPreview && <StructureSymbol e={structPreview} px={px} className="st-ghost" />}
           {obras && <AddedLayer segs={obras.added} />}
           {hoverWall && <WallHighlight plan={plan} ids={hoverWall} className="hover-wall" px={px} />}
           {selWalls.length > 0 && <WallHighlight plan={plan} ids={selWalls} className="sel-wall" px={px} />}
@@ -1033,9 +1311,11 @@ export function Canvas() {
             selection.furniture.map(
               (id) => plan.furniture[id] && <FurnitureHighlight key={id} f={plan.furniture[id]} px={px} className="sel-furniture" handle={selection.furniture.length === 1 && tool === 'select'} />,
             )}
-          {showFurniture && tool === 'select' && hover?.kind === 'furniture' && !selection.furniture.includes(hover.id) && plan.furniture[hover.id] && (
+          {showFurniture && tool === 'select' && hover?.kind === 'furniture' && !selection.furniture.includes(hover.id) && plan.furniture[hover.id] && !hoverGroupFrame && (
             <FurnitureHighlight f={plan.furniture[hover.id]} px={px} className="hover-furniture" />
           )}
+          {selGroupFrame && <GroupHighlight frame={selGroupFrame} px={px} className="sel-group" handle={tool === 'select'} />}
+          {hoverGroupFrame && <GroupHighlight frame={hoverGroupFrame} px={px} className="hover-group" />}
           {tool === 'furniture' && placing && ghost && <FurnitureSymbol f={{ ...placing, ...ghost }} className="fu-ghost" />}
           <OpeningsLayer plan={plan} px={px} />
           <FixturesLayer plan={plan} px={px} />
@@ -1049,6 +1329,17 @@ export function Canvas() {
           {selection.openings.map((id) => plan.openings[id] && <OpeningHighlight key={id} plan={plan} opening={plan.openings[id]} px={px} />)}
           {tool === 'select' && hover?.kind === 'opening' && !selection.openings.includes(hover.id) && plan.openings[hover.id] && (
             <OpeningHighlight plan={plan} opening={plan.openings[hover.id]} px={px} />
+          )}
+          {[...new Set([...selWalls, ...(hoverWall ?? [])])].map((id) => {
+            const w = plan.walls[id];
+            if (!w?.locked) return null;
+            // En medio del tramo macizo más largo, para que no tape una puerta o una ventana.
+            const f = wallFrame(plan, w);
+            const [s, e] = wallPieces(plan, w).reduce((best, p) => (p[1] - p[0] > best[1] - best[0] ? p : best), [f.length / 2, f.length / 2]);
+            return <LockBadge key={`lock-${id}`} at={add(f.a, mul(f.u, (s + e) / 2))} px={px} className="wall-lock" />;
+          })}
+          {[...new Set([...selection.openings, ...(tool === 'select' && hover?.kind === 'opening' ? [hover.id] : [])])].map(
+            (id) => plan.openings[id]?.locked && <LockBadge key={`lock-${id}`} at={openingCenter(plan, plan.openings[id])} px={px} className="opening-lock" />,
           )}
           {showDims && <AllDimsLayer plan={plan} px={px} skip={chainWall} />}
           {chainWall && <WallChainDims plan={plan} wallId={chainWall} px={px} />}
@@ -1066,7 +1357,10 @@ export function Canvas() {
               <Dim a={wallPreview.a} b={wallPreview.b} offset={st.wallThickness[st.wallKind] / 2 + 16 * px} text={`${metres(wallPreview.l)} m`} px={px} className="dim-sel" />
             </>
           )}
-          {(tool === 'wall' || tool === 'measure' || tool === 'calibrate' || inter.current.kind === 'node') && snap && snap.kind !== 'free' && (
+          {tool === 'structure' && structureKind === 'viga' && beamStart && (
+            <BeamPreview a={beamStart} b={snap?.point ?? cursor ?? beamStart} width={structDraft.depth} drop={structDraft.drop} px={px} />
+          )}
+          {(tool === 'wall' || tool === 'measure' || tool === 'calibrate' || (tool === 'structure' && structureKind === 'viga') || inter.current.kind === 'node') && snap && snap.kind !== 'free' && (
             <SnapMark p={snap.point} kind={snap.kind} px={px} />
           )}
           {preview && plan.walls[preview.wallId] && (
@@ -1089,17 +1383,19 @@ export function Canvas() {
           )}
           {tool === 'calibrate' && calibA && <MeasureLine a={calibA} b={snap?.point ?? cursor ?? calibA} px={px} className="calib" />}
           {calibration && <MeasureLine a={calibration.a} b={calibration.b} px={px} className="calib" />}
-          {marquee && (
-            <rect
-              x={Math.min(marquee.a.x, marquee.b.x)}
-              y={Math.min(marquee.a.y, marquee.b.y)}
-              width={Math.abs(marquee.b.x - marquee.a.x)}
-              height={Math.abs(marquee.b.y - marquee.a.y)}
-              className="marquee"
-              style={{ strokeWidth: px, strokeDasharray: `${4 * px} ${3 * px}` }}
-            />
-          )}
         </g>
+        </ViewRotation.Provider>
+        {/* El recuadro de selección va en pantalla, derecho aunque la vista esté girada. */}
+        {marquee && (
+          <rect
+            x={Math.min(marquee.a.x, marquee.b.x)}
+            y={Math.min(marquee.a.y, marquee.b.y)}
+            width={Math.abs(marquee.b.x - marquee.a.x)}
+            height={Math.abs(marquee.b.y - marquee.a.y)}
+            className="marquee"
+            style={{ strokeWidth: 1, strokeDasharray: '4 3' }}
+          />
+        )}
       </svg>
 
       {notice && (
@@ -1123,6 +1419,30 @@ export function Canvas() {
           {dragInfo.text}
         </div>
       )}
+      {/* Girar la vista (el plano no cambia). La brújula, con la vista girada, va a la izquierda de los
+          botones: al aparecer no los mueve. */}
+      <div className="view-controls" role="group" aria-label="Girar la vista" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+        {view.rot !== 0 && (
+          <button
+            type="button"
+            className="view-compass"
+            title={`Vista girada ${rotLabel(view.rot)} (el plano no cambia): la flecha señala el «arriba» del plano. Pulsa para volver a ponerla derecha.`}
+            aria-label={`Vista girada ${rotLabel(view.rot)}. Volver a ponerla derecha`}
+            onClick={() => useEditor.getState().setViewRotation(0)}
+          >
+            <IconNorth deg={view.rot} />
+            <span>{rotLabel(view.rot)}</span>
+          </button>
+        )}
+        <div className="view-rot">
+          <button type="button" className="icon-btn" title="Girar la vista 90° a la izquierda (<) · Mayús + rueda: poco a poco" aria-label="Girar la vista 90° a la izquierda" onClick={() => useEditor.getState().rotateView(-90)}>
+            <IconRotateLeft />
+          </button>
+          <button type="button" className="icon-btn" title="Girar la vista 90° a la derecha (>) · Mayús + rueda: poco a poco" aria-label="Girar la vista 90° a la derecha" onClick={() => useEditor.getState().rotateView(90)}>
+            <IconRotateRight />
+          </button>
+        </div>
+      </div>
       <div className="canvas-foot">
         <ScaleBar zoom={view.zoom} />
         <span className="hint">{HINTS[tool]}</span>
@@ -1140,14 +1460,16 @@ function SnapMark({ p, kind, px }: { p: Vec; kind: SnapResult['kind']; px: numbe
 }
 
 function MeasureLine({ a, b, px, className }: { a: Vec; b: Vec; px: number; className: string }) {
+  const view = useViewRotation();
   const l = dist(a, b);
+  const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
   return (
     <g className={className} pointerEvents="none">
       <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} style={{ strokeWidth: 1.5 * px }} />
       <circle cx={a.x} cy={a.y} r={3.5 * px} />
       <circle cx={b.x} cy={b.y} r={3.5 * px} />
       {l > 0.5 && (
-        <text x={(a.x + b.x) / 2} y={(a.y + b.y) / 2} dy={-8 * px} fontSize={12 * px} style={{ strokeWidth: 3 * px }} className="dim-text measure-text">
+        <text x={m.x} y={m.y} dy={-8 * px} transform={uprightAt(view, m.x, m.y)} fontSize={12 * px} style={{ strokeWidth: 3 * px }} className="dim-text measure-text">
           {metres(l)} m
         </text>
       )}

@@ -4,9 +4,10 @@
 // θ grados (en el sentido de las agujas del reloj en pantalla, con y hacia abajo):
 //   ux = (cos θ, sin θ)   uy = (−sin θ, cos θ)
 
+import { figureKind, isFigureType, sanitizeLook } from './figures';
 import { add, dot, mul, sub } from './geometry';
 import { newId } from './ids';
-import { wallFrame } from './plan';
+import { cleanOptions, wallFrame } from './plan';
 import type { Furniture, Id, Plan, Vec } from './types';
 import { isSeparator } from './types';
 
@@ -104,17 +105,34 @@ export function rotateFurniture(plan: Plan, ids: Id[], degrees: number): Plan {
   return updateFurniture(plan, ids, (f) => ({ rotation: f.rotation + degrees }));
 }
 
+/**
+ * Duplica los muebles. Un grupo duplicado entero da un grupo nuevo; la copia de un elemento suelto de un
+ * grupo se queda en ese grupo (otra silla en el comedor).
+ */
 export function duplicateFurniture(plan: Plan, ids: Id[], offset: Vec): [Plan, Id[]] {
   const furniture = { ...plan.furniture };
+  const groups = { ...plan.groups };
+  const chosen = new Set(ids);
+  const renamed = new Map<Id, Id>();
+  for (const id of ids) {
+    const gid = plan.furniture[id]?.group;
+    if (!gid || renamed.has(gid) || !plan.groups[gid]) continue;
+    const whole = Object.values(plan.furniture).every((m) => m.group !== gid || chosen.has(m.id));
+    if (!whole) continue;
+    const ng = newId('g');
+    renamed.set(gid, ng);
+    groups[ng] = { ...plan.groups[gid], id: ng };
+  }
   const out: Id[] = [];
   for (const id of ids) {
     const f = plan.furniture[id];
     if (!f) continue;
     const nid = newId('m');
     furniture[nid] = { ...f, id: nid, x: f.x + offset.x, y: f.y + offset.y };
+    if (f.group) furniture[nid].group = renamed.get(f.group) ?? f.group;
     out.push(nid);
   }
-  return [{ ...plan, furniture }, out];
+  return [{ ...plan, furniture, groups }, out];
 }
 
 // ---------------------------------------------------------------------------
@@ -213,7 +231,7 @@ export function snapFurniture(plan: Plan, f: Footprint, opts: SnapOptions): Furn
     consider(q > b.along ? q - w.thickness / 2 - b.along2 : q + w.thickness / 2 + b.along2, q > b.along ? 1 : -1);
   }
   for (const o of opts.center ? [] : Object.values(plan.furniture)) {
-    if (opts.exclude?.has(o.id) || Math.abs(normDeg(o.rotation - b.rot)) > 0.5) continue;
+    if (opts.exclude?.has(o.id) || isFigureType(o.type) || Math.abs(normDeg(o.rotation - b.rot)) > 0.5) continue;
     const rel = sub({ x: o.x, y: o.y }, b.a);
     const oOff = dot(rel, b.n);
     if (Math.sign(oOff) !== b.s) continue;
@@ -244,7 +262,7 @@ export function snapFurniture(plan: Plan, f: Footprint, opts: SnapOptions): Furn
 // ---------------------------------------------------------------------------
 // Plantillas: lo que se coloca desde el catálogo o desde «mis muebles»
 
-export type FurnitureTemplate = Pick<Furniture, 'type' | 'label' | 'width' | 'depth' | 'height' | 'elevation' | 'mirror'>;
+export type FurnitureTemplate = Pick<Furniture, 'type' | 'label' | 'width' | 'depth' | 'height' | 'elevation' | 'mirror' | 'figure' | 'options'>;
 
 /** Mueble guardado por el usuario para reutilizarlo en cualquier proyecto. */
 export interface MyFurniture extends FurnitureTemplate {
@@ -259,6 +277,8 @@ export const templateOf = (f: Furniture): FurnitureTemplate => ({
   height: f.height,
   elevation: f.elevation,
   mirror: f.mirror,
+  ...(f.figure ? { figure: f.figure } : {}),
+  ...(f.options ? { options: { ...f.options } } : {}),
 });
 
 export function sanitizeMyFurniture(input: unknown): MyFurniture[] {
@@ -266,14 +286,20 @@ export function sanitizeMyFurniture(input: unknown): MyFurniture[] {
   const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : d);
   return input
     .filter((m): m is MyFurniture => !!m && typeof m === 'object' && typeof (m as MyFurniture).id === 'string' && typeof (m as MyFurniture).type === 'string')
-    .map((m) => ({
-      id: m.id,
-      type: m.type,
-      label: typeof m.label === 'string' ? m.label : '',
-      width: Math.max(1, num(m.width, 60)),
-      depth: Math.max(1, num(m.depth, 60)),
-      height: Math.max(1, num(m.height, 80)),
-      elevation: num(m.elevation, 0),
-      mirror: !!m.mirror,
-    }));
+    .map((m) => {
+      const kind = figureKind(m.type);
+      const options = cleanOptions(m.options);
+      return {
+        id: m.id,
+        type: m.type,
+        label: typeof m.label === 'string' ? m.label : '',
+        width: Math.max(1, num(m.width, 60)),
+        depth: Math.max(1, num(m.depth, 60)),
+        height: Math.max(1, num(m.height, 80)),
+        elevation: num(m.elevation, 0),
+        mirror: !!m.mirror,
+        ...(kind ? { figure: sanitizeLook(m.figure, kind) } : {}),
+        ...(options ? { options } : {}),
+      };
+    });
 }

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { detectVector } from '../src/import/detect/detect';
 import { DEFAULT_DETECT } from '../src/import/detect/types';
+import { applyDetection } from '../src/import/detect/apply';
+import { emptyPlan } from '../src/model/plan';
+import { detectRooms } from '../src/model/rooms';
 import { defaultLayers, dxfImage, guessUnits, NOISE_LAYER, parseDxf } from '../src/import/dxf';
 import { H, vectorPlan } from './fixtures/plans';
 
@@ -18,7 +21,7 @@ function dxf(opts: { units?: number; layers?: string[]; blocks?: string[]; entit
 const line = (layer: string, x1: number, y1: number, x2: number, y2: number) => ['0', 'LINE', '8', layer, '10', x1, '20', y1, '11', x2, '21', y2].join('\n');
 
 /** El plano de prueba en milímetros, con y hacia arriba, repartido en capas. */
-function planDxf(units = true): string {
+function planDxf(units = true, extra: string[] = []): string {
   const v = vectorPlan();
   const ents: string[] = [];
   const mm = (x: number, y: number) => [x * 10, (H - y) * 10];
@@ -38,7 +41,7 @@ function planDxf(units = true): string {
   // Un objeto perdido muy lejos: no debe encoger el plano.
   ents.push(line('0', 500000, 500000, 500100, 500000));
   const block = ['0', 'BLOCK', '8', '0', '2', 'P80', '10', 0, '20', 0, '0', 'ARC', '8', '0', '10', 0, '20', 0, '40', 800, '50', 0, '51', 90, '0', 'LINE', '8', '0', '10', 0, '20', 0, '11', 0, '21', 800, '0', 'ENDBLK'].join('\n');
-  return dxf({ units: units ? 4 : undefined, layers: ['MUROS', 'VENTANAS', 'PUERTAS', 'COTAS', 'SOLADO'], blocks: [block], entities: ents });
+  return dxf({ units: units ? 4 : undefined, layers: ['MUROS', 'VENTANAS', 'PUERTAS', 'COTAS', 'SOLADO', 'PILARES'], blocks: [block], entities: [...ents, ...extra] });
 }
 
 describe('DXF', () => {
@@ -86,6 +89,41 @@ describe('DXF', () => {
     expect(tab).toHaveLength(1);
     expect(tab[0].a.x).toBeCloseTo(300, 0);
     expect(det.openings.map((o) => o.kind).sort()).toEqual(['abatible', 'ventana']);
+  });
+
+  it('la capa de pilares da pilares (cuadrados y redondos), no muros', () => {
+    const mm = (x: number, y: number) => [x * 10, (H - y) * 10];
+    // Pilar de 30 × 30 cm con su centro en (120, 120) y uno redondo de Ø30 en (400, 300), en cm del plano.
+    const corners = [mm(105, 105), mm(135, 105), mm(135, 135), mm(105, 135)];
+    const square = ['0', 'LWPOLYLINE', '8', 'PILARES', '90', 4, '70', 1, ...corners.flatMap(([x, y]) => ['10', x, '20', y])].join('\n');
+    const [cx, cy] = mm(400, 300);
+    const circle = ['0', 'CIRCLE', '8', 'PILARES', '10', cx, '20', cy, '40', 150].join('\n');
+    const d = parseDxf(planDxf(true, [square, circle]));
+    const layers = new Set(d.layers.map((l, i) => (NOISE_LAYER.test(l.name) ? -1 : i)).filter((i) => i >= 0));
+    const img = dxfImage(d, layers, 'mm')!;
+    const W = img.vector.width;
+    const Hh = img.vector.height;
+    const det = detectVector(img.vector, { cx: (W * 0.5) / 2 + 40, cy: (Hh * 0.5) / 2 + 40, cmPerPx: 0.5, rotation: 0 }, DEFAULT_DETECT);
+    // Los muros, como sin pilares.
+    expect(det.walls.filter((w) => w.thickness === 25)).toHaveLength(4);
+    expect(det.walls.filter((w) => w.thickness === 10)).toHaveLength(1);
+    const pillars = [...(det.pillars ?? [])].sort((a, b) => a.x - b.x);
+    expect(pillars).toHaveLength(2);
+    expect(pillars[0]).toMatchObject({ round: false });
+    expect(pillars[0].x).toBeCloseTo(120, 0);
+    expect(pillars[0].y).toBeCloseTo(120, 0);
+    expect(pillars[0].width).toBeCloseTo(30, 0);
+    expect(pillars[0].depth).toBeCloseTo(30, 0);
+    expect(pillars[1]).toMatchObject({ round: true });
+    expect(pillars[1].x).toBeCloseTo(400, 0);
+    expect(pillars[1].width).toBeCloseTo(30, 0);
+    // Al pasarlo al plano son pilares y restan su huella de la superficie útil.
+    const plan = applyDetection(emptyPlan(), det, new Set(), true);
+    expect(Object.values(plan.structure).map((e) => e.kind).sort()).toEqual(['pilar', 'pilar-redondo']);
+    const without = applyDetection(emptyPlan(), det, new Set(pillars.map((p) => p.id)), true);
+    expect(Object.keys(without.structure)).toHaveLength(0);
+    const area = (p: typeof plan) => detectRooms(p).rooms.reduce((sum, r) => sum + r.area, 0);
+    expect(area(without) - area(plan)).toBeCloseTo(0.09 + (Math.PI * 225) / 10000, 2);
   });
 
   it('polilíneas con arcos (abultamiento) y bloques en matriz', () => {

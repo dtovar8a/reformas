@@ -23,6 +23,10 @@ export interface Seg {
   curve: boolean;
   /** Borde de un relleno oscuro. */
   fill?: boolean;
+  /** De una capa de pilares (DXF): no forma muros; sus contornos cerrados son pilares. */
+  pillar?: boolean;
+  /** Trozo de un arco o un círculo. */
+  arc?: boolean;
 }
 
 /** Quita las líneas que forman parte de una serie de 5 o más a la misma distancia (±15 %). */

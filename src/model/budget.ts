@@ -110,18 +110,22 @@ export function measurements(plan: Plan, ref: Plan | null): MeasureLine[] {
   let tile = 0;
   let paint = 0;
   let ceilings = 0;
+  let falseCeiling = 0;
   for (const r of detectRooms(plan).rooms) {
     const f = r.finish;
     if (!f) continue;
+    if (f.ceiling) falseCeiling += r.area;
     if (f.floor) floors.set(f.floor, (floors.get(f.floor) ?? 0) + r.area);
     const a = finishAreas(plan, r);
     skirting += a.skirting;
     tile += a.tile;
     paint += a.paint;
-    if (f.paint) ceilings += r.area;
+    if (f.paint || f.ceilingColor) ceilings += r.area;
   }
   for (const k of FLOOR_ORDER) push(`solado-${k}`, 'Solados', `Solado de ${FLOORS[k].label.toLowerCase()}`, 'm²', floors.get(k) ?? 0);
   push('rodapie', 'Solados', 'Rodapié', 'm', skirting);
+  push('falso-techo', 'Albañilería', 'Falso techo de placa de yeso laminado', 'm²', falseCeiling);
+  push('forrado-bajante', 'Albañilería', 'Forrado de bajante con placa de yeso', 'ud', Object.values(plan.structure).filter((e) => e.kind === 'bajante' && e.box).length);
   push('alicatado', 'Revestimientos', 'Alicatado de paredes', 'm²', tile);
   push('pintura-paredes', 'Pintura', 'Pintura plástica en paredes', 'm²', paint);
   push('pintura-techos', 'Pintura', 'Pintura plástica en techos', 'm²', ceilings);
@@ -130,6 +134,11 @@ export function measurements(plan: Plan, ref: Plan | null): MeasureLine[] {
   const counts = new Map<string, number>();
   for (const f of Object.values(plan.fixtures)) counts.set(f.kind, (counts.get(f.kind) ?? 0) + 1);
   for (const k of FIXTURE_ORDER) push(`punto-${k}`, FIXTURES[k].group, FIXTURES[k].label, 'ud', counts.get(k) ?? 0);
+  // Luces del catálogo que se instalan: los ojos de buey (con su agujero en el techo) y las lámparas de
+  // techo y los apliques (las de pie y de mesa se enchufan).
+  const lights = Object.values(plan.furniture).map((f) => f.type);
+  push('ojos-de-buey', 'Electricidad', 'Ojo de buey empotrado en el techo', 'ud', lights.filter((t) => t.startsWith('ojo-buey')).length);
+  push('montaje-lamparas', 'Electricidad', 'Montaje de lámparas de techo, focos y apliques', 'ud', lights.filter((t) => t.startsWith('lampara-techo') || t.startsWith('aplique') || t === 'foco-superficie').length);
 
   return out.sort((a, b) => CHAPTERS.indexOf(a.chapter) - CHAPTERS.indexOf(b.chapter));
 }

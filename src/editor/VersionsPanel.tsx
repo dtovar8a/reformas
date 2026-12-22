@@ -1,9 +1,10 @@
-// Panel de versiones: estado del borrador, guardar versión y abrir una anterior.
+// Panel de versiones: estado del borrador, guardar versión, abrir una anterior, editarla y borrarla.
 
 import { useMemo, useState } from 'react';
 import { dateTime } from '../model/format';
-import type { Id } from '../model/types';
-import { isDirty, useEditor } from '../state/editor';
+import type { Id, VersionInfo } from '../model/types';
+import { isDirty, useEditor, versionPlan } from '../state/editor';
+import { planJson } from '../storage/repository';
 import { Confirm, Dialog } from '../ui/Dialog';
 
 export function useDirty(): boolean {
@@ -17,9 +18,20 @@ export function VersionsPanel({ onSave }: { onSave: () => void }) {
   const baseVersion = useEditor((s) => s.baseVersion);
   const dirty = useDirty();
   const [confirm, setConfirm] = useState<Id | null>(null);
+  const [editing, setEditing] = useState<{ id: Id; replace: boolean } | null>(null);
+  const [deleting, setDeleting] = useState<VersionInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const base = versions.find((v) => v.id === baseVersion);
   const byId = new Map(versions.map((v) => [v.id, v]));
+
+  const remove = async (v: VersionInfo) => {
+    setError(null);
+    try {
+      await useEditor.getState().deleteVersion(v.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const open = async (id: Id) => {
     setError(null);
@@ -41,9 +53,16 @@ export function VersionsPanel({ onSave }: { onSave: () => void }) {
         <span className="small">{dirty ? 'Tiene cambios que no están en ninguna versión.' : base ? 'Sin cambios desde esa versión.' : 'Sin cambios.'}</span>
         <span className="muted small">El borrador se guarda solo mientras trabajas. Una versión es una copia fija que puedes volver a abrir.</span>
       </div>
-      <button type="button" className="btn btn-primary" onClick={onSave}>
-        Guardar versión…
-      </button>
+      <div className="btn-row">
+        <button type="button" className="btn btn-primary" onClick={onSave}>
+          Guardar versión…
+        </button>
+        {base && dirty && (
+          <button type="button" className="btn" onClick={() => setEditing({ id: base.id, replace: true })} title="Sustituye el plano de esa versión por el del borrador">
+            Guardar en la v{base.number}…
+          </button>
+        )}
+      </div>
       {error && <p className="error small">{error}</p>}
       <ol className="version-list" reversed>
         {[...versions].reverse().map((v) => {
@@ -56,16 +75,27 @@ export function VersionsPanel({ onSave }: { onSave: () => void }) {
               </div>
               <div className="muted small">
                 {dateTime(v.date)}
+                {v.edited ? ` · cambiada el ${dateTime(v.edited)}` : ''}
                 {parent && parent.number !== v.number - 1 ? ` · parte de la v${parent.number}` : ''}
               </div>
               {v.note && <p className="version-note">{v.note}</p>}
-              {v.id !== baseVersion || dirty ? (
-                <button type="button" className="btn btn-small" onClick={() => (dirty ? setConfirm(v.id) : void open(v.id))}>
-                  {v.id === baseVersion ? 'Volver a esta versión' : 'Abrir'}
-                </button>
-              ) : (
-                <span className="tag">Abierta</span>
-              )}
+              <div className="version-actions">
+                {v.id !== baseVersion || dirty ? (
+                  <button type="button" className="btn btn-small" onClick={() => (dirty ? setConfirm(v.id) : void open(v.id))}>
+                    {v.id === baseVersion ? 'Volver a esta versión' : 'Abrir'}
+                  </button>
+                ) : (
+                  <span className="tag">Abierta</span>
+                )}
+                <span className="version-tools">
+                  <button type="button" className="btn btn-small btn-ghost" onClick={() => setEditing({ id: v.id, replace: false })} aria-label={`Editar la versión ${v.number}`}>
+                    Editar…
+                  </button>
+                  <button type="button" className="btn btn-small btn-ghost btn-danger-quiet" onClick={() => setDeleting(v)} aria-label={`Eliminar la versión ${v.number}`}>
+                    Eliminar…
+                  </button>
+                </span>
+              </div>
             </li>
           );
         })}
@@ -83,18 +113,138 @@ export function VersionsPanel({ onSave }: { onSave: () => void }) {
           }}
         />
       )}
+      {editing && <EditVersionDialog id={editing.id} replace={editing.replace} onClose={() => setEditing(null)} />}
+      {deleting && (
+        <Confirm
+          title={`Eliminar la versión ${deleting.number}`}
+          text={<DeleteText v={deleting} />}
+          confirm="Eliminar"
+          danger
+          onCancel={() => setDeleting(null)}
+          onConfirm={() => {
+            const v = deleting;
+            setDeleting(null);
+            void remove(v);
+          }}
+        />
+      )}
     </section>
+  );
+}
+
+/** Qué pasa al borrar una versión: el borrador no cambia, pero lo que dependía de ella sí. */
+function DeleteText({ v }: { v: VersionInfo }) {
+  const versions = useEditor((s) => s.versions);
+  const baseVersion = useEditor((s) => s.baseVersion);
+  const obrasRef = useEditor((s) => s.obrasRef);
+  const rest = versions.filter((x) => x.id !== v.id);
+  const notes: string[] = [];
+  if (v.id === baseVersion) notes.push('El borrador no cambia, pero dejará de partir de una versión: todo lo que tiene contará como cambios sin guardar.');
+  if (versions[0]?.id === v.id && rest.length) notes.push(`Es la primera: el estado de partida pasará a ser la versión ${rest[0].number}.`);
+  if (obrasRef === v.id && !(versions[0]?.id === v.id && rest.length)) notes.push(rest.length ? `Las obras se verán respecto a la versión ${rest[0].number}.` : 'Las obras dejarán de verse.');
+  return (
+    <>
+      Se borra del proyecto la versión {v.number} · «{v.name}». No se puede deshacer.
+      {notes.map((n) => (
+        <span key={n} className="confirm-note">
+          {n}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/**
+ * Edita una versión sin crear otra: su nombre y su nota y, si se pide, su plano, que pasa a ser el del
+ * borrador.
+ */
+export function EditVersionDialog({ id, replace: replaceAtStart, onClose }: { id: Id; replace?: boolean; onClose: () => void }) {
+  const v = useEditor((s) => s.versions.find((x) => x.id === id));
+  const baseVersion = useEditor((s) => s.baseVersion);
+  const base = useEditor((s) => s.versions.find((x) => x.id === s.baseVersion));
+  const draft = useEditor((s) => s.doc.plan);
+  const [name, setName] = useState(v?.name ?? '');
+  const [note, setNote] = useState(v?.note ?? '');
+  const [replace, setReplace] = useState(!!replaceAtStart);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Solo tiene sentido guardar en ella el borrador si su plano es otro.
+  const differs = useMemo(() => {
+    const plan = versionPlan(id);
+    return !plan || planJson(plan) !== planJson(draft);
+  }, [id, draft]);
+  if (!v) return null;
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const st = useEditor.getState();
+      if (replace && differs) await st.saveVersion(name, note, id);
+      else await st.renameVersion(id, name, note);
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      title={`Editar la versión ${v.number}`}
+      onClose={onClose}
+      onSubmit={() => void save()}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Cancelar
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={busy}>
+            {busy ? 'Guardando…' : 'Guardar cambios'}
+          </button>
+        </>
+      }
+    >
+      <label className="field">
+        <span className="field-label">Nombre</span>
+        <input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+      </label>
+      <label className="field">
+        <span className="field-label">Nota (qué cambia)</span>
+        <textarea value={note} rows={3} onChange={(e) => setNote(e.target.value)} />
+      </label>
+      {differs ? (
+        <div className="dialog-option">
+          <label className="check">
+            <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
+            Guardar en ella el plano del borrador
+          </label>
+          <span className="muted small">
+            {id === baseVersion
+              ? 'Sustituye su plano por el del borrador, con los cambios que tiene. No se crea ninguna versión nueva.'
+              : base
+                ? `Ojo: el borrador parte de la versión ${base.number}, no de esta. Su plano sustituirá al de esta versión, y el borrador pasará a partir de ella.`
+                : 'Su plano se sustituye por el del borrador, y el borrador pasará a partir de ella.'}
+          </span>
+        </div>
+      ) : (
+        <p className="muted small">Su plano es igual que el del borrador.</p>
+      )}
+      {error && <p className="error small">{error}</p>}
+    </Dialog>
   );
 }
 
 export function SaveVersionDialog({ onClose }: { onClose: () => void }) {
   const versions = useEditor((s) => s.versions);
+  const base = useEditor((s) => s.versions.find((v) => v.id === s.baseVersion));
+  const dirty = useDirty();
   const number = versions.reduce((m, v) => Math.max(m, v.number), 0) + 1;
   const placeholder = number === 1 ? 'Estado actual' : `Versión ${number}`;
   const [name, setName] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [inBase, setInBase] = useState(false);
+  if (inBase && base) return <EditVersionDialog id={base.id} replace onClose={onClose} />;
   const save = async () => {
     setBusy(true);
     setError(null);
@@ -131,6 +281,14 @@ export function SaveVersionDialog({ onClose }: { onClose: () => void }) {
         <textarea value={note} rows={3} onChange={(e) => setNote(e.target.value)} placeholder="Por ejemplo: cocina abierta al salón" />
       </label>
       {number === 1 && <p className="muted small">Consejo: guarda la primera versión con el plano tal como está hoy, antes de la reforma.</p>}
+      {base && dirty && (
+        <p className="muted small">
+          ¿Prefieres no crear otra?{' '}
+          <button type="button" className="btn-link" onClick={() => setInBase(true)}>
+            Guardar los cambios en la versión {base.number} · {base.name}
+          </button>
+        </p>
+      )}
       {error && <p className="error small">{error}</p>}
     </Dialog>
   );

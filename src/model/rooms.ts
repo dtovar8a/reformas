@@ -6,7 +6,8 @@
 // contorno exterior de cada grupo de muros, con área negativa.
 
 import { dist, lineIntersection, perp, sub, add, mul, norm, cross, dot } from './geometry';
-import type { Id, Plan, RoomFinish, RoomUse, Vec, Wall } from './types';
+import { areaInside, ceilingHeight, onFloor } from './structure';
+import type { GeneralFinish, Id, Plan, RoomFinish, RoomUse, Vec, Wall } from './types';
 
 export interface Room {
   /** Clave de la cara: sus nudos ordenados. Sirve como clave de lista, no como identidad duradera. */
@@ -434,6 +435,19 @@ export function detectRooms(plan: Plan): RoomsResult {
     }
   }
 
+  // Pilares, bajantes y patinillos restan lo que asoman dentro de cada estancia. Si la estancia que
+  // los tiene está metida dentro de otra, a la de fuera no se le resta otra vez.
+  for (const e of Object.values(plan.structure)) {
+    if (!onFloor(e)) continue;
+    let holder: Raw | null = null;
+    for (const r of raws) if (pointInPolygon(e, r.polygon) && (!holder || r.axisArea < holder.axisArea)) holder = r;
+    for (const r of raws) {
+      if (holder && r !== holder && holder.polygon.every((p) => pointInPolygon(p, r.polygon))) continue;
+      const a = areaInside(e, r.inner);
+      if (a > 0) r.innerArea = Math.max(0, r.innerArea - a);
+    }
+  }
+
   // Etiquetas: cada una va a la estancia más pequeña que la contiene.
   const tags = Object.values(plan.rooms);
   const byRoom = new Map<Raw, Id[]>();
@@ -453,7 +467,7 @@ export function detectRooms(plan: Plan): RoomsResult {
       tagId: tag?.id ?? null,
       name: tag?.name ?? '',
       use: tag?.use ?? null,
-      finish: tag?.finish ?? null,
+      finish: withGeneral(tag?.finish ?? null, plan.general, tag?.use ?? null),
       nodes: r.ids,
       polygon: r.polygon,
       inner: r.inner,
@@ -522,4 +536,30 @@ export function summarize(rooms: Room[]): AreaSummary {
   const exterior = byUse.exterior;
   const interior = Object.entries(byUse).reduce((s, [k, v]) => (k === 'exterior' ? s : s + v), 0);
   return { byUse, interior, exterior, rooms: rooms.length };
+}
+
+/**
+ * Acabado de una estancia con lo de General: el suelo (con su color) si ella no tiene, y el color del
+ * techo si ella no lo pinta. Las de uso Exterior (terrazas, balcones) no toman nada de General.
+ */
+export function withGeneral(own: RoomFinish | null, general: GeneralFinish | undefined, use: RoomUse | null): RoomFinish | null {
+  if (!general || use === 'exterior') return own;
+  const out: RoomFinish = { ...own };
+  if (!out.floor && general.floor) {
+    out.floor = general.floor;
+    if (general.floorColor) out.floorColor = general.floorColor;
+    else delete out.floorColor;
+  }
+  if (!out.ceilingColor && general.ceilingColor) out.ceilingColor = general.ceilingColor;
+  return Object.keys(out).length ? out : null;
+}
+
+/**
+ * Altura del techo en p: la del falso techo de la estancia en la que cae, si lo tiene; si no (o fuera de
+ * las estancias), la del muro más alto. Ahí se suben los ojos de buey y las lámparas de techo.
+ */
+export function ceilingAt(plan: Plan, p: Vec): number {
+  const H = ceilingHeight(plan);
+  const room = detectRooms(plan).rooms.find((r) => pointInPolygon(p, r.polygon));
+  return Math.min(H, room?.finish?.ceiling ?? H);
 }

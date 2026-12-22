@@ -1,14 +1,16 @@
 // Operaciones sobre el plano. Todas son puras: reciben un plano y devuelven otro nuevo.
 import { add, clamp, cross, dist, dot, mul, norm, perp, projectOnSegment, segmentIntersection, sub } from './geometry';
+import { cleanDoorLook } from './doors';
+import { figureKind, sanitizeLook } from './figures';
 import { newId } from './ids';
-import type { Furniture, Id, Opening, OpeningKind, Plan, PlanNode, RoomTag, Vec, Wall, WallKind, Fixture, RoomFinish, FloorKind } from './types';
-import { DOUBLE_EXTERIOR, isSeparator, OPENING_DEFAULTS } from './types';
+import type { Furniture, FurnitureGroup, GeneralFinish, Id, Opening, OpeningKind, Plan, PlanNode, RoomTag, Vec, Wall, WallKind, Fixture, RoomFinish, FloorKind, Structure } from './types';
+import { DOUBLE_EXTERIOR, isSeparator, isWindowKind, OPENING_DEFAULTS, STRUCTURE_KINDS } from './types';
 
 /** Tolerancia geométrica en cm. */
 export const EPS = 0.5;
 
 export function emptyPlan(): Plan {
-  return { nodes: {}, walls: {}, openings: {}, rooms: {}, furniture: {}, fixtures: {} };
+  return { nodes: {}, walls: {}, openings: {}, rooms: {}, furniture: {}, fixtures: {}, structure: {}, groups: {} };
 }
 
 export function nodePos(plan: Plan, id: Id): Vec {
@@ -144,9 +146,64 @@ function placeOnWall(o: Opening, from: WallFrame, to: WallFrame, wallId: Id): Op
   };
 }
 
-/** Mueve nudos a posiciones nuevas; los muros unidos se estiran con ellos. */
-export function moveNodes(plan: Plan, positions: Record<Id, Vec>): Plan {
-  const moved = Object.keys(positions).filter((id) => plan.nodes[id]);
+// ---------------------------------------------------------------------------
+// Muros y ventanas bloqueados
+
+/** Muro que no se mueve: bloqueado, o con una ventana bloqueada. */
+export const wallPinned = (plan: Plan, w: Wall): boolean => !!w.locked || Object.values(plan.openings).some((o) => o.locked && o.wallId === w.id);
+
+/** Lo que puede moverse un nudo: libre, nada, o deslizarse de from a to (pasando por donde está). */
+export type NodeFreedom = { kind: 'free' } | { kind: 'fixed' } | { kind: 'slide'; from: Vec; to: Vec };
+
+/**
+ * Lo que puede moverse un nudo. Libre si no es de ningún muro fijo (bloqueado o con una ventana
+ * bloqueada). Si une solo dos muros fijos en línea e iguales (un muro bloqueado partido en dos, o en
+ * el que acaba un tabique), se desliza por ellos sin pisar sus huecos ni llegar a sus extremos: el muro
+ * sigue igual. Si no, se queda donde está.
+ */
+export function nodeFreedom(plan: Plan, id: Id): NodeFreedom {
+  const pinned = wallsAtNode(plan, id).filter((w) => wallPinned(plan, w));
+  if (!pinned.length) return { kind: 'free' };
+  const [w1, w2] = pinned;
+  if (pinned.length !== 2 || w1.kind !== w2.kind || Math.abs(w1.thickness - w2.thickness) > 0.01 || w1.height !== w2.height) return { kind: 'fixed' };
+  const n = nodePos(plan, id);
+  const e1 = nodePos(plan, otherEnd(w1, id));
+  const e2 = nodePos(plan, otherEnd(w2, id));
+  const d1 = norm(sub(e1, n));
+  const d2 = norm(sub(e2, n));
+  if (Math.abs(cross(d1, d2)) > 0.001 || dot(d1, d2) > 0) return { kind: 'fixed' };
+  // Hacia cada lado, hasta el primer hueco de ese muro o hasta 1 cm de su otro extremo.
+  const reach = (w: Wall, length: number) => {
+    let r = length - 1;
+    for (const o of openingsOfWall(plan, w.id)) {
+      const [s, e] = openingRange(o);
+      r = Math.min(r, w.a === id ? s : length - e);
+    }
+    return Math.max(0, r);
+  };
+  return { kind: 'slide', from: add(n, mul(d1, reach(w1, dist(n, e1)))), to: add(n, mul(d2, reach(w2, dist(n, e2)))) };
+}
+
+/** Dónde queda un nudo que se quiere llevar a p: igual, sin moverse o deslizado por su muro bloqueado. */
+export function constrainNode(plan: Plan, id: Id, p: Vec): Vec {
+  const fr = nodeFreedom(plan, id);
+  if (fr.kind === 'free') return p;
+  if (fr.kind === 'fixed') return nodePos(plan, id);
+  return projectOnSegment(p, fr.from, fr.to).point;
+}
+
+/**
+ * Mueve nudos a posiciones nuevas; los muros unidos se estiran con ellos. Los nudos de los muros
+ * bloqueados (o con una ventana bloqueada) no se mueven, o solo se deslizan por el muro (constrainNode).
+ */
+export function moveNodes(plan: Plan, wanted: Record<Id, Vec>): Plan {
+  const positions: Record<Id, Vec> = {};
+  for (const id of Object.keys(wanted)) {
+    if (!plan.nodes[id]) continue;
+    const p = constrainNode(plan, id, wanted[id]);
+    if (dist(p, plan.nodes[id]) > 1e-9) positions[id] = p;
+  }
+  const moved = Object.keys(positions);
   if (!moved.length) return plan;
   const after = setNodes(
     plan,
@@ -164,22 +221,69 @@ export function moveNodes(plan: Plan, positions: Record<Id, Vec>): Plan {
   return reprojectOpenings(plan, after, reproject);
 }
 
-/** Desplaza un muro entero (sus dos nudos) sin romper las uniones. */
+/**
+ * Desplaza un muro entero (sus dos nudos) sin romper las uniones. Un extremo que está en un muro
+ * bloqueado se desliza por él para que el muro siga con la misma dirección; si no cabe todo el
+ * desplazamiento (se toparía con un hueco o con el final), llega hasta donde puede. Un extremo que no
+ * se puede mover deja el muro donde está.
+ */
 export function moveWall(plan: Plan, wallId: Id, delta: Vec): Plan {
   const w = plan.walls[wallId];
   if (!w) return plan;
-  return moveNodes(plan, {
-    [w.a]: add(nodePos(plan, w.a), delta),
-    [w.b]: add(nodePos(plan, w.b), delta),
-  });
+  const u = wallFrame(plan, w).u;
+  const ends = [w.a, w.b].map((id) => ({ id, p: nodePos(plan, id), fr: nodeFreedom(plan, id) }));
+  // Dónde va cada extremo si el muro se mueve k veces delta (null: no puede).
+  const at = (k: number): Vec[] | null => {
+    const out: Vec[] = [];
+    for (const { p, fr } of ends) {
+      const want = add(p, mul(delta, k));
+      if (fr.kind === 'free') out.push(want);
+      else if (k === 0) out.push(p);
+      else if (fr.kind === 'fixed') return null;
+      else {
+        // El cruce de la recta del muro movido con el tramo por el que se puede deslizar.
+        const l = sub(fr.to, fr.from);
+        const c = cross(l, u);
+        if (Math.abs(c) < 1e-9) return null;
+        const s = cross(sub(want, fr.from), u) / c;
+        if (s < -1e-9 || s > 1 + 1e-9) return null;
+        out.push(add(fr.from, mul(l, clamp(s, 0, 1))));
+      }
+    }
+    return out;
+  };
+  let to = at(1);
+  if (!to) {
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 30; i++) {
+      const mid = (lo + hi) / 2;
+      if (at(mid)) lo = mid;
+      else hi = mid;
+    }
+    to = at(lo)!;
+  }
+  return moveNodes(plan, { [w.a]: to[0], [w.b]: to[1] });
 }
 
-/** Cambia la longitud de un muro moviendo su nudo final. */
+/**
+ * Qué extremo se mueve al cambiar la longitud de un muro: el final, o el inicio si el final es de un
+ * muro bloqueado; null si no se puede (el muro está bloqueado o lo están los dos extremos).
+ */
+export function lengthEnd(plan: Plan, w: Wall): 'a' | 'b' | null {
+  if (wallPinned(plan, w)) return null;
+  if (nodeFreedom(plan, w.b).kind === 'free') return 'b';
+  return nodeFreedom(plan, w.a).kind === 'free' ? 'a' : null;
+}
+
+/** Cambia la longitud de un muro moviendo su nudo final (o el de inicio: lengthEnd). */
 export function setWallLength(plan: Plan, wallId: Id, length: number): Plan {
   const w = plan.walls[wallId];
   if (!w || length < 1) return plan;
   const f = wallFrame(plan, w);
-  return moveNodes(plan, { [w.b]: add(f.a, mul(f.u, length)) });
+  const end = lengthEnd(plan, w);
+  if (!end) return plan;
+  return moveNodes(plan, end === 'b' ? { [w.b]: add(f.a, mul(f.u, length)) } : { [w.a]: add(f.b, mul(f.u, -length)) });
 }
 
 /** Une dos nudos en uno. Los muros que quedan sin longitud o repetidos desaparecen. */
@@ -348,7 +452,7 @@ export function canJoinAtNode(plan: Plan, nodeId: Id): boolean {
   const ws = wallsAtNode(plan, nodeId);
   if (ws.length !== 2) return false;
   const [w1, w2] = ws;
-  if (w1.kind !== w2.kind || Math.abs(w1.thickness - w2.thickness) > 0.01) return false;
+  if (w1.kind !== w2.kind || Math.abs(w1.thickness - w2.thickness) > 0.01 || !!w1.locked !== !!w2.locked) return false;
   const n = nodePos(plan, nodeId);
   const d1 = norm(sub(nodePos(plan, otherEnd(w1, nodeId)), n));
   const d2 = norm(sub(nodePos(plan, otherEnd(w2, nodeId)), n));
@@ -403,6 +507,17 @@ export function addOpening(plan: Plan, props: OpeningProps): [Plan, Id] {
   return [{ ...plan, openings: { ...plan.openings, [o.id]: o } }, o.id];
 }
 
+/** Cambia los acabados generales (Superficies › General); sin nada, los quita. */
+export function setGeneral(plan: Plan, general: GeneralFinish | undefined): Plan {
+  const clean = cleanGeneral(general);
+  if (!clean) {
+    if (!plan.general) return plan;
+    const { general: _drop, ...rest } = plan;
+    return rest;
+  }
+  return { ...plan, general: clean };
+}
+
 export function updateOpening(plan: Plan, id: Id, patch: Partial<Omit<Opening, 'id'>>): Plan {
   const o = plan.openings[id];
   if (!o) return plan;
@@ -436,22 +551,26 @@ export interface Selection {
   nodes: Id[];
   furniture: Id[];
   fixtures: Id[];
+  structure: Id[];
   /** Punto dentro de la estancia seleccionada (las estancias se calculan, no tienen id fijo). */
   room: Vec | null;
 }
 
-export const emptySelection = (): Selection => ({ walls: [], openings: [], nodes: [], furniture: [], fixtures: [], room: null });
+export const emptySelection = (): Selection => ({ walls: [], openings: [], nodes: [], furniture: [], fixtures: [], structure: [], room: null });
 
 // ---------------------------------------------------------------------------
 // Borrado
 
 export function deleteItems(plan: Plan, sel: Partial<Selection>): Plan {
-  const wallSet = new Set(sel.walls ?? []);
-  const nodeSet = new Set(sel.nodes ?? []);
+  // Lo bloqueado no se borra: ni los muros fijos (bloqueados o con una ventana bloqueada), ni sus
+  // nudos (se llevarían el muro), ni las ventanas bloqueadas.
+  const keep = kept(plan, sel);
+  const wallSet = new Set((sel.walls ?? []).filter((id) => !keep.walls.includes(id)));
+  const nodeSet = new Set((sel.nodes ?? []).filter((id) => !keep.nodes.includes(id)));
   for (const w of Object.values(plan.walls)) if (nodeSet.has(w.a) || nodeSet.has(w.b)) wallSet.add(w.id);
   const walls: Record<Id, Wall> = {};
   for (const w of Object.values(plan.walls)) if (!wallSet.has(w.id)) walls[w.id] = w;
-  const openSet = new Set(sel.openings ?? []);
+  const openSet = new Set((sel.openings ?? []).filter((id) => !keep.openings.includes(id)));
   const openings: Record<Id, Opening> = {};
   for (const o of Object.values(plan.openings)) if (!openSet.has(o.id) && walls[o.wallId]) openings[o.id] = o;
   const used = new Set<Id>();
@@ -468,7 +587,45 @@ export function deleteItems(plan: Plan, sel: Partial<Selection>): Plan {
     fixtures = { ...plan.fixtures };
     for (const id of sel.fixtures) delete fixtures[id];
   }
-  return { ...plan, nodes, walls, openings, furniture, fixtures };
+  // La estructura bloqueada no se borra.
+  let structure = plan.structure;
+  if (sel.structure?.length) {
+    structure = { ...plan.structure };
+    for (const id of sel.structure) if (!structure[id]?.locked) delete structure[id];
+  }
+  // Un grupo que se queda con un solo elemento deja de serlo.
+  return normalizeGroups({ ...plan, nodes, walls, openings, furniture, fixtures, structure });
+}
+
+/** De lo que se quiere borrar, lo que se queda por estar bloqueado (o por llevarse algo bloqueado). */
+export function kept(plan: Plan, sel: Partial<Selection>): { walls: Id[]; nodes: Id[]; openings: Id[]; structure: Id[] } {
+  return {
+    walls: (sel.walls ?? []).filter((id) => plan.walls[id] && wallPinned(plan, plan.walls[id])),
+    nodes: (sel.nodes ?? []).filter((id) => plan.nodes[id] && nodeFreedom(plan, id).kind !== 'free'),
+    openings: (sel.openings ?? []).filter((id) => plan.openings[id]?.locked),
+    structure: (sel.structure ?? []).filter((id) => plan.structure[id]?.locked),
+  };
+}
+
+/**
+ * Deja los grupos en orden: un grupo con menos de dos elementos se deshace, se quitan los que no tienen
+ * ninguno y se crean los que faltan. Devuelve el mismo plano si no hay nada que cambiar.
+ */
+export function normalizeGroups(plan: Plan): Plan {
+  const count = new Map<Id, number>();
+  for (const f of Object.values(plan.furniture)) if (f.group) count.set(f.group, (count.get(f.group) ?? 0) + 1);
+  let furniture = plan.furniture;
+  for (const f of Object.values(plan.furniture)) {
+    if (!f.group || (count.get(f.group) ?? 0) >= 2) continue;
+    if (furniture === plan.furniture) furniture = { ...plan.furniture };
+    const { group: _drop, ...rest } = f;
+    furniture[f.id] = rest;
+  }
+  const old = plan.groups ?? {};
+  const groups: Record<Id, FurnitureGroup> = {};
+  for (const [gid, n] of count) if (n >= 2) groups[gid] = old[gid] ?? { id: gid, name: '', rotation: 0 };
+  const same = plan.groups && Object.keys(groups).length === Object.keys(old).length && Object.keys(groups).every((k) => groups[k] === old[k]);
+  return furniture === plan.furniture && same ? plan : { ...plan, furniture, groups };
 }
 
 // ---------------------------------------------------------------------------
@@ -499,7 +656,13 @@ export function scalePlan(plan: Plan, center: Vec, k: number): Plan {
     const p = add(center, mul(sub(f, center), k));
     fixtures[f.id] = { ...f, x: p.x, y: p.y };
   }
-  return { ...plan, nodes, openings, rooms, furniture, fixtures };
+  // La estructura también se mueve; las vigas van de muro a muro y se alargan con el plano.
+  const structure: Record<Id, Structure> = {};
+  for (const e of Object.values(plan.structure)) {
+    const p = add(center, mul(sub(e, center), k));
+    structure[e.id] = { ...e, x: p.x, y: p.y, ...(e.kind === 'viga' ? { width: e.width * k } : {}) };
+  }
+  return { ...plan, nodes, openings, rooms, furniture, fixtures, structure };
 }
 
 // ---------------------------------------------------------------------------
@@ -626,12 +789,25 @@ export function sanitizePlan(input: unknown): Plan {
   const walls: Record<Id, Wall> = {};
   for (const w of Object.values(src.walls ?? {})) {
     if (!w || !nodes[w.a] || !nodes[w.b] || w.a === w.b) continue;
-    walls[w.id] = { ...w, thickness: num(w.thickness, 10), height: num(w.height, 260) };
+    const { locked, ...wall } = w;
+    walls[w.id] = { ...wall, thickness: num(w.thickness, 10), height: num(w.height, 260), ...(locked === true ? { locked } : {}) };
   }
   const openings: Record<Id, Opening> = {};
   for (const o of Object.values(src.openings ?? {})) {
     if (!o || !walls[o.wallId]) continue;
-    openings[o.id] = { ...o, offset: num(o.offset, 0), width: num(o.width, 80), sill: num(o.sill, 0), head: num(o.head, 210) };
+    const { look: rawLook, position: rawPosition, locked, ...rest } = o;
+    const look = cleanDoorLook(rawLook);
+    openings[o.id] = {
+      ...rest,
+      offset: num(o.offset, 0),
+      width: num(o.width, 80),
+      sill: num(o.sill, 0),
+      head: num(o.head, 210),
+      ...(look ? { look } : {}),
+      ...(rawPosition === 'cerrada' || rawPosition === 'entreabierta' ? { position: rawPosition } : {}),
+      // Solo se bloquean las ventanas.
+      ...(locked === true && isWindowKind(o.kind) ? { locked } : {}),
+    };
   }
   const used = new Set<Id>();
   for (const w of Object.values(walls)) used.add(w.a).add(w.b);
@@ -658,16 +834,69 @@ export function sanitizePlan(input: unknown): Plan {
       elevation: Math.max(0, num(m.elevation, 0)),
       mirror: !!m.mirror,
     };
+    const kind = figureKind(m.type);
+    if (kind) furniture[m.id].figure = sanitizeLook(m.figure, kind);
+    if (typeof m.group === 'string' && m.group) furniture[m.id].group = m.group;
+    const options = cleanOptions(m.options);
+    if (options) furniture[m.id].options = options;
+  }
+  const groups: Record<Id, FurnitureGroup> = {};
+  for (const g of Object.values(src.groups ?? {})) {
+    if (!g || typeof g.id !== 'string') continue;
+    groups[g.id] = { id: g.id, name: typeof g.name === 'string' ? g.name : '', rotation: num(g.rotation, 0) };
   }
   const fixtures: Record<Id, Fixture> = {};
   for (const f of Object.values(src.fixtures ?? {})) {
     if (!f || typeof f.id !== 'string' || typeof f.kind !== 'string') continue;
     fixtures[f.id] = { id: f.id, kind: f.kind, x: num(f.x, 0), y: num(f.y, 0), rotation: num(f.rotation, 0), height: Math.max(0, num(f.height, 30)) };
   }
-  return { nodes, walls, openings, rooms, furniture, fixtures };
+  const structure: Record<Id, Structure> = {};
+  for (const e of Object.values(src.structure ?? {})) {
+    if (!e || typeof e.id !== 'string' || !STRUCTURE_KINDS.includes(e.kind)) continue;
+    const item: Structure = {
+      id: e.id,
+      kind: e.kind,
+      x: num(e.x, 0),
+      y: num(e.y, 0),
+      rotation: num(e.rotation, 0),
+      width: Math.max(1, num(e.width, 30)),
+      depth: Math.max(1, num(e.depth, 30)),
+    };
+    if (e.kind === 'viga') item.drop = Math.max(1, num(e.drop, 30));
+    if (e.kind === 'bajante') {
+      item.use = e.use === 'pluviales' ? 'pluviales' : 'fecales';
+      const box = num(e.box, 0);
+      if (box > 0) item.box = Math.max(item.width, box);
+    }
+    if (e.locked === true) item.locked = true;
+    structure[e.id] = item;
+  }
+  const general = cleanGeneral(src.general);
+  return normalizeGroups({ nodes, walls, openings, rooms, furniture, fixtures, structure, groups, ...(general ? { general } : {}) });
 }
 
 const isColor = (v: unknown): v is string => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+
+/** Opciones elegidas de un mueble: solo textos cortos (las que no conozca el catálogo se ignoran al dibujarlo). */
+export function cleanOptions(input: unknown): Record<string, string> | undefined {
+  if (!input || typeof input !== 'object') return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input)) if (k.length <= 20 && typeof v === 'string' && v && v.length <= 40) out[k] = v;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Acabados generales leídos de un fichero: suelo, techo y puertas. */
+export function cleanGeneral(input: unknown): GeneralFinish | undefined {
+  if (!input || typeof input !== 'object') return undefined;
+  const s = input as Record<string, unknown>;
+  const out: GeneralFinish = {};
+  if (typeof s.floor === 'string' && s.floor) out.floor = s.floor as FloorKind;
+  if (out.floor && isColor(s.floorColor)) out.floorColor = s.floorColor;
+  if (isColor(s.ceilingColor)) out.ceilingColor = s.ceilingColor;
+  const door = cleanDoorLook(s.door);
+  if (door) out.door = door;
+  return Object.keys(out).length ? out : undefined;
+}
 
 /** Acabados leídos de un fichero: solo lo que tiene sentido. */
 function cleanFinish(f: unknown): RoomFinish | null {
@@ -679,6 +908,8 @@ function cleanFinish(f: unknown): RoomFinish | null {
   if (isColor(s.paint)) out.paint = s.paint;
   if (typeof s.tile === 'number' && Number.isFinite(s.tile) && s.tile > 0) out.tile = s.tile;
   if (isColor(s.tileColor)) out.tileColor = s.tileColor;
+  if (typeof s.ceiling === 'number' && Number.isFinite(s.ceiling) && s.ceiling > 0) out.ceiling = s.ceiling;
+  if (isColor(s.ceilingColor)) out.ceilingColor = s.ceilingColor;
   return Object.keys(out).length ? out : null;
 }
 

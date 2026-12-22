@@ -29,6 +29,13 @@ export const PAINT_COLORS: { label: string; color: string }[] = [
   { label: 'Terracota', color: '#d6a58b' },
 ];
 
+/** Colores del techo: los de la pintura de las paredes, un gris oscuro y el de un techo de madera. */
+export const CEILING_COLORS: { label: string; color: string }[] = [
+  ...PAINT_COLORS,
+  { label: 'Gris antracita', color: '#4a4f54' },
+  { label: 'Madera', color: '#c49a6c' },
+];
+
 export const TILE_COLORS: { label: string; color: string }[] = [
   { label: 'Blanco', color: '#f2f3f1' },
   { label: 'Gris', color: '#c4c7c8' },
@@ -135,7 +142,8 @@ export function finishPanels(plan: Plan, room: Pick<Room, 'nodes' | 'finish'>, c
   if (!f || (!f.paint && tile <= 0)) return [];
   const out: FinishPanel[] = [];
   for (const side of roomSides(plan, room)) {
-    const H = Math.min(side.wall.height, cut ?? Infinity);
+    // Con falso techo, las paredes se acaban hasta él.
+    const H = Math.min(side.wall.height, cut ?? Infinity, f.ceiling ?? Infinity);
     const tileTop = Math.min(tile, H);
     // Tramos del lado entre huecos: macizo de arriba abajo, o solo bajo el antepecho y sobre el dintel.
     const spans: { t0: number; t1: number; z0: number; z1: number }[] = [];

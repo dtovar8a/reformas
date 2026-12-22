@@ -4,24 +4,31 @@ import { useMemo, useState } from 'react';
 import { DEFAULT_RULES, runChecks, type CheckRules, type Issue } from '../model/checks';
 import { catalogItem } from '../furniture/catalog';
 import type { Plan } from '../model/types';
-import { useEditor } from '../state/editor';
+import { useEditor, versionPlan } from '../state/editor';
+import { useViewRotation } from './viewRotation';
 import { Dialog } from '../ui/Dialog';
 import { NumberField } from '../ui/NumberField';
 
 const nameOf = (type: string) => catalogItem(type).name;
 const inWall = (type: string) => !!catalogItem(type).through;
 
-/** Avisos del plano con las reglas del usuario, solo si se están mirando. */
+/**
+ * Avisos del plano con las reglas del usuario, solo si se están mirando. La estructura se compara con
+ * la primera versión (el estado de partida).
+ */
 export function useIssues(on: boolean, plan: Plan, rules: CheckRules): Issue[] {
-  return useMemo(() => (on ? runChecks(plan, rules, nameOf, inWall) : []), [on, plan, rules]);
+  // La versión entera (no solo su id): si se guarda en ella el borrador, cambia y se vuelve a comparar.
+  const first = useEditor((s) => s.versions[0] ?? null);
+  return useMemo(() => (on ? runChecks(plan, rules, nameOf, inWall, first ? (versionPlan(first.id) ?? null) : null) : []), [on, plan, rules, first]);
 }
 
 export function ChecksLayer({ issues, px }: { issues: Issue[]; px: number }) {
   const r = 9 * px;
+  const view = useViewRotation();
   return (
     <g className="checks-layer">
       {issues.map((i) => (
-        <g key={i.key} className={`check-mark is-${i.level}`} transform={`translate(${i.at.x} ${i.at.y})`}>
+        <g key={i.key} className={`check-mark is-${i.level}`} transform={`translate(${i.at.x} ${i.at.y})${view ? ` rotate(${-view})` : ''}`}>
           <title>{`${i.title}. ${i.detail}`}</title>
           <circle r={r} style={{ strokeWidth: 1.5 * px }} />
           <text y={0.5 * px} style={{ fontSize: 12 * px }}>

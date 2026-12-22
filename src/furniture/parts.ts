@@ -7,11 +7,12 @@
 /** Relleno en el plano: el del papel, ninguno, oscuro, vidrio o el verde de las plantas. */
 export type Fill = 'paper' | 'none' | 'dark' | 'glass' | 'plant';
 
+/** `color` rellena la figura de ese color, en vez del relleno `fill` (los habitantes). */
 export type Prim =
-  | { k: 'rect'; x: number; y: number; w: number; h: number; r?: number; fill?: Fill; dash?: boolean }
+  | { k: 'rect'; x: number; y: number; w: number; h: number; r?: number; fill?: Fill; dash?: boolean; color?: string }
   | { k: 'line'; x1: number; y1: number; x2: number; y2: number; dash?: boolean }
-  | { k: 'ellipse'; cx: number; cy: number; rx: number; ry: number; fill?: Fill; dash?: boolean }
-  | { k: 'poly'; pts: [number, number][]; fill?: Fill; dash?: boolean };
+  | { k: 'ellipse'; cx: number; cy: number; rx: number; ry: number; fill?: Fill; dash?: boolean; color?: string }
+  | { k: 'poly'; pts: [number, number][]; fill?: Fill; dash?: boolean; color?: string };
 
 /**
  * Material en 3D: el blanco de los muebles (o el color que lleve la pieza), oscuro, vidrio, la luz de
@@ -61,6 +62,15 @@ export const FIN = {
   lamp: { color: '#fff4dc', rough: 0.9, emissive: '#ffd27a' },
   ember: { color: '#e0581c', rough: 0.9, emissive: '#ff4a0a' },
   flame: { color: '#ffb03a', rough: 0.9, emissive: '#ff7a00' },
+  // Menaje de cocina: barro, esmaltes, cobre, lo que hay en los tarros y las hierbas de una maceta.
+  terracotta: { color: '#c4683f', rough: 0.85 },
+  glazeSage: { color: '#a3b59c', rough: 0.2 },
+  glazeBlue: { color: '#3f5f80', rough: 0.2 },
+  copper: { color: '#b87346', rough: 0.3, metal: 0.9 },
+  pasta: { color: '#e3c27a', rough: 0.85 },
+  rice: { color: '#f3efe2', rough: 0.85 },
+  lentils: { color: '#9a5b34', rough: 0.85 },
+  herb: { color: '#5d8f4e', rough: 0.9 },
 } as const satisfies Record<string, { color: string; rough: number; metal?: number; emissive?: string }>;
 
 export type Fin = keyof typeof FIN;

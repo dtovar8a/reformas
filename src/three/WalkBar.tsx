@@ -1,7 +1,7 @@
 // Paseo libre, encima de la vista 3D: la estancia en la que está, «Ir a» otra estancia, un plano
 // pequeño con dónde está y hacia dónde mira (un clic en él lleva allí), el mando para andar en las
 // pantallas táctiles y Salir. Teclas: W A S D o flechas para andar (← → giran), Mayús para correr y
-// Esc para salir.
+// Esc para salir. Con Ctrl, las flechas ← → van de lado y ↑ ↓ suben o bajan la mirada sin moverse.
 
 import { useEffect, useRef, type RefObject } from 'react';
 import { isTyping } from '../ui/keys';
@@ -28,24 +28,32 @@ export interface WalkControls {
   exit(): void;
 }
 
-const MOVE_KEYS = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift']);
+const ARROWS = new Set(['arrowup', 'arrowdown', 'arrowleft', 'arrowright']);
+const MOVE_KEYS = new Set(['w', 'a', 's', 'd', 'shift', ...ARROWS]);
 /** Lo que se mueve el mando antes de empezar a andar, en partes de su radio. */
 const DEAD = 0.12;
 
 export function WalkBar({ ui, ctl, mapRef, rootRef }: { ui: WalkUi; ctl: WalkControls; mapRef: RefObject<HTMLCanvasElement | null>; rootRef: RefObject<HTMLDivElement | null> }) {
   useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
-      if (document.querySelector('dialog[open]') || isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (document.querySelector('dialog[open]') || isTyping(e.target) || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
+      // Ctrl se apunta, pero sin quedarse la tecla: Ctrl+Z, Ctrl+S… siguen funcionando.
+      if (k === 'control') return ctl.key(k, true);
+      // Con Ctrl, solo las flechas son del paseo (de lado y mirar arriba o abajo).
+      if (e.ctrlKey && !ARROWS.has(k)) return;
       if (k === 'escape') ctl.exit();
-      else if (MOVE_KEYS.has(k)) ctl.key(k, true);
-      else return;
+      else if (MOVE_KEYS.has(k)) {
+        // Por si Ctrl se pulsó fuera de la ventana (o se soltó fuera): manda lo que diga la flecha.
+        if (ARROWS.has(k)) ctl.key('control', e.ctrlKey);
+        ctl.key(k, true);
+      } else return;
       e.preventDefault();
       e.stopImmediatePropagation();
     };
     const onUp = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
-      if (!MOVE_KEYS.has(k)) return;
+      if (!MOVE_KEYS.has(k) && k !== 'control') return;
       // En minúscula: con Mayús pulsada, la letra llega en mayúscula.
       ctl.key(k, false);
     };
@@ -90,7 +98,7 @@ export function WalkBar({ ui, ctl, mapRef, rootRef }: { ui: WalkUi; ctl: WalkCon
 
   const help = ui.touch
     ? 'Mueve el mando para andar y arrastra para mirar; toca dos veces un sitio (el suelo, un mueble) para ir hasta allí.'
-    : 'Anda con W A S D o las flechas (← → giran; con Mayús, más rápido), arrastra para mirar y haz doble clic en un sitio (el suelo, un mueble) para ir hasta allí.';
+    : 'Anda con W A S D o las flechas (← → giran; con Mayús, más rápido). Con Ctrl, ← → van de lado y ↑ ↓ miran arriba o abajo. Arrastra para mirar y haz doble clic en un sitio (el suelo, un mueble) para ir hasta allí.';
 
   return (
     <>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addOpening, addWall, deleteItems, emptyPlan, type Target, type WallProps } from '../src/model/plan';
 import { buildModel, CUT_HEIGHT } from '../src/three/model3d';
+import { LEAF } from '../src/three/doors3d';
 import { addFurniture } from '../src/model/furniture';
 
 const T: WallProps = { thickness: 10, height: 260, kind: 'tabique' };
@@ -78,11 +79,13 @@ describe('buildModel', () => {
     let [p] = addOpening(r.plan, { wallId: r.wallIds[0], kind: 'abatible', offset: 100, width: 80, side: 1 });
     [p] = addOpening(p, { wallId: r.wallIds[2], kind: 'corredera', offset: 200, width: 80 });
     const m = buildModel(p, { cut: null });
-    expect(m.leaves).toHaveLength(2);
+    // Una hoja lisa por puerta (lo demás es el tapajuntas, más fino).
+    const slabs = m.leaves.filter((l) => l.thickness === LEAF);
+    expect(slabs).toHaveLength(2);
     expect(m.walls.filter((w) => w.kind === 'sill')).toHaveLength(0);
     expect(m.walls.filter((w) => w.kind === 'lintel')).toHaveLength(2);
     // La abatible está en el muro de arriba (horizontal): su hoja abierta va en vertical.
-    const swing = m.leaves.find((l) => Math.abs(l.u.x) < 1e-9)!;
+    const swing = slabs.find((l) => Math.abs(l.u.x) < 1e-9)!;
     expect(swing.length).toBe(80);
     expect(swing.z1).toBe(210);
   });
@@ -94,12 +97,14 @@ describe('buildModel', () => {
     expect(p.openings[id].head).toBe(210);
     expect(p.openings[id].exterior).toBeUndefined();
     const m = buildModel(p, { cut: null });
-    expect(m.leaves).toHaveLength(2);
-    expect(m.leaves.every((l) => l.length === 62.5 && l.z1 === 210 && Math.abs(l.u.x) < 1e-9 && !l.glass)).toBe(true);
-    const xs = m.leaves.map((l) => l.c.x).sort((a, b) => a - b);
-    expect(xs).toEqual([150, 275]);
+    const slabs = m.leaves.filter((l) => l.thickness === LEAF);
+    expect(slabs).toHaveLength(2);
+    expect(slabs.every((l) => l.length === 62.5 && l.z1 === 210 && Math.abs(Math.abs(l.u.y) - 1) < 1e-9 && !l.glass)).toBe(true);
+    // Pegadas a cada jamba, con su grueso hacia el hueco.
+    const xs = slabs.map((l) => Math.round(l.c.x * 1e6) / 1e6).sort((a, b) => a - b);
+    expect(xs).toEqual([150 + LEAF / 2, 275 - LEAF / 2]);
     // Abiertas hacia dentro del recinto (y +), desde la cara del muro.
-    expect(m.leaves.every((l) => Math.abs(l.c.y - (5 + 62.5 / 2)) < 1e-9)).toBe(true);
+    expect(slabs.every((l) => Math.abs(l.c.y - (5 + 62.5 / 2)) < 1e-9)).toBe(true);
   });
 
   it('la puerta doble exterior es más alta y sus hojas llevan marco y vidrio', () => {

@@ -1,12 +1,15 @@
 // Comprobaciones orientativas del plano. No sustituyen a la normativa (cambia con cada comunidad y
 // ayuntamiento): avisan de lo que suele dar problemas. Puertas y pasillos estrechos, estancias
-// pequeñas, estancias vivideras sin ventana o con poca luz, y muebles que tapan una puerta o
-// atraviesan un muro.
+// pequeñas, estancias vivideras sin ventana o con poca luz, muebles que tapan una puerta o
+// atraviesan un muro, y la estructura: pilares en el paso, vigas que bajan más que un hueco o chocan
+// con un mueble, y pilares, bajantes o patinillos que se quitan o se mueven.
 
 import { solidSegments } from './diff';
+import { isFigureType } from './figures';
 import { furnitureCorners } from './furniture';
 import { add, cross, dot, mul, norm, sub } from './geometry';
-import { openingCenter, wallFrame } from './plan';
+import { openingCenter, openingRange, wallFrame } from './plan';
+import { ceilingHeight, onFloor, structureFootprint, structureName, structureWords } from './structure';
 import { detectRooms, opensToOutside, type Room } from './rooms';
 import { DOOR_KINDS, type Id, type Opening, type Plan, type Vec } from './types';
 
@@ -40,7 +43,18 @@ export const DEFAULT_RULES: CheckRules = {
   furniture: true,
 };
 
-export type IssueKind = 'puerta' | 'pasillo' | 'superficie' | 'ventana' | 'luz' | 'mueble-puerta' | 'mueble-muro';
+export type IssueKind =
+  | 'puerta'
+  | 'pasillo'
+  | 'superficie'
+  | 'ventana'
+  | 'luz'
+  | 'mueble-puerta'
+  | 'mueble-muro'
+  | 'estructura-puerta'
+  | 'viga-hueco'
+  | 'mueble-estructura'
+  | 'estructura-cambiada';
 
 export interface Issue {
   key: string;
@@ -52,7 +66,7 @@ export interface Issue {
   /** Dónde se marca en el plano. */
   at: Vec;
   /** Qué se selecciona al pulsar el aviso. */
-  target: { openings: Id[] } | { furniture: Id[] } | { room: Vec };
+  target: { openings: Id[] } | { furniture: Id[] } | { structure: Id[] } | { room: Vec };
 }
 
 const n1 = (v: number) => (Math.round(v * 10) / 10).toLocaleString('es-ES');
@@ -198,16 +212,17 @@ function furnitureShape(f: Plan['furniture'][string], shrink = 1.5): Vec[] {
   return furnitureCorners({ ...f, width: Math.max(1, f.width - 2 * shrink), depth: Math.max(1, f.depth - 2 * shrink) });
 }
 
-/** `nameOf` da el nombre de catálogo de un tipo de mueble (el modelo no carga el catálogo). */
 /**
- * Avisos del plano. `nameOf` da el nombre de un tipo de mueble; `inWall` dice si un tipo va a propósito
- * dentro de un muro o en un paso (chimeneas de doble cara).
+ * Avisos del plano. `nameOf` da el nombre de un tipo de mueble (el modelo no carga el catálogo);
+ * `inWall` dice si un tipo va a propósito dentro de un muro o en un paso (chimeneas de doble cara).
+ * `ref` es el estado de partida: avisa si se quita o se mueve algo de la estructura que había en él.
  */
 export function runChecks(
   plan: Plan,
   rules: CheckRules = DEFAULT_RULES,
   nameOf: (type: string) => string = () => 'Un mueble',
   inWall: (type: string) => boolean = () => false,
+  ref: Plan | null = null,
 ): Issue[] {
   const out: Issue[] = [];
   const { rooms } = detectRooms(plan);
@@ -293,8 +308,11 @@ export function runChecks(
     }
   }
 
+  out.push(...structureIssues(plan, rules, nameOf, ref));
+
   if (rules.furniture) {
-    const furniture = Object.values(plan.furniture);
+    // Los habitantes no cuentan: se sientan en los sofás, se tumban en las camas y pasan por las puertas.
+    const furniture = Object.values(plan.furniture).filter((f) => !isFigureType(f.type));
     // Muebles que tapan una puerta (los colgados por encima del dintel no).
     for (const o of Object.values(plan.openings)) {
       if (!DOOR_KINDS.includes(o.kind)) continue;
@@ -340,6 +358,116 @@ export function runChecks(
     }
   }
 
+  return out;
+}
+
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** Rectángulo del hueco en planta, a todo el grueso del muro y encogido un poco por los lados. */
+function openingShape(plan: Plan, o: Opening): Vec[] | null {
+  const w = plan.walls[o.wallId];
+  if (!w) return null;
+  const f = wallFrame(plan, w);
+  const [s0, e0] = openingRange(o);
+  const s = Math.max(0, s0) + 1;
+  const e = Math.min(f.length, e0) - 1;
+  if (e - s < 1) return null;
+  const h = w.thickness / 2 + 1;
+  const a = add(f.a, mul(f.u, s));
+  const b = add(f.a, mul(f.u, e));
+  return [add(a, mul(f.n, h)), add(b, mul(f.n, h)), add(b, mul(f.n, -h)), add(a, mul(f.n, -h))];
+}
+
+/** Avisos de la estructura. */
+function structureIssues(plan: Plan, rules: CheckRules, nameOf: (type: string) => string, ref: Plan | null): Issue[] {
+  const out: Issue[] = [];
+  const items = Object.values(plan.structure);
+  const H = ceilingHeight(plan);
+  const shapes = new Map(items.map((e) => [e.id, structureFootprint(e)]));
+  const at = (e: { x: number; y: number }) => ({ x: e.x, y: e.y });
+
+  for (const o of Object.values(plan.openings)) {
+    // Pilares, bajantes y patinillos en el barrido o en el paso de una puerta.
+    if (DOOR_KINDS.includes(o.kind)) {
+      const zones = doorClearance(plan, o);
+      for (const e of items) {
+        if (!onFloor(e) || !zones.some((z) => convexOverlap(z, shapes.get(e.id)!))) continue;
+        out.push({
+          key: `estructura-puerta-${o.id}-${e.id}`,
+          kind: 'estructura-puerta',
+          level: 'aviso',
+          title: `${cap(structureWords(e).noun)} en el paso de una puerta`,
+          detail: `${structureName(e)} está en el ${o.kind === 'abatible' || o.kind === 'doble' ? 'barrido de la hoja o en el paso' : 'paso'} de la puerta: no se puede mover, hay que mover la puerta o cambiar su giro.`,
+          at: at(e),
+          target: { structure: [e.id] },
+        });
+      }
+    }
+    // Vigas que bajan más que el dintel de un hueco que cruzan.
+    const shape = openingShape(plan, o);
+    const wall = plan.walls[o.wallId];
+    if (!shape || !wall) continue;
+    for (const e of items) {
+      if (e.kind !== 'viga') continue;
+      const bottom = Math.min(wall.height, H) - (e.drop ?? 30);
+      if (bottom + 0.5 >= o.head || !convexOverlap(shape, shapes.get(e.id)!)) continue;
+      out.push({
+        key: `viga-hueco-${o.id}-${e.id}`,
+        kind: 'viga-hueco',
+        level: 'aviso',
+        title: `Viga por debajo de ${DOOR_KINDS.includes(o.kind) ? 'una puerta' : 'una ventana'}`,
+        detail: `La viga baja hasta ${n0(bottom)} cm y el hueco llega a ${n0(o.head)} cm: hay que bajar el dintel o mover el hueco.`,
+        at: openingCenter(plan, o),
+        target: { structure: [e.id] },
+      });
+    }
+  }
+
+  // Muebles que se meten en un pilar o chocan con una viga (los muebles altos y los colgados).
+  if (rules.furniture) {
+    for (const f of Object.values(plan.furniture)) {
+      if (isFigureType(f.type)) continue;
+      const shape = furnitureShape(f);
+      for (const e of items) {
+        if (!onFloor(e) && f.elevation + f.height <= H - (e.drop ?? 30) + 0.5) continue;
+        if (!convexOverlap(shape, shapes.get(e.id)!)) continue;
+        const beam = !onFloor(e);
+        out.push({
+          key: `mueble-estructura-${f.id}-${e.id}`,
+          kind: 'mueble-estructura',
+          level: 'nota',
+          title: beam ? 'Mueble que choca con una viga' : `Mueble dentro de ${structureWords(e).a}`,
+          detail: beam
+            ? `${f.label || nameOf(f.type)} llega a ${n0(f.elevation + f.height)} cm y la viga baja hasta ${n0(H - (e.drop ?? 30))} cm.`
+            : `${f.label || nameOf(f.type)} se mete en ${structureWords(e).the} (${structureName(e)}).`,
+          at: { x: f.x, y: f.y },
+          target: { furniture: [f.id] },
+        });
+      }
+    }
+  }
+
+  // Lo que había en el estado de partida y ya no está, o se ha movido.
+  if (ref) {
+    for (const e of Object.values(ref.structure)) {
+      const now = plan.structure[e.id];
+      const moved = now && (Math.hypot(now.x - e.x, now.y - e.y) > 1 || Math.abs(now.width - e.width) > 1 || Math.abs(now.depth - e.depth) > 1);
+      if (now && !moved) continue;
+      const w = structureWords(e);
+      const pipe = e.kind === 'bajante' || e.kind === 'patinillo';
+      out.push({
+        key: `estructura-cambiada-${e.id}`,
+        kind: 'estructura-cambiada',
+        level: 'aviso',
+        title: `${cap(w.noun)} ${w.done(now ? 'movido' : 'quitado')}`,
+        detail: pipe
+          ? `${cap(w.the)} es una instalación del edificio (comunitaria): no se suele poder ${now ? 'mover' : 'quitar'}.`
+          : `${cap(w.the)} es estructura del edificio: ${now ? 'moverl' : 'quitarl'}${e.kind === 'viga' ? 'a' : 'o'} necesita proyecto de un técnico y licencia.`,
+        at: now ? at(now) : at(e),
+        target: { structure: now ? [now.id] : [] },
+      });
+    }
+  }
   return out;
 }
 

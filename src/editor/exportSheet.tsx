@@ -15,6 +15,10 @@ import { planBounds } from '../model/plan';
 import { detectRooms } from '../model/rooms';
 import type { Plan, Vec } from '../model/types';
 import { FixturesLayer } from './FixturesLayer';
+import { StructureLayer } from './StructureLayer';
+import { structureFootprint } from '../model/structure';
+import { rotate } from '../model/geometry';
+import { ViewRotation } from './viewRotation';
 import { FurnitureLayer } from './FurnitureLayer';
 import { AddedLayer, AllDimsLayer, Defs, DemolishedLayer, OpeningsLayer, RoomLabels, RoomsLayer, SeparatorsLayer, WallsLayer } from './Layers';
 
@@ -43,6 +47,8 @@ export interface SheetOptions {
   rooms: boolean;
   furniture: boolean;
   fixtures: boolean;
+  /** Giro del plano en la hoja, en grados (horario), como la vista 2D; sin poner, derecho. */
+  rotation?: number;
 }
 
 export interface SheetInfo {
@@ -64,19 +70,24 @@ export interface SheetLayout {
   fits: boolean;
   /** Mayor escala normalizada que cabe en esta hoja y orientación (null si ni la menor). */
   bestScale: number | null;
-  /** Caja del plano en cm. */
+  /** Caja del plano en cm (con el plano girado, la del plano girado). */
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
 }
 
-/** Caja de lo que se dibuja: muros, muebles e instalaciones. */
+/** Caja de lo que se dibuja: muros, estructura, muebles e instalaciones (girado, si se gira en la hoja). */
 function contentBounds(plan: Plan, opts: SheetOptions): SheetLayout['bounds'] | null {
   const b = planBounds(plan);
   const pts: Vec[] = [];
+  // Las esquinas de la caja de los muros: ahí van las cotas totales.
+  if (b) pts.push({ x: b.minX, y: b.minY }, { x: b.maxX, y: b.minY }, { x: b.maxX, y: b.maxY }, { x: b.minX, y: b.maxY });
   if (opts.furniture) for (const f of Object.values(plan.furniture)) pts.push(...furnitureCorners(f));
   if (opts.fixtures) for (const f of Object.values(plan.fixtures)) pts.push(f);
-  if (!b && !pts.length) return null;
-  const out = b ?? { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
-  for (const p of pts) {
+  for (const e of Object.values(plan.structure)) pts.push(...structureFootprint(e));
+  if (!pts.length) return null;
+  const out = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  const rot = opts.rotation ?? 0;
+  for (const q of pts) {
+    const p = rot ? rotate(q, rot) : q;
     out.minX = Math.min(out.minX, p.x);
     out.minY = Math.min(out.minY, p.y);
     out.maxX = Math.max(out.maxX, p.x);
@@ -133,6 +144,8 @@ function Sheet({ plan, refPlan, layout, opts, info, css }: { plan: Plan; refPlan
   const b = layout.bounds;
   const tx = U(area.x + area.w / 2) - ((b.minX + b.maxX) / 2) * zoom;
   const ty = U(area.y + area.h / 2) - ((b.minY + b.maxY) / 2) * zoom;
+  // Girado como la vista: la caja (b) ya es la del plano girado.
+  const rot = opts.rotation ?? 0;
   const roomsRes = detectRooms(plan);
   const obras = refPlan ? diffWalls(refPlan, plan) : null;
   const interior = roomsRes.rooms.filter((r) => r.use !== 'exterior').reduce((s, r) => s + r.area, 0);
@@ -166,18 +179,21 @@ function Sheet({ plan, refPlan, layout, opts, info, css }: { plan: Plan; refPlan
       <rect width={fmt(W)} height={fmt(H)} fill="#fff" />
       <Defs px={px} />
       <rect x={U(MARGIN)} y={U(MARGIN)} width={fmt(W - U(2 * MARGIN))} height={fmt(H - U(2 * MARGIN))} fill="none" stroke="#1a2129" strokeWidth={1} />
-      <g className="sheet-plan" transform={`translate(${fmt(tx)} ${fmt(ty)}) scale(${zoom})`} style={{ ['--px' as string]: px }}>
+      <ViewRotation.Provider value={rot}>
+      <g className="sheet-plan" transform={`translate(${fmt(tx)} ${fmt(ty)}) scale(${zoom})${rot ? ` rotate(${fmt(rot)})` : ''}`} style={{ ['--px' as string]: px }}>
         {opts.rooms && <RoomsLayer rooms={roomsRes.rooms} />}
         {obras && <DemolishedLayer segs={obras.demolished} px={px} />}
         {opts.furniture && <FurnitureLayer plan={plan} px={px} />}
         <WallsLayer plan={plan} />
         <SeparatorsLayer plan={plan} px={px} />
+        <StructureLayer plan={plan} px={px} />
         {obras && <AddedLayer segs={obras.added} />}
         <OpeningsLayer plan={plan} px={px} />
         {opts.fixtures && <FixturesLayer plan={plan} px={px} />}
         {opts.rooms && <RoomLabels rooms={roomsRes.rooms} orphans={[]} plan={plan} px={px} print />}
         {opts.dims && <AllDimsLayer plan={plan} px={px} />}
       </g>
+      </ViewRotation.Provider>
       <g className="sheet-title">
         <rect x={tbX} y={tbY} width={fmt(tbW)} height={fmt(tbH)} fill="#fff" stroke="#1a2129" strokeWidth={1} />
         <line x1={tbX + c1} y1={tbY} x2={tbX + c1} y2={tbY + tbH} stroke="#1a2129" strokeWidth={0.7} />

@@ -3,6 +3,7 @@
 
 import { useMemo, useState } from 'react';
 import { CATALOG, CATEGORIES, catalogItem, type Category } from '../furniture/catalog';
+import { FIGURE_DEFAULTS, isFigureType } from '../model/figures';
 import type { FurnitureTemplate } from '../model/furniture';
 import { useEditor } from '../state/editor';
 import { FurnitureSymbol } from './FurnitureLayer';
@@ -11,7 +12,7 @@ type Filter = Category | 'todos' | 'mios';
 
 const fromItem = (id: string): FurnitureTemplate => {
   const i = catalogItem(id);
-  return { type: i.id, label: '', width: i.w, depth: i.d, height: i.h, elevation: i.z0 ?? 0, mirror: false };
+  return { type: i.id, label: '', width: i.w, depth: i.d, height: i.h, elevation: i.z0 ?? 0, mirror: false, ...(i.figure ? { figure: FIGURE_DEFAULTS[i.figure] } : {}) };
 };
 
 const sameTemplate = (a: FurnitureTemplate | null, b: FurnitureTemplate) =>
@@ -69,7 +70,8 @@ export function FurniturePanel() {
       </div>
       {placing && (
         <p className="muted small">
-          Colocando <strong>{placing.label || catalogItem(placing.type).name}</strong>: haz clic en el plano. Se pega a las paredes; G lo gira; Esc termina.
+          Colocando <strong>{placing.label || catalogItem(placing.type).name}</strong>: haz clic en el plano.{' '}
+          {isFigureType(placing.type) ? 'Sale de pie; en Selección se sienta o se tumba en el mueble de al lado' : 'Se pega a las paredes'}; G lo gira; Esc termina.
         </p>
       )}
       {(filter === 'todos' || filter === 'mios') && myItems.length > 0 && (
@@ -115,6 +117,12 @@ export function FurniturePanel() {
         </ul>
       )}
       {filter !== 'mios' && items.length === 0 && <p className="muted">No hay ningún mueble con ese nombre.</p>}
+      {filter === 'habitantes' && (
+        <p className="muted small">
+          Personas y mascotas para ver la casa vivida y a escala. Al seleccionarlas se elige su postura, el pelo y la ropa. Sentadas, se ponen en la plaza del sofá, el
+          sillón o la silla sobre la que se suelten; tumbadas, en la cama o a lo largo del sofá.
+        </p>
+      )}
       <p className="muted small">Las medidas (ancho × fondo, en cm) se pueden cambiar después en el panel Selección. Para guardar un mueble con tus medidas, usa «Guardar en mis muebles».</p>
     </section>
   );

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CATALOG, catalogItem, planOrder, restHeight, snapPlaced, type Part } from '../src/furniture/catalog';
-import { addFurniture, duplicateFurniture, furnitureAt, rotateFurniture, snapFurniture, updateFurniture } from '../src/model/furniture';
+import { CATALOG, catalogItem, planOrder, restHeight, snapPlaced, type CatalogItem, type Part, type Placed } from '../src/furniture/catalog';
+import { addFurniture, duplicateFurniture, furnitureAt, rotateFurniture, sanitizeMyFurniture, snapFurniture, templateOf, updateFurniture } from '../src/model/furniture';
 import { addWall, deleteItems, emptyPlan, sanitizePlan, scalePlan, type Target, type WallProps } from '../src/model/plan';
 
 /** Caja que ocupa una pieza de un mueble: [x0, x1, y0, y1, z0, z1]. */
@@ -10,6 +10,9 @@ const extent = (p: Part): number[] =>
     : p.k === 'disc'
       ? [p.cx - p.rx, p.cx + p.rx, p.y, p.y + p.d, p.z0, p.z0 + p.h]
       : [p.cx - p.rx, p.cx + p.rx, p.cy - p.ry, p.cy + p.ry, p.z0, p.z0 + p.h];
+
+/** Cada mueble tal cual y con cada valor de sus opciones (la mampara del plato de ducha…). */
+const looks = (i: CatalogItem): (Placed | undefined)[] => [undefined, ...(i.options ?? []).flatMap((o) => o.values.map((v) => ({ elevation: 0, options: { [o.key]: v.id } })))];
 
 const T: WallProps = { thickness: 10, height: 260, kind: 'tabique' };
 const free = (x: number, y: number): Target => ({ kind: 'free', point: { x, y } });
@@ -160,12 +163,14 @@ describe('catálogo', () => {
     }
   });
 
-  const furnitureOnly = CATALOG.filter((i) => !['plantas', 'deco', 'espejos', 'luz'].includes(i.cat));
+  // Los complementos van de color; los habitantes, también, y con sus propias medidas, que no se
+  // estiran (y sentados, las piernas bajan de su base hasta el suelo): ver figures.test.ts.
+  const furnitureOnly = CATALOG.filter((i) => !['plantas', 'deco', 'espejos', 'luz', 'habitantes'].includes(i.cat));
 
   it('las piezas de los muebles no se salen de su planta ni bajan del suelo, con cualquier medida', () => {
     for (const i of furnitureOnly) {
       for (const [w, d, h] of [[i.w, i.d, i.h], [i.w * 1.4, i.d * 0.8, i.h * 1.1], [i.w * 0.7, i.d * 1.2, i.h * 0.8]]) {
-        for (const p of i.body(w, d, h)) {
+        for (const p of looks(i).flatMap((f) => i.body(w, d, h, f))) {
           const [x0, x1, y0, y1, z0, z1] = extent(p);
           const where = `${i.id} (${w} × ${d} × ${h}): ${JSON.stringify(p)}`;
           expect(x0, where).toBeGreaterThanOrEqual(-0.01);
@@ -253,6 +258,108 @@ describe('catálogo', () => {
     }
   });
 
+  it('trae una televisión de pared, sin mueble, colgada y con tamaños por pulgadas', () => {
+    const tv = catalogItem('television');
+    expect(tv.id).toBe('television');
+    expect(tv.cat).toBe('salon');
+    expect(tv.also).toContain('dormitorio');
+    // Fina, colgada con el centro a unos 110 cm, y con las medidas de las teles de verdad (16:9 con el marco).
+    expect(tv.d).toBeLessThanOrEqual(8);
+    expect(tv.z0! + tv.h / 2).toBeGreaterThanOrEqual(100);
+    expect(tv.z0! + tv.h / 2).toBeLessThanOrEqual(115);
+    for (const z of tv.sizes!) {
+      expect(z.w / z.h).toBeGreaterThan(1.68);
+      expect(z.w / z.h).toBeLessThan(1.8);
+      expect(tv.info!(z.w, tv.d, z.h)).toContain(`unas ${z.label}`);
+    }
+    expect(tv.info!(123, 6, 70)).toMatch(/55″/);
+    // En el plano, una barra oscura; en 3D, la pantalla delante (oscura también sin acabados).
+    expect(tv.plan(tv.w, tv.d)).toEqual([expect.objectContaining({ k: 'rect', fill: 'dark' })]);
+    const front = tv.body(tv.w, tv.d, tv.h).filter((p) => p.k === 'box' && p.y + p.d === tv.d);
+    expect(front).toHaveLength(1);
+    expect(front[0]).toMatchObject({ m: 'dark', fin: 'blackGlass' });
+  });
+
+  it('trae estanterías de cocina, vacías y con menaje', () => {
+    const pairs = [
+      ['balda-cocina', 'balda-cocina-menaje'],
+      ['estanteria-cocina-pared', 'estanteria-cocina-pared-menaje'],
+      ['estanteria-cocina', 'estanteria-cocina-menaje'],
+    ];
+    const body = (id: string, k = 1) => {
+      const i = catalogItem(id);
+      return i.body(i.w * k, i.d, i.h * k);
+    };
+    expect(CATALOG.filter((i) => /^(Balda|Estantería) de cocina/.test(i.name)).map((i) => i.id)).toEqual(pairs.flat());
+    for (const [plain, full] of pairs) {
+      const a = catalogItem(plain);
+      const b = catalogItem(full);
+      expect(a.cat).toBe('cocina');
+      expect(b.cat).toBe('cocina');
+      expect(b.name).toBe(`${a.name} con menaje`);
+      // La misma estantería: la vacía, solo madera y metal negro; la otra, lo mismo y el menaje encima.
+      expect(new Set(body(plain).map((p) => p.fin))).toEqual(new Set(plain === 'balda-cocina' ? ['oak'] : ['oak', 'blackMetal']));
+      expect(body(full)).toEqual(expect.arrayContaining(body(plain).filter((p) => plain !== 'balda-cocina' || p.fin !== 'oak')));
+      for (const k of [1, 1.5, 0.8]) {
+        const ware = body(full, k).filter((p) => p.fin !== 'oak' && p.fin !== 'blackMetal');
+        expect(ware.length, `${full} × ${k}`).toBeGreaterThan(8);
+        // Nada se sale del alto.
+        for (const p of ware) expect(p.z0 + p.h, `${full} × ${k}: ${JSON.stringify(p)}`).toBeLessThanOrEqual(b.h * k + 0.01);
+      }
+    }
+    // Las colgadas van a la altura de los muebles altos, encima de la encimera; la de pie, en el suelo.
+    for (const id of pairs.slice(0, 2).flat()) expect(catalogItem(id).z0, id).toBe(150);
+    expect(catalogItem('estanteria-cocina').z0).toBeUndefined();
+    // Menaje de verdad: platos y cuencos de cerámica, tarros y vasos de cristal, ollas, tazas de colores,
+    // una tabla de cortar y hierbas en una maceta de barro, repartidos por todas las baldas.
+    const all = [...body('balda-cocina-menaje'), ...body('estanteria-cocina-pared-menaje'), ...body('estanteria-cocina-menaje')];
+    const fins = new Set<string>(all.map((p) => p.fin ?? p.m));
+    for (const f of ['ceramic', 'glass', 'walnut', 'terracotta', 'herb']) expect(fins.has(f), f).toBe(true);
+    expect(fins.has('steel') || fins.has('copper')).toBe(true);
+    expect(['pasta', 'rice', 'lentils'].some((f) => fins.has(f))).toBe(true);
+    const shelves = body('estanteria-cocina').filter((p) => p.k === 'box' && p.fin === 'oak').map((p) => p.z0);
+    expect(shelves).toHaveLength(5);
+    const onShelf = (z: number) => body('estanteria-cocina-menaje').some((p) => p.fin !== 'oak' && p.fin !== 'blackMetal' && Math.abs(p.z0 - (z + 2.5)) < 0.01);
+    expect(shelves.slice(0, -1).every(onShelf)).toBe(true);
+    // Lo que se suelta en una balda con menaje se posa en la balda, no encima del menaje.
+    expect(catalogItem('balda-cocina-menaje').surface?.(34)).toBe(4);
+    expect(catalogItem('balda-cocina').surface).toBeUndefined();
+  });
+
+  it('el plato de ducha lleva la mampara que se elija, con perfiles cromados, negros o dorados', () => {
+    const shower = catalogItem('ducha');
+    expect(shower.options?.map((o) => o.key)).toEqual(['mampara', 'perfil']);
+    const kinds = shower.options![0].values.map((v) => v.id);
+    expect(kinds).toEqual(['fija', 'corredera', 'abatible', 'esquina', 'cortina', 'sin']);
+    expect(shower.options![1].values.map((v) => v.id)).toEqual(['cromo', 'negro', 'dorado']);
+    const body = (options?: Record<string, string>) => shower.body(120, 80, 200, { elevation: 0, options });
+    const panes = (options?: Record<string, string>) => body(options).filter((p) => p.m === 'glass').length;
+    // De serie, el panel fijo de siempre; las correderas y la abatible llevan dos cristales, la de esquina tres.
+    expect([undefined, ...kinds.slice(1)].map((k) => panes(k ? { mampara: k } : undefined))).toEqual([1, 2, 2, 3, 0, 0]);
+    expect(body({ mampara: 'cortina' }).filter((p) => p.color).length).toBeGreaterThan(3);
+    // Sin mampara: el plato, el sumidero y la columna de ducha.
+    expect(body({ mampara: 'sin' })).toHaveLength(6);
+    // Todo cabe en el plato y en su alto.
+    for (const k of kinds) for (const p of body({ mampara: k })) expect(extent(p)[5], k).toBeLessThanOrEqual(200);
+    // Un valor que no conoce es el de serie.
+    expect(body({ mampara: 'de-otra-version' })).toEqual(body());
+    // Los perfiles cambian de color; la grifería sigue cromada.
+    const fins = (options: Record<string, string>) => new Set(body(options).map((p) => p.fin));
+    expect(fins({ perfil: 'negro' }).has('blackMetal')).toBe(true);
+    expect(fins({ mampara: 'corredera', perfil: 'dorado' }).has('brass')).toBe(true);
+    expect(fins({ perfil: 'negro' }).has('chrome')).toBe(true);
+    expect(fins({ mampara: 'abatible' }).has('blackMetal')).toBe(false);
+    // En el plano, cada mampara se dibuja distinta.
+    const plans = kinds.map((k) => JSON.stringify(shower.plan(120, 80, { elevation: 0, options: { mampara: k } })));
+    expect(new Set(plans).size).toBe(kinds.length);
+    // Se guarda con el plano y en «mis muebles»; lo que no es un texto se descarta.
+    const [p, id] = addFurniture(emptyPlan(), { type: 'ducha', x: 0, y: 0, width: 120, depth: 80, height: 200, options: { mampara: 'corredera', perfil: 'negro' } });
+    expect(sanitizePlan(JSON.parse(JSON.stringify(p))).furniture[id].options).toEqual({ mampara: 'corredera', perfil: 'negro' });
+    const bad = { ...p, furniture: { [id]: { ...p.furniture[id], options: { mampara: 3, perfil: '' } } } };
+    expect(sanitizePlan(JSON.parse(JSON.stringify(bad))).furniture[id].options).toBeUndefined();
+    expect(sanitizeMyFurniture([{ id: 'mia', ...templateOf(p.furniture[id]) }])[0].options).toEqual({ mampara: 'corredera', perfil: 'negro' });
+  });
+
   it('trae lavabo de doble seno en el baño', () => {
     const item = catalogItem('lavabo-doble');
     expect(item.id).toBe('lavabo-doble');
@@ -286,7 +393,28 @@ describe('complementos', () => {
 
   it('hay plantas, cuadros de varios tamaños, espejos, relojes, lámparas y objetos', () => {
     expect(ids('plantas')).toEqual(['planta-grande', 'olivo', 'cactus', 'sansevieria', 'kentia', 'bambu', 'jardinera-flores', 'planta-colgante', 'maceta-pequena']);
-    expect(ids('luz')).toEqual(['lampara-pie', 'lampara-arco', 'lampara-mesa', 'lampara-techo']);
+    expect(ids('luz')).toEqual([
+      'lampara-pie',
+      'lampara-arco',
+      'lampara-mesa',
+      'lampara-techo',
+      'lampara-techo-plafon',
+      'lampara-techo-globo',
+      'lampara-techo-ratan',
+      'lampara-techo-triple',
+      'lampara-techo-arana',
+      'lampara-techo-carril',
+      'lampara-techo-ventilador',
+      'ojo-buey',
+      'ojo-buey-cuadrado',
+      'ojo-buey-orientable',
+      'ojo-buey-cardan',
+      'foco-superficie',
+      'aplique-pared',
+      'aplique-brazo',
+      'lampara-pie-tripode',
+      'flexo',
+    ]);
     expect(ids('deco')).toEqual(expect.arrayContaining(['cuadro-pequeno', 'cuadro-mediano', 'cuadro-grande', 'triptico', 'galeria', 'reloj-pared', 'reloj-grande', 'reloj-pie', 'cortinas', 'acuario']));
     const area = (id: string) => catalogItem(id).w * catalogItem(id).h;
     expect(area('cuadro-pequeno')).toBeLessThan(area('cuadro-mediano'));
@@ -380,7 +508,7 @@ describe('complementos', () => {
   });
 
   it('los pequeños se posan encima del mueble que tienen debajo: en su superficie, no en otros complementos', () => {
-    expect(CATALOG.filter((i) => i.rests).map((i) => i.id)).toEqual(['maceta-pequena', 'lampara-mesa', 'libros', 'jarron', 'frutero', 'acuario', 'globo']);
+    expect(CATALOG.filter((i) => i.rests).map((i) => i.id)).toEqual(['maceta-pequena', 'lampara-mesa', 'flexo', 'libros', 'jarron', 'frutero', 'acuario', 'globo']);
     let p = room();
     const put = (type: string, x: number, y: number, elevation = 0) => {
       const i = catalogItem(type);

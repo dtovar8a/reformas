@@ -7,6 +7,7 @@ import { assemble } from './assemble';
 import { darkMask, otsu, rasterInk, rasterPieces, type Raster } from './raster';
 import type { DetectParams, Detection } from './types';
 import { filledWalls, vectorInk, vectorPieces, type Seg } from './vector';
+import { findPillars } from './pillars';
 
 /** Líneas de un PDF o DXF en píxeles de la imagen de fondo: x1, y1, x2, y2, grosor, marcas. */
 export interface VectorData {
@@ -22,6 +23,8 @@ export const SEG_CURVE = 1;
 export const SEG_FILL = 2;
 /** De una capa que no es de muros (DXF): cuenta para ver puertas y ventanas, no para formar muros. */
 export const SEG_NOWALL = 4;
+/** De una capa de pilares (DXF): sus contornos cerrados son pilares. */
+export const SEG_PILLAR = 8;
 
 type Place = Pick<BgPlacement, 'cx' | 'cy' | 'cmPerPx' | 'rotation'>;
 
@@ -76,7 +79,16 @@ export function vectorSegs(v: VectorData, place: Place): Seg[] {
   const out: Seg[] = [];
   const s = v.segs;
   for (let i = 0; i + 5 < s.length; i += 6) {
-    out.push({ a: toWorld({ x: s[i], y: s[i + 1] }), b: toWorld({ x: s[i + 2], y: s[i + 3] }), w: s[i + 4] * place.cmPerPx, curve: (s[i + 5] & (SEG_CURVE | SEG_NOWALL)) !== 0, fill: (s[i + 5] & SEG_FILL) !== 0 });
+    const flags = s[i + 5];
+    out.push({
+      a: toWorld({ x: s[i], y: s[i + 1] }),
+      b: toWorld({ x: s[i + 2], y: s[i + 3] }),
+      w: s[i + 4] * place.cmPerPx,
+      curve: (flags & (SEG_CURVE | SEG_NOWALL | SEG_PILLAR)) !== 0,
+      fill: (flags & SEG_FILL) !== 0,
+      ...(flags & SEG_PILLAR ? { pillar: true } : {}),
+      ...(flags & SEG_CURVE ? { arc: true } : {}),
+    });
   }
   return out;
 }
@@ -85,5 +97,7 @@ export function detectVector(v: VectorData, place: Place, params: DetectParams):
   const segs = vectorSegs(v, place);
   const pieces = vectorPieces(segs, params, filledWalls(segs));
   const ink = vectorInk(segs, Math.max(1.5, place.cmPerPx * 1.5));
-  return assemble(pieces, ink, params, 1);
+  const det = assemble(pieces, ink, params, 1);
+  const pillars = findPillars(segs);
+  return pillars.length ? { ...det, pillars } : det;
 }

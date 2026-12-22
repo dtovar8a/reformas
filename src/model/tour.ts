@@ -5,6 +5,7 @@
 
 import { add, dist, mul, projectOnSegment, segmentIntersection } from './geometry';
 import { num2 } from './format';
+import { isFigureType } from './figures';
 import { furnitureAxes } from './furniture';
 import { openingRange, openingCenter, wallFrame } from './plan';
 import { detectRooms, pointInPolygon, roomAt, type Room } from './rooms';
@@ -114,7 +115,8 @@ function blockers(plan: Plan): Blockers {
     else for (const at of [s, e]) leaf(at, (e - s) / 2);
   }
   for (const m of Object.values(plan.furniture)) {
-    const tall = m.elevation <= 165 && m.elevation + m.height >= 110;
+    // Los habitantes no tapan la vista (como los muebles bajos), pero la cámara no se para encima.
+    const tall = !isFigureType(m.type) && m.elevation <= 165 && m.elevation + m.height >= 110;
     // Los bajos (mesas, camas, lavabos…) no tapan, pero tampoco se para encima de ellos.
     if (!tall && m.elevation >= 150) continue;
     const { ux, uy } = furnitureAxes(m.rotation);

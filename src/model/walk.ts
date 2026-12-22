@@ -4,9 +4,11 @@
 // estancia. Todo en cm y en el plano (y hacia abajo); los giros, en radianes (atan2(dy, dx)).
 
 import { add, dist, mul } from './geometry';
+import { doorAngle, doorClosed, hasLeaf } from './doors';
 import { furnitureAxes } from './furniture';
 import { openingRange, wallFrame } from './plan';
 import { detectRooms, pointInPolygon, type Room } from './rooms';
+import { footprintSize, onFloor } from './structure';
 import { planTour, tourRoomName } from './tour';
 import { DOOR_KINDS, isSeparator, type Furniture, type Plan, type Vec } from './types';
 
@@ -39,8 +41,8 @@ export const blocksWalk = (f: Pick<Furniture, 'elevation' | 'height'>): boolean 
 
 /**
  * Lo que no se puede atravesar: los muros en cajas, con sus puertas, pasos y balconeras abiertos (las
- * separaciones no son muro), las hojas de las puertas abatibles (en 3D están abiertas a 90°) y los
- * muebles que chocan.
+ * separaciones no son muro), las hojas de las puertas en la posición en que estén (abierta,
+ * entreabierta o cerrada: una puerta cerrada no deja pasar) y los muebles que chocan.
  */
 export function walkBlocks(plan: Plan): Block[] {
   const out: Block[] = [];
@@ -66,23 +68,43 @@ export function walkBlocks(plan: Plan): Block[] {
     piece(f.a, f.u, f.n, from, f.length + half, half);
   }
   for (const o of Object.values(plan.openings)) {
-    if (o.kind !== 'abatible' && o.kind !== 'doble') continue;
+    if (!hasLeaf(o.kind)) continue;
     const w = plan.walls[o.wallId];
     if (!w) continue;
     const f = wallFrame(plan, w);
     const [s, e] = openingRange(o).map((t) => Math.max(0, Math.min(f.length, t)));
     const nSide = mul(f.n, o.side);
-    const leaf = (at: number, len: number) => {
+    const t = (doorAngle(o) * Math.PI) / 180;
+    // Hoja abatible desde su jamba hacia `along`, girada t desde el hueco hacia el lado de apertura,
+    // como en 3D: gira por la arista de la cara del muro y su grueso queda hacia el hueco.
+    const swing = (at: number, along: Vec, len: number) => {
       const root = add(add(f.a, mul(f.u, at)), mul(nSide, w.thickness / 2));
-      out.push({ kind: 'leaf', c: add(root, mul(nSide, len / 2)), ux: f.u, uy: nSide, hw: 2, hd: len / 2 });
+      const dir = add(mul(along, Math.cos(t)), mul(nSide, Math.sin(t)));
+      const face = add(mul(nSide, Math.cos(t)), mul(along, -Math.sin(t)));
+      out.push({ kind: 'leaf', c: add(add(root, mul(dir, len / 2)), mul(face, -2)), ux: { x: -dir.y, y: dir.x }, uy: dir, hw: 2, hd: len / 2 });
     };
-    if (o.kind === 'abatible') leaf(o.hinge === 'a' ? s + 2 : e - 2, e - s);
-    else for (const at of [s + 2, e - 2]) leaf(at, (e - s) / 2);
+    if (o.kind === 'abatible') swing(o.hinge === 'a' ? s : e, o.hinge === 'a' ? f.u : mul(f.u, -1), e - s);
+    else if (o.kind === 'doble') {
+      swing(s, f.u, (e - s) / 2);
+      swing(e, mul(f.u, -1), (e - s) / 2);
+    } else if (doorClosed(o) > 0) {
+      // Corredera o empotrada cerrada (o a medias): la hoja tapa el hueco, o la mitad del lado de las bisagras.
+      const len = (e - s) * doorClosed(o);
+      const from = o.hinge === 'a' ? s : e - len;
+      out.push({ kind: 'leaf', c: add(f.a, mul(f.u, from + len / 2)), ux: f.u, uy: f.n, hw: len / 2, hd: w.thickness / 2 });
+    }
   }
   for (const m of Object.values(plan.furniture)) {
     if (!blocksWalk(m)) continue;
     const { ux, uy } = furnitureAxes(m.rotation);
     out.push({ kind: 'furniture', c: { x: m.x, y: m.y }, ux, uy, hw: m.width / 2, hd: m.depth / 2 });
+  }
+  // Pilares, bajantes y patinillos, como muro (los redondos, en su cuadrado).
+  for (const e of Object.values(plan.structure)) {
+    if (!onFloor(e)) continue;
+    const { ux, uy } = furnitureAxes(e.rotation);
+    const sz = footprintSize(e);
+    out.push({ kind: 'wall', c: { x: e.x, y: e.y }, ux, uy, hw: sz.width / 2, hd: sz.depth / 2 });
   }
   return out;
 }
@@ -149,6 +171,37 @@ export interface WalkInput {
 
 export const NO_INPUT: WalkInput = { forward: 0, strafe: 0, turn: 0, run: false };
 
+/** Hasta dónde se mira arriba y abajo (en radianes) y lo rápido que sube o baja la mirada con Ctrl+↑ ↓. */
+export const MAX_PITCH = (55 * Math.PI) / 180;
+export const TILT = (60 * Math.PI) / 180;
+
+/**
+ * Lo que piden las teclas pulsadas (en minúscula, como las da KeyboardEvent.key: 'w', 'arrowup',
+ * 'shift', 'control'…) y el mando táctil (x a la derecha e y hacia abajo, hasta 1). W S y ↑ ↓ andan,
+ * A D van de lado, ← → giran y Mayús corre. Con Ctrl, las flechas cambian: ← → van de lado y ↑ ↓ suben
+ * o bajan la mirada sin moverse, como quien se queda quieto y mira al techo o al suelo (tilt: 1 arriba,
+ * −1 abajo).
+ */
+export function keysInput(keys: ReadonlySet<string>, stick: Vec | null = null): { input: WalkInput; tilt: number } {
+  const has = (k: string) => keys.has(k);
+  const axis = (plus: boolean, minus: boolean) => (plus ? 1 : 0) - (minus ? 1 : 0);
+  const clamp1 = (v: number) => Math.max(-1, Math.min(1, v));
+  const ctrl = has('control');
+  const [up, down, left, right] = ['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].map(has);
+  return {
+    input: {
+      forward: clamp1(axis(has('w') || (!ctrl && up), has('s') || (!ctrl && down)) - (stick?.y ?? 0)),
+      strafe: clamp1(axis(has('d') || (ctrl && right), has('a') || (ctrl && left)) + (stick?.x ?? 0)),
+      turn: ctrl ? 0 : axis(right, left),
+      run: has('shift'),
+    },
+    tilt: ctrl ? axis(up, down) : 0,
+  };
+}
+
+/** Sube (tilt 1) o baja (−1) la mirada durante dt segundos, sin pasar de MAX_PITCH. */
+export const tiltPitch = (pitch: number, tilt: number, dt: number): number => Math.max(-MAX_PITCH, Math.min(MAX_PITCH, pitch + tilt * TILT * dt));
+
 /** Hacia delante y hacia la derecha de quien mira con el giro yaw. */
 export const facing = (yaw: number): { f: Vec; r: Vec } => ({ f: { x: Math.cos(yaw), y: Math.sin(yaw) }, r: { x: -Math.sin(yaw), y: Math.cos(yaw) } });
 
@@ -175,8 +228,14 @@ export function stepWalk(blocks: Block[], s: WalkState, input: WalkInput, dt: nu
   const n = Math.max(1, Math.ceil(Math.hypot(dx, dy) / SUBSTEP));
   let pos = s.pos;
   for (let i = 0; i < n; i++) pos = collide(blocks, { x: pos.x + dx / n, y: pos.y + dy / n });
-  // Si una pared lo ha parado, la velocidad que queda es la que de verdad ha llevado.
-  if (dt > 0) vel = { x: (pos.x - s.pos.x) / dt, y: (pos.y - s.pos.y) / dt };
+  // Si una pared lo ha parado, la velocidad que queda es la que de verdad ha llevado; pero lo que un
+  // choque le empuja para separarlo no es velocidad (si no, quieto junto a una pared se iría deslizando).
+  if (dt > 0) {
+    const real = { x: (pos.x - s.pos.x) / dt, y: (pos.y - s.pos.y) / dt };
+    const top = Math.hypot(vel.x, vel.y);
+    const m = Math.hypot(real.x, real.y);
+    vel = m > top ? (top > 0 ? { x: (real.x / m) * top, y: (real.y / m) * top } : { x: 0, y: 0 }) : real;
+  }
   if (len === 0 && Math.hypot(vel.x, vel.y) < 2) vel = { x: 0, y: 0 };
   return { pos, yaw, vel };
 }

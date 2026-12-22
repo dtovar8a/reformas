@@ -4,12 +4,15 @@
 import { create } from 'zustand';
 import { dist } from '../model/geometry';
 import { newId } from '../model/ids';
-import { deleteItems, emptyPlan, emptySelection, planBounds, removeRoomTags, scalePlan, upsertRoomTag, type Selection } from '../model/plan';
+import { deleteItems, emptyPlan, emptySelection, kept, planBounds, removeRoomTags, scalePlan, upsertRoomTag, type Selection } from '../model/plan';
 import { sanitizeRules, type CheckRules } from '../model/checks';
 import { roomAt } from '../model/rooms';
 import { newId as newFurnitureId } from '../model/ids';
 import { duplicateFurniture, type FurnitureTemplate, type MyFurniture } from '../model/furniture';
-import type { BgImage, BgPlacement, Draft, Id, OpeningKind, Plan, ProjectMeta, Vec, Version, VersionInfo, WallKind, FixtureKind } from '../model/types';
+import { expandGroups, groupFurniture, groupMembers, groupsIn, ungroupFurniture } from '../model/groups';
+import type { BgImage, BgPlacement, Draft, Id, OpeningKind, Plan, ProjectMeta, Vec, Version, VersionInfo, WallKind, FixtureKind, StructureKind } from '../model/types';
+import { defaultDrafts, type StructureDraft } from '../model/structure';
+import { allLocked, lockableOf, lockCount, setLocked } from '../model/locks';
 import { FORMAT, OPENING_DEFAULTS, WALL_DEFAULTS } from '../model/types';
 import { importPlanFile, type DxfChoice } from '../import/importPlan';
 import { applyDetection } from '../import/detect/apply';
@@ -19,9 +22,9 @@ import type { Raster } from '../import/detect/raster';
 import { DEFAULT_DETECT, type DetectParams, type Detection } from '../import/detect/types';
 import { filledWalls } from '../import/detect/vector';
 import { planJson, type Repository } from '../storage/repository';
-import { bgCorners, fitRect, MAX_ZOOM, MIN_ZOOM, screenToWorld, type View, type Viewport } from './viewMath';
+import { bgCorners, fitPoints, MAX_ZOOM, MIN_ZOOM, normRot, screenToWorld, type View, type Viewport } from './viewMath';
 
-export type Tool = 'select' | 'wall' | 'door' | 'window' | 'furniture' | 'fixture' | 'measure' | 'pan' | 'calibrate' | 'moveBg' | 'detect';
+export type Tool = 'select' | 'wall' | 'door' | 'window' | 'furniture' | 'fixture' | 'structure' | 'measure' | 'pan' | 'calibrate' | 'moveBg' | 'detect';
 
 /** De dónde sale la detección: los píxeles de la imagen o las líneas del PDF o DXF. */
 export type DetectSource = 'imagen' | 'lineas';
@@ -101,6 +104,9 @@ export interface EditorState {
   /** Instalación que se pone con su herramienta, y la altura de cada tipo (si se ha cambiado). */
   fixtureKind: FixtureKind;
   fixtureHeight: Partial<Record<FixtureKind, number>>;
+  /** Elemento de estructura que se pone con su herramienta, y las medidas elegidas para cada tipo. */
+  structureKind: StructureKind;
+  structureDrafts: Record<StructureKind, StructureDraft>;
   showFurniture: boolean;
   /** Ventana grande abierta desde la barra de herramientas o un atajo. */
   dialog: 'budget' | 'export' | null;
@@ -141,10 +147,15 @@ export interface EditorActions {
   setTool(tool: Tool): void;
   setPanel(panel: Panel): void;
   setNotice(notice: string | null): void;
+  /** Aviso que se quita solo al rato (si no lo ha cambiado otro). */
+  flashNotice(notice: string, ms?: number): void;
   setViewport(vp: Viewport): void;
   setView(view: View): void;
   zoomAt(screen: Vec, factor: number): void;
   fitView(): void;
+  /** Gira la vista 2D (no el plano) alrededor del centro de la pantalla; se guarda con el proyecto. */
+  rotateView(deg: number): void;
+  setViewRotation(deg: number): void;
   importBackground(file: File, pdfPage?: number, dxf?: DxfChoice): Promise<void>;
   removeBackground(): Promise<void>;
   setBgView(patch: Partial<Pick<BgImage, 'opacity' | 'visible'>>): void;
@@ -152,8 +163,13 @@ export interface EditorActions {
   requestCalibration(a: Vec, b: Vec): void;
   calibrate(realCm: number, adjustDrawn: boolean): void;
   cancelCalibration(): void;
-  saveVersion(name: string, note: string): Promise<void>;
+  /** Guarda el borrador como versión nueva o, con `replace`, en esa versión (sustituye su plano). */
+  saveVersion(name: string, note: string, replace?: Id): Promise<void>;
   openVersion(id: Id): Promise<void>;
+  /** Cambia el nombre y la nota de una versión (su plano no). */
+  renameVersion(id: Id, name: string, note: string): Promise<void>;
+  /** Borra una versión del disco. El borrador no cambia. */
+  deleteVersion(id: Id): Promise<void>;
   updateMeta(patch: Partial<Pick<ProjectMeta, 'name' | 'address' | 'notes'>>): void;
   setShowDims(on: boolean): void;
   setShowRooms(on: boolean): void;
@@ -170,6 +186,15 @@ export interface EditorActions {
   setCheckRules(rules: CheckRules): void;
   /** Duplica los muebles seleccionados, un poco desplazados, y selecciona las copias. */
   duplicateSelection(): void;
+  /** Agrupa los muebles seleccionados (Ctrl+G); los grupos que hubiera entre ellos se funden. */
+  groupSelection(): void;
+  /** Deshace los grupos de los muebles seleccionados (Ctrl+Mayús+G). */
+  ungroupSelection(): void;
+  /**
+   * Bloquea o desbloquea la estructura seleccionada (Ctrl+Mayús+L). Sin decir cuál: si toda está
+   * bloqueada, la desbloquea; si no, la bloquea entera.
+   */
+  lockSelection(locked?: boolean): void;
   addMyFurniture(template: FurnitureTemplate): Promise<void>;
   removeMyFurniture(id: Id): Promise<void>;
   /** Detecta muros, puertas y ventanas en el plano de fondo (o repite con otros ajustes). */
@@ -198,7 +223,7 @@ const initial = (): EditorState => ({
   doorKind: 'abatible',
   windowKind: 'ventana',
   openingWidth: Object.fromEntries(Object.entries(OPENING_DEFAULTS).map(([k, v]) => [k, v.width])) as Record<OpeningKind, number>,
-  view: { x: 500, y: 400, zoom: 0.8 },
+  view: { x: 500, y: 400, zoom: 0.8, rot: 0 },
   viewport: { w: 0, h: 0 },
   showDims: true,
   showRooms: true,
@@ -209,6 +234,8 @@ const initial = (): EditorState => ({
   placing: null,
   fixtureKind: 'enchufe',
   fixtureHeight: {},
+  structureKind: 'pilar',
+  structureDrafts: defaultDrafts(),
   showFurniture: true,
   showChecks: false,
   checkRules: loadRules(),
@@ -263,6 +290,7 @@ export function validSelection(sel: Selection, plan: Plan): Selection {
     nodes: sel.nodes.filter((id) => plan.nodes[id]),
     furniture: sel.furniture.filter((id) => plan.furniture[id]),
     fixtures: sel.fixtures.filter((id) => plan.fixtures[id]),
+    structure: sel.structure.filter((id) => plan.structure[id]),
     room: sel.room && roomAt(plan, sel.room) ? sel.room : null,
   };
 }
@@ -309,6 +337,7 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
       repo,
       dir,
       meta: bundle.meta,
+      view: { ...initial().view, rot: normRot(bundle.meta.viewRotation ?? 0) },
       bgImage,
       bgUrl,
       doc: { plan: bundle.draft.plan, bg },
@@ -387,13 +416,14 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
 
   select(sel) {
     const selection = { ...emptySelection(), ...sel };
-    const any = selection.walls.length + selection.openings.length + selection.nodes.length + selection.furniture.length + selection.fixtures.length > 0 || selection.room !== null;
+    const any =
+      selection.walls.length + selection.openings.length + selection.nodes.length + selection.furniture.length + selection.fixtures.length + selection.structure.length > 0 || selection.room !== null;
     set(any ? { selection, panel: 'selection' } : { selection });
   },
 
   deleteSelection() {
     const { selection } = get();
-    if (!selection.walls.length && !selection.openings.length && !selection.nodes.length && !selection.furniture.length && !selection.fixtures.length) {
+    if (!selection.walls.length && !selection.openings.length && !selection.nodes.length && !selection.furniture.length && !selection.fixtures.length && !selection.structure.length) {
       // Con una estancia seleccionada, Suprimir le quita el nombre (los muros se quedan).
       const room = selection.room && roomAt(get().doc.plan, selection.room);
       // Supr quita el nombre y el uso; si tiene acabados, la etiqueta se queda para no perderlos.
@@ -405,8 +435,25 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
         });
       return;
     }
+    // Lo bloqueado no se borra (ni los nudos y muros que se lo llevarían): se queda, seleccionado, y se avisa.
+    const plan = get().doc.plan;
+    const keep = kept(plan, selection);
+    const n = keep.walls.length + keep.nodes.length + keep.openings.length + keep.structure.length;
+    const total = selection.walls.length + selection.openings.length + selection.nodes.length + selection.furniture.length + selection.fixtures.length + selection.structure.length;
+    if (n) {
+      get().flashNotice(
+        n === total && n === 1
+          ? keep.nodes.length
+            ? 'Nudo de un muro bloqueado: no se borra (se llevaría el muro).'
+            : 'Elemento bloqueado: quítale «Bloquear» en el panel (o pulsa Ctrl+Mayús+L) para borrarlo.'
+          : n === 1
+            ? 'Un elemento bloqueado se queda: desbloquéalo para borrarlo.'
+            : `${n} elementos bloqueados se quedan: desbloquéalos para borrarlos.`,
+      );
+      if (n === total) return;
+    }
     get().commitPlan((p) => deleteItems(p, selection));
-    set({ selection: emptySelection() });
+    set({ selection: n ? { ...emptySelection(), ...keep } : emptySelection() });
   },
 
   setTool(tool) {
@@ -459,6 +506,35 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
       return np;
     });
     get().select({ furniture: copies });
+  },
+
+  groupSelection() {
+    const s = get();
+    const ids = s.selection.furniture;
+    if (expandGroups(s.doc.plan, ids).length < 2) return;
+    let gid: Id | null = null;
+    s.commitPlan((p) => {
+      const [np, g] = groupFurniture(p, ids);
+      gid = g;
+      return np;
+    });
+    if (gid) get().select({ furniture: groupMembers(get().doc.plan, gid) });
+  },
+
+  ungroupSelection() {
+    const s = get();
+    const gids = groupsIn(s.doc.plan, s.selection.furniture);
+    if (!gids.length) return;
+    // Siguen seleccionados, ya sueltos.
+    s.commitPlan((p) => ungroupFurniture(p, gids));
+  },
+
+  lockSelection(locked) {
+    const s = get();
+    const l = lockableOf(s.doc.plan, s.selection);
+    if (!lockCount(l)) return;
+    const to = locked ?? !allLocked(s.doc.plan, l);
+    s.commitPlan((p) => setLocked(p, l, to));
   },
 
   async addMyFurniture(template) {
@@ -573,6 +649,13 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
     set({ notice });
   },
 
+  flashNotice(notice, ms = 4500) {
+    set({ notice });
+    setTimeout(() => {
+      if (get().notice === notice) set({ notice: null });
+    }, ms);
+  },
+
   setViewport(vp) {
     set({ viewport: vp });
     if (fitPending && vp.w > 0 && vp.h > 0) get().fitView();
@@ -586,13 +669,9 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
     const { view, viewport } = get();
     const world = screenToWorld(screen, view, viewport);
     const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, view.zoom * factor));
-    set({
-      view: {
-        zoom,
-        x: world.x - (screen.x - viewport.w / 2) / zoom,
-        y: world.y - (screen.y - viewport.h / 2) / zoom,
-      },
-    });
+    // El punto bajo el cursor no se mueve: el centro es ese punto menos lo que dista del centro de la pantalla.
+    const off = screenToWorld(screen, { x: 0, y: 0, zoom, rot: view.rot }, viewport);
+    set({ view: { ...view, zoom, x: world.x - off.x, y: world.y - off.y } });
   },
 
   fitView() {
@@ -604,15 +683,24 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
     fitPending = false;
     const pts: Vec[] = [];
     const b = planBounds(doc.plan);
-    if (b) pts.push({ x: b.minX, y: b.minY }, { x: b.maxX, y: b.maxY });
+    if (b) pts.push({ x: b.minX, y: b.minY }, { x: b.maxX, y: b.minY }, { x: b.maxX, y: b.maxY }, { x: b.minX, y: b.maxY });
     if (bgImage && doc.bg && bgImage.visible) pts.push(...bgCorners(bgImage, doc.bg));
-    if (!pts.length) {
-      set({ view: fitRect(0, 0, 1200, 900, viewport) });
-      return;
-    }
-    const xs = pts.map((p) => p.x);
-    const ys = pts.map((p) => p.y);
-    set({ view: fitRect(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), viewport) });
+    if (!pts.length) pts.push({ x: 0, y: 0 }, { x: 1200, y: 0 }, { x: 1200, y: 900 }, { x: 0, y: 900 });
+    set({ view: fitPoints(pts, viewport, get().view.rot) });
+  },
+
+  rotateView(deg) {
+    get().setViewRotation(get().view.rot + deg);
+  },
+
+  setViewRotation(deg) {
+    const { view, meta } = get();
+    // A centésimas de grado (sin restos como 53,129999…), entre 0 y 360.
+    const r = Math.round(normRot(deg) * 100) / 100;
+    const rot = r >= 360 ? 0 : r;
+    if (rot === view.rot) return;
+    // Gira alrededor del centro de la pantalla: el punto del centro (view.x, view.y) se queda.
+    set({ view: { ...view, rot }, ...(meta ? { meta: { ...meta, viewRotation: rot } } : {}) });
   },
 
   async importBackground(file, pdfPage = 1, dxf) {
@@ -705,9 +793,25 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
     set({ calibration: null });
   },
 
-  async saveVersion(name, note) {
+  async saveVersion(name, note, replace) {
     const s = get();
     if (!s.repo || !s.dir) return;
+    if (replace) {
+      const old = s.versions.find((v) => v.id === replace);
+      if (!old) throw new Error('No se encuentra la versión.');
+      const v: Version = { ...old, format: FORMAT, name: name.trim() || old.name, note: note.trim(), edited: new Date().toISOString(), plan: s.doc.plan };
+      await s.repo.saveVersion(s.dir, v);
+      versionPlans.set(v.id, v.plan);
+      const now = get();
+      set({
+        versions: now.versions.map((x) => (x.id === v.id ? info(v) : x)),
+        baseVersion: v.id,
+        baseJson: planJson(v.plan),
+        // Las obras que se miran respecto a esa versión, con su plano nuevo.
+        ...(now.obrasRef === v.id ? { obrasPlan: v.plan } : {}),
+      });
+      return;
+    }
     const number = s.versions.reduce((m, v) => Math.max(m, v.number), 0) + 1;
     const v: Version = {
       format: FORMAT,
@@ -732,6 +836,45 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
     if (!plan) throw new Error('No se encuentra la versión.');
     get().commit((d) => ({ ...d, plan }));
     set({ baseVersion: id, baseJson: planJson(plan), selection: emptySelection() });
+  },
+
+  async renameVersion(id, name, note) {
+    const s = get();
+    if (!s.repo || !s.dir) return;
+    const old = s.versions.find((v) => v.id === id);
+    if (!old) throw new Error('No se encuentra la versión.');
+    if (!versionPlans.has(id)) for (const v of await s.repo.listVersions(s.dir)) versionPlans.set(v.id, v.plan);
+    const plan = versionPlans.get(id);
+    if (!plan) throw new Error('No se encuentra la versión.');
+    const v: Version = { ...old, format: FORMAT, name: name.trim() || old.name, note: note.trim(), plan };
+    await s.repo.saveVersion(s.dir, v);
+    set({ versions: get().versions.map((x) => (x.id === id ? info(v) : x)) });
+  },
+
+  async deleteVersion(id) {
+    const s = get();
+    if (!s.repo || !s.dir) return;
+    const gone = s.versions.find((v) => v.id === id);
+    if (!gone) return;
+    if (!versionPlans.size || s.versions.some((v) => !versionPlans.has(v.id))) for (const v of await s.repo.listVersions(s.dir)) versionPlans.set(v.id, v.plan);
+    await s.repo.removeVersion(s.dir, gone.number);
+    // Las que partían de ella pasan a partir de la suya.
+    const children = s.versions.filter((v) => v.parent === id);
+    for (const c of children) {
+      const plan = versionPlans.get(c.id);
+      if (plan) await s.repo.saveVersion(s.dir, { ...c, parent: gone.parent, plan });
+    }
+    versionPlans.delete(id);
+    const now = get();
+    const versions = now.versions.filter((v) => v.id !== id).map((v) => (v.parent === id ? { ...v, parent: gone.parent } : v));
+    set({
+      versions,
+      // El borrador que partía de ella ya no parte de ninguna: lo que tiene no está en ninguna versión.
+      ...(now.baseVersion === id ? { baseVersion: null, baseJson: planJson(emptyPlan()) } : {}),
+      ...(now.v3d.source === id ? { v3d: { ...now.v3d, source: 'draft' } } : {}),
+    });
+    // Las obras se miraban respecto a ella: respecto a la primera que quede, o se dejan de ver.
+    if (now.obrasRef === id) await get().setObras(versions[0]?.id ?? null);
   },
 
   updateMeta(patch) {

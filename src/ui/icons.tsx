@@ -62,6 +62,30 @@ export const IconRedo = () => (
     <path d="M20 9H10a6 6 0 0 0 0 12h3" />
   </Icon>
 );
+/** Girar a la izquierda (al contrario que las agujas del reloj). */
+export const IconRotateLeft = () => (
+  <Icon>
+    <path d="M4 4.5v5h5" />
+    <path d="M4.4 9.5A8 8 0 1 1 5 15.5" />
+    <rect x="9.5" y="9.5" width="5" height="5" rx="0.6" />
+  </Icon>
+);
+/** Girar a la derecha (como las agujas del reloj). */
+export const IconRotateRight = () => (
+  <Icon>
+    <path d="M20 4.5v5h-5" />
+    <path d="M19.6 9.5A8 8 0 1 0 19 15.5" />
+    <rect x="9.5" y="9.5" width="5" height="5" rx="0.6" />
+  </Icon>
+);
+/** Flecha que señala hacia dónde queda el «arriba» del plano con la vista girada deg grados. */
+export const IconNorth = ({ deg }: { deg: number }) => (
+  <Icon>
+    <g transform={`rotate(${Math.round(deg * 10) / 10} 12 12)`}>
+      <path d="M12 3l6 17-6-4.2L6 20z" fill="currentColor" />
+    </g>
+  </Icon>
+);
 export const IconFit = () => (
   <Icon>
     <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
@@ -89,6 +113,19 @@ export const IconPlug = () => (
     <circle cx="12" cy="12" r="8" />
     <circle cx="9" cy="12" r="1.2" fill="currentColor" />
     <circle cx="15" cy="12" r="1.2" fill="currentColor" />
+  </Icon>
+);
+/** Estructura: una viga sobre un pilar. */
+export const IconLock = ({ size = 16 }: { size?: number }) => (
+  <Icon size={size}>
+    <rect x="5" y="11" width="14" height="10" rx="2" />
+    <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+  </Icon>
+);
+export const IconColumn = () => (
+  <Icon>
+    <path d="M3 5h18v4H3z" />
+    <path d="M9.5 9v11h5V9" fill="currentColor" />
   </Icon>
 );
 export const IconAlert = () => (

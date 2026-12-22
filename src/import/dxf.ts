@@ -4,7 +4,7 @@
 // De ahí sale la imagen de fondo y las líneas para detectar los muros; la escala viene del fichero.
 
 import type { VectorData } from './detect/detect';
-import { SEG_CURVE, SEG_FILL, SEG_NOWALL } from './detect/detect';
+import { SEG_CURVE, SEG_FILL, SEG_NOWALL, SEG_PILLAR } from './detect/detect';
 
 export type DxfUnit = 'mm' | 'cm' | 'm' | 'in' | 'ft';
 
@@ -380,6 +380,9 @@ export function guessUnits(d: DxfDrawing): DxfUnit {
 /** Capas que por el nombre son de muros. */
 export const WALL_LAYER = /muro|wall|tabiq|fachad|cerram|estruct|pilar|partic/i;
 
+/** Capas de pilares: sus contornos cerrados pasan al plano como pilares, no como muros. */
+export const PILLAR_LAYER = /pilar|column|soporte/i;
+
 /** Capas que se suelen apagar para detectar muros (cotas, textos, muebles, tramas, ejes). */
 export const NOISE_LAYER = /cota|dim|text|txt|rotul|mobil|mueble|amueb|furn|sanit|hatch|trama|sombr|eje|grid|rejil|anota|title|cajet/i;
 
@@ -456,6 +459,7 @@ export function dxfImage(d: DxfDrawing, layers: Set<number>, unit: DxfUnit, wall
   const Y = (y: number) => Math.round(((ext.maxY - y) * k * ppc + PAD) * 10) / 10;
   const inside = (x: number, y: number) => x >= -PAD && x <= width + PAD && y >= -PAD && y <= height + PAD;
   const segs: number[] = [];
+  const pillarLayer = d.layers.map((l) => PILLAR_LAYER.test(l.name));
   for (let i = 0; i < d.segLayer.length; i++) {
     if (!layers.has(d.segLayer[i])) continue;
     const x1 = X(d.segs[i * 4]);
@@ -463,7 +467,8 @@ export function dxfImage(d: DxfDrawing, layers: Set<number>, unit: DxfUnit, wall
     const x2 = X(d.segs[i * 4 + 2]);
     const y2 = Y(d.segs[i * 4 + 3]);
     if (!inside((x1 + x2) / 2, (y1 + y2) / 2)) continue;
-    segs.push(x1, y1, x2, y2, 0, d.segFlags[i] | (walls.has(d.segLayer[i]) ? 0 : SEG_NOWALL));
+    const pillar = pillarLayer[d.segLayer[i]] ? SEG_PILLAR | SEG_NOWALL : 0;
+    segs.push(x1, y1, x2, y2, 0, d.segFlags[i] | pillar | (walls.has(d.segLayer[i]) ? 0 : SEG_NOWALL));
   }
   const fills = d.fills.filter((f) => layers.has(f.layer)).map((f) => f.pts.map((v, j) => (j % 2 === 0 ? X(v) : Y(v))));
   return { vector: { format: 1, kind: 'dxf', width, height, segs }, cmPerPx: 1 / ppc, fills };

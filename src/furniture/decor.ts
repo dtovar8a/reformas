@@ -158,6 +158,19 @@ const ledBand = (x: number, y: number, w: number, d: number, z: number, h: numbe
 /** Pantalla encendida: cilindro de luz que se cierra hacia arriba. */
 const shade = (cx: number, cy: number, r: number, z0: number, h: number, taper = 0.72): Part => ({ k: 'cyl', cx, cy, rx: r, ry: r, z0, h, m: 'light', taper });
 
+/** Luz encendida plana o cilíndrica (la lente de un ojo de buey, la de un foco). */
+const lit = (cx: number, cy: number, r: number, z0: number, h: number, taper = 1): Part => shade(cx, cy, r, z0, h, taper);
+
+/** Una luz en el plano: el círculo con la cruz de los planos de electricidad. */
+function lum(w: number, d: number): Prim[] {
+  const R = Math.min(w, d) / 2;
+  const k = R * 0.7;
+  return [circle(w / 2, d / 2, R), line(w / 2 - k, d / 2 - k, w / 2 + k, d / 2 + k), line(w / 2 + k, d / 2 - k, w / 2 - k, d / 2 + k)];
+}
+
+/** Nota de los ojos de buey: el agujero del techo y la separación de siempre. */
+const downInfo = (w: number) => `Agujero en el techo de unos ${Math.round(w * 0.85)} cm. Entre ojos de buey se suele dejar de 80 a 120 cm, y unos 50 cm hasta la pared.`;
+
 /** Parte fraccionaria de i · φ: un reparto que parece al azar pero sale siempre igual. */
 const jitter = (i: number) => (i * 0.618034) % 1;
 
@@ -989,12 +1002,13 @@ export const DECOR: CatalogItem[] = [
   },
   {
     id: 'lampara-techo',
-    name: 'Lámpara de techo',
+    name: 'Lámpara de techo de campana',
     cat: 'luz',
     w: 45,
     d: 45,
     h: 75,
     z0: 175,
+    ceiling: true,
     plan: (w, d) => [circle(w / 2, d / 2, Math.min(w, d) / 2), circle(w / 2, d / 2, 3)],
     // Florón en el techo, cable y campana abierta por abajo con la bombilla asomando.
     body(w, d, h) {
@@ -1004,6 +1018,416 @@ export const DECOR: CatalogItem[] = [
         ccyl(w / 2, d / 2, 0.4, 24, h - 26, C.black),
         ccyl(w / 2, d / 2, R, 4, 22, C.black, 0.25),
         ball(w / 2, d / 2, R * 0.35, R * 0.35, 0, R * 0.4, 'light'),
+      ];
+    },
+  },
+  {
+    id: 'lampara-techo-plafon',
+    name: 'Plafón de techo',
+    cat: 'luz',
+    w: 40,
+    d: 40,
+    h: 10,
+    z0: 250,
+    ceiling: true,
+    plan: (w, d) => [circle(w / 2, d / 2, Math.min(w, d) / 2), circle(w / 2, d / 2, (Math.min(w, d) / 2) * 0.8, { fill: 'none' })],
+    // Aro blanco pegado al techo y el difusor de luz debajo, un poco abombado.
+    body(w, d, h) {
+      const R = Math.min(w, d) / 2;
+      return [ccyl(w / 2, d / 2, R, h * 0.75, h * 0.25, C.white), lit(w / 2, d / 2, R * 0.9, 0, h * 0.75, 1.1)];
+    },
+  },
+  {
+    id: 'lampara-techo-globo',
+    name: 'Lámpara colgante de globo',
+    cat: 'luz',
+    w: 30,
+    d: 30,
+    h: 80,
+    z0: 180,
+    ceiling: true,
+    plan: (w, d) => [circle(w / 2, d / 2, Math.min(w, d) / 2), circle(w / 2, d / 2, 2.5)],
+    // Florón de latón, cable y globo de cristal opal encendido.
+    body(w, d, h) {
+      const R = Math.min(w, d, h * 0.6) / 2;
+      const cable = 2 * R + 3;
+      return [
+        ccyl(w / 2, d / 2, Math.min(6, R * 0.5), h - 2, 2, C.brass),
+        ccyl(w / 2, d / 2, 0.4, cable, Math.max(0.5, h - 2 - cable), C.black),
+        ccyl(w / 2, d / 2, R * 0.2, 2 * R - 1, 4, C.brass),
+        ball(w / 2, d / 2, R, R, 0, 2 * R, 'light'),
+      ];
+    },
+  },
+  {
+    id: 'lampara-techo-ratan',
+    name: 'Lámpara colgante de ratán',
+    cat: 'luz',
+    w: 50,
+    d: 50,
+    h: 75,
+    z0: 185,
+    ceiling: true,
+    plan: (w, d) => [circle(w / 2, d / 2, Math.min(w, d) / 2), circle(w / 2, d / 2, (Math.min(w, d) / 2) * 0.55, { fill: 'none' }), circle(w / 2, d / 2, 3)],
+    // Campana de fibra natural, ancha y baja, con la bombilla asomando por debajo.
+    body(w, d, h) {
+      const R = Math.min(w, d) / 2;
+      const sh = Math.min(30, h * 0.45);
+      return [
+        ccyl(w / 2, d / 2, 6, h - 2, 2, C.wood),
+        ccyl(w / 2, d / 2, 0.4, 3 + sh, Math.max(0.5, h - 5 - sh), C.black),
+        ccyl(w / 2, d / 2, R, 3, sh, '#c8a165', 0.3),
+        ball(w / 2, d / 2, R * 0.3, R * 0.3, 0, R * 0.45, 'light'),
+      ];
+    },
+  },
+  {
+    id: 'lampara-techo-triple',
+    name: 'Lámpara colgante triple (isla o mesa)',
+    cat: 'luz',
+    also: ['comedor', 'cocina'],
+    w: 120,
+    d: 25,
+    h: 85,
+    z0: 175,
+    ceiling: true,
+    plan(w, d) {
+      const R = Math.min(w / 7, d / 2, 14);
+      return [rect(0, d / 2 - 2, w, 4), ...[0, 1, 2].map((i) => circle((w * (i + 0.5)) / 3, d / 2, R))];
+    },
+    // Barra en el techo y tres campanas negras, cada una con su cable y su bombilla.
+    body(w, d, h) {
+      const R = Math.min(w / 7, d / 2, 14);
+      const sh = Math.min(20, h * 0.3);
+      const out: Part[] = [cbox(0, d / 2 - 2, w, 4, h - 2, 2, C.black)];
+      for (let i = 0; i < 3; i++) {
+        const cx = (w * (i + 0.5)) / 3;
+        out.push(
+          ccyl(cx, d / 2, R, 3, sh, C.black, 0.35),
+          ccyl(cx, d / 2, Math.min(1.5, R * 0.3), 2 + sh, 2, C.brass),
+          ccyl(cx, d / 2, 0.35, 4 + sh, Math.max(0.5, h - 6 - sh), C.black),
+          ball(cx, d / 2, R * 0.35, R * 0.35, 0, R * 0.5, 'light'),
+        );
+      }
+      return out;
+    },
+  },
+  {
+    id: 'lampara-techo-arana',
+    name: 'Lámpara de araña',
+    cat: 'luz',
+    w: 70,
+    d: 70,
+    h: 85,
+    z0: 175,
+    ceiling: true,
+    plan(w, d) {
+      const R = Math.min(w, d) / 2;
+      return [circle(w / 2, d / 2, R), circle(w / 2, d / 2, R - 3, { fill: 'none' }), circle(w / 2, d / 2, 4)];
+    },
+    // Florón y vástago de latón, cuerpo central, aro con ocho velas encendidas y lágrimas de cristal.
+    body(w, d, h) {
+      const cx = w / 2;
+      const cy = d / 2;
+      const Ra = Math.min(w, d) / 2 - 3;
+      const za = Math.min(25, h * 0.3);
+      const out: Part[] = [
+        ccyl(cx, cy, 7, h - 2, 2, C.brass),
+        ccyl(cx, cy, 0.8, za + 14, Math.max(0.5, h - 16 - za), C.brass),
+        cball(cx, cy, 5, 5, za - 4, 18, C.brass),
+        cbox(cx - Ra, cy - 0.6, 2 * Ra, 1.2, za, 1.2, C.brass),
+        cbox(cx - 0.6, cy - Ra, 1.2, 2 * Ra, za, 1.2, C.brass),
+      ];
+      for (let i = 0; i < 16; i++) {
+        const a = (i * Math.PI) / 8;
+        out.push(cball(cx + Ra * Math.cos(a), cy + Ra * Math.sin(a), 1, 1, za, 1.6, C.brass));
+      }
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        const px = cx + Ra * Math.cos(a);
+        const py = cy + Ra * Math.sin(a);
+        out.push(ccyl(px, py, 2.2, za + 1, 1.5, C.brass, 1.3), ccyl(px, py, 1.1, za + 2.5, 7, C.cream), ball(px, py, 1.1, 1.1, za + 9.5, 3, 'light'));
+        const b = a + Math.PI / 8;
+        out.push({ k: 'ball', cx: cx + Ra * 0.8 * Math.cos(b), cy: cy + Ra * 0.8 * Math.sin(b), rx: 1.2, ry: 1.2, z0: za - 6, h: 4, m: 'glass' });
+      }
+      return out;
+    },
+  },
+  {
+    id: 'lampara-techo-carril',
+    name: 'Carril de focos',
+    cat: 'luz',
+    w: 150,
+    d: 6,
+    h: 16,
+    z0: 244,
+    ceiling: true,
+    plan(w, d) {
+      const n = Math.max(2, Math.round(w / 40));
+      return [rect(0, d / 2 - 1.5, w, 3), ...Array.from({ length: n }, (_, i) => circle((w * (i + 0.5)) / n, d / 2, Math.min(3.2, d / 2)))];
+    },
+    // Carril negro en el techo con un foco cada 40 cm, cada uno con su adaptador.
+    body(w, d, h) {
+      const n = Math.max(2, Math.round(w / 40));
+      const r = Math.min(3.2, d / 2);
+      const out: Part[] = [cbox(0, d / 2 - 1.5, w, 3, h - 3, 3, C.black)];
+      for (let i = 0; i < n; i++) {
+        const cx = (w * (i + 0.5)) / n;
+        out.push(cbox(cx - 1.5, d / 2 - 1.5, 3, 3, h - 6, 3, C.black), ccyl(cx, d / 2, r, 1.2, Math.max(1, h - 7.2), C.black), lit(cx, d / 2, r * 0.75, 0, 1.2));
+      }
+      return out;
+    },
+  },
+  {
+    id: 'lampara-techo-ventilador',
+    name: 'Ventilador de techo con luz',
+    cat: 'luz',
+    also: ['dormitorio'],
+    w: 120,
+    d: 120,
+    h: 40,
+    z0: 220,
+    ceiling: true,
+    plan(w, d) {
+      const R = Math.min(w, d) / 2;
+      return [
+        circle(w / 2, d / 2, R, { fill: 'none', dash: true }),
+        rect(w / 2 + 10, d / 2 - 7, R - 10, 14),
+        rect(w / 2 - R, d / 2 - 7, R - 10, 14),
+        rect(w / 2 - 7, d / 2 + 10, 14, R - 10),
+        rect(w / 2 - 7, d / 2 - R, 14, R - 10),
+        circle(w / 2, d / 2, 10),
+      ];
+    },
+    // Florón, barra, motor y cuatro aspas de madera; debajo, la luz opal.
+    body(w, d, h) {
+      const cx = w / 2;
+      const cy = d / 2;
+      const R = Math.min(w, d) / 2;
+      const zm = Math.min(8, h * 0.2);
+      return [
+        ccyl(cx, cy, 7, h - 3, 3, C.white),
+        ccyl(cx, cy, 1.2, zm + 8, Math.max(0.5, h - 11 - zm), C.white),
+        ccyl(cx, cy, 10, zm, 8, C.white),
+        cbox(cx + 10, cy - 7, R - 10, 14, zm + 3, 0.8, C.wood),
+        cbox(cx - R, cy - 7, R - 10, 14, zm + 3, 0.8, C.wood),
+        cbox(cx - 7, cy + 10, 14, R - 10, zm + 3, 0.8, C.wood),
+        cbox(cx - 7, cy - R, 14, R - 10, zm + 3, 0.8, C.wood),
+        ball(cx, cy, 8, 8, 0, zm + 1, 'light'),
+      ];
+    },
+  },
+
+  // Ojos de buey y focos: van en el techo (o en el falso techo), del tamaño que se elija.
+  {
+    id: 'ojo-buey',
+    name: 'Ojo de buey redondo',
+    cat: 'luz',
+    w: 9,
+    d: 9,
+    h: 1,
+    z0: 259,
+    ceiling: true,
+    sizes: [7, 9, 12, 15, 20].map((s) => ({ label: `Ø ${s}`, w: s, d: s, h: 1 })),
+    info: downInfo,
+    plan: lum,
+    // Aro blanco enrasado con el techo y la lente encendida.
+    body(w, d, h) {
+      const R = Math.min(w, d) / 2;
+      return [ccyl(w / 2, d / 2, R, h * 0.3, h * 0.7, C.white), lit(w / 2, d / 2, R * 0.7, 0, h * 0.3)];
+    },
+  },
+  {
+    id: 'ojo-buey-cuadrado',
+    name: 'Ojo de buey cuadrado',
+    cat: 'luz',
+    w: 9,
+    d: 9,
+    h: 1,
+    z0: 259,
+    ceiling: true,
+    sizes: [9, 12, 17].map((s) => ({ label: `${s} × ${s}`, w: s, d: s, h: 1 })),
+    info: downInfo,
+    plan(w, d) {
+      const k = Math.min(w, d) * 0.35;
+      return [rect(0, 0, w, d), line(w / 2 - k, d / 2 - k, w / 2 + k, d / 2 + k), line(w / 2 + k, d / 2 - k, w / 2 - k, d / 2 + k)];
+    },
+    body: (w, d, h) => [cbox(0, 0, w, d, h * 0.3, h * 0.7, C.white), { k: 'box', x: w * 0.15, y: d * 0.15, w: w * 0.7, d: d * 0.7, z0: 0, h: h * 0.3, m: 'light' }],
+  },
+  {
+    id: 'ojo-buey-orientable',
+    name: 'Ojo de buey orientable',
+    cat: 'luz',
+    w: 9,
+    d: 9,
+    h: 2,
+    z0: 258,
+    ceiling: true,
+    sizes: [9, 12].map((s) => ({ label: `Ø ${s}`, w: s, d: s, h: 2 })),
+    info: (w) => `${downInfo(w)} La lente se inclina para alumbrar un cuadro o una pared.`,
+    plan: lum,
+    // Aro blanco, aro negro que asoma y la lente encendida, un poco ladeada hacia el frente.
+    body(w, d, h) {
+      const R = Math.min(w, d) / 2;
+      return [ccyl(w / 2, d / 2, R, h * 0.65, h * 0.35, C.white), ccyl(w / 2, d / 2, R * 0.75, h * 0.15, h * 0.5, C.black), lit(w / 2, d / 2 + R * 0.12, R * 0.45, 0, h * 0.15)];
+    },
+  },
+  {
+    id: 'ojo-buey-cardan',
+    name: 'Ojo de buey cardán (doble o triple)',
+    cat: 'luz',
+    w: 18,
+    d: 9,
+    h: 1.5,
+    z0: 258.5,
+    ceiling: true,
+    sizes: [
+      { label: 'Doble', w: 18, d: 9, h: 1.5 },
+      { label: 'Triple', w: 27, d: 9, h: 1.5 },
+    ],
+    info: (w, d) => `Agujero rectangular en el techo de unos ${Math.round(w - 1)} × ${Math.round(d - 1)} cm, con ${Math.max(1, Math.round(w / d))} focos que se orientan por separado.`,
+    plan(w, d) {
+      const n = Math.max(1, Math.round(w / d));
+      return [rect(0, 0, w, d), ...Array.from({ length: n }, (_, i) => circle((w * (i + 0.5)) / n, d / 2, Math.min(w / n, d) * 0.3, { fill: 'none' }))];
+    },
+    // Marco blanco con un cuadro negro por foco y su lente encendida.
+    body(w, d, h) {
+      const n = Math.max(1, Math.round(w / d));
+      const c = w / n;
+      const s = Math.min(c, d) * 0.8;
+      const out: Part[] = [cbox(0, 0, w, d, h * 0.6, h * 0.4, C.white)];
+      for (let i = 0; i < n; i++) {
+        const cx = c * (i + 0.5);
+        out.push(cbox(cx - s / 2, d / 2 - s / 2, s, s, h * 0.3, h * 0.3, C.black), lit(cx, d / 2, s * 0.32, 0, h * 0.3));
+      }
+      return out;
+    },
+  },
+  {
+    id: 'foco-superficie',
+    name: 'Foco de superficie',
+    cat: 'luz',
+    w: 8,
+    d: 8,
+    h: 12,
+    z0: 248,
+    ceiling: true,
+    sizes: [6, 8, 10].map((s) => ({ label: `Ø ${s}`, w: s, d: s, h: Math.round(s * 1.5) })),
+    plan: lum,
+    // Cilindro negro pegado al techo, con la luz por abajo.
+    body(w, d, h) {
+      const R = Math.min(w, d) / 2;
+      return [ccyl(w / 2, d / 2, R * 0.8, h - 1, 1, C.black), ccyl(w / 2, d / 2, R, h * 0.08, h * 0.92 - 1, C.black), lit(w / 2, d / 2, R * 0.7, 0, h * 0.08)];
+    },
+  },
+
+  // Apliques y lámparas de pie y de mesa
+  {
+    id: 'aplique-pared',
+    name: 'Aplique de pared',
+    cat: 'luz',
+    w: 12,
+    d: 12,
+    h: 20,
+    z0: 170,
+    plan(w, d) {
+      const R = Math.min(w / 2, d / 2 - 1, 5);
+      return [rect(w / 2 - 3, 0, 6, 1.2), rect(w / 2 - 1, 1.2, 2, d - 2 * R - 1.2), circle(w / 2, d - R, R)];
+    },
+    // Cilindro negro separado de la pared que alumbra hacia arriba y hacia abajo.
+    body(w, d, h) {
+      const R = Math.min(w / 2, d / 2 - 1, 5);
+      const cy = d - R;
+      return [
+        cbox(w / 2 - 3, 0, 6, 1.2, h * 0.3, h * 0.4, C.black),
+        cbox(w / 2 - 1, 1.2, 2, Math.max(0.5, cy - R - 1.2 + 0.5), h / 2 - 1, 2, C.black),
+        ccyl(w / 2, cy, R, 1.5, h - 3, C.black),
+        lit(w / 2, cy, R * 0.8, h - 1.5, 1.5),
+        lit(w / 2, cy, R * 0.8, 0, 1.5),
+      ];
+    },
+  },
+  {
+    id: 'aplique-brazo',
+    name: 'Aplique de brazo (lectura)',
+    cat: 'luz',
+    also: ['dormitorio'],
+    w: 16,
+    d: 45,
+    h: 30,
+    z0: 110,
+    plan(w, d) {
+      const R = Math.min(w / 2, 8);
+      return [rect(w / 2 - 4, 0, 8, 1.5), line(w / 2, 1.5, w / 2, d - R), circle(w / 2, d - R, R)];
+    },
+    // Placa y brazo de latón y una pantalla de tela encendida al final, para leer en la cama o el sillón.
+    body(w, d, h) {
+      const R = Math.min(w / 2, 8);
+      const sh = Math.min(14, h * 0.45);
+      return [
+        cbox(w / 2 - 4, 0, 8, 1.5, h - 14, 12, C.brass),
+        cbox(w / 2 - 0.7, 1.5, 1.4, d - 1.5 - R, h - 8, 1.4, C.brass),
+        ccyl(w / 2, d - R, 0.6, 2 + sh, Math.max(0.5, h - 8 - 2 - sh), C.brass),
+        shade(w / 2, d - R, R, 2, sh, 0.7),
+      ];
+    },
+  },
+  {
+    id: 'lampara-pie-tripode',
+    name: 'Lámpara de pie de trípode',
+    cat: 'luz',
+    w: 55,
+    d: 55,
+    h: 155,
+    plan(w, d) {
+      const R = Math.min(w, d) / 2;
+      return [circle(w / 2, d / 2, Math.min(R * 0.8, 22), { fill: 'none' }), ...[90, 210, 330].map((a) => circle(w / 2 + R * 0.85 * Math.cos((a * Math.PI) / 180), d / 2 + R * 0.85 * Math.sin((a * Math.PI) / 180), 1.5, { fill: 'dark' }))];
+    },
+    // Tres patas de madera que se juntan arriba, mástil y pantalla de tambor encendida.
+    body(w, d, h) {
+      const cx = w / 2;
+      const cy = d / 2;
+      const R = Math.min(w, d) / 2;
+      const legs = h * 0.55;
+      const sh = Math.min(30, h * 0.22);
+      const out: Part[] = [];
+      const n = 6;
+      for (const a of [90, 210, 330]) {
+        const ca = Math.cos((a * Math.PI) / 180);
+        const sa = Math.sin((a * Math.PI) / 180);
+        for (let i = 0; i < n; i++) {
+          const r = (R - 1.2) * (1 - i / n) * 0.9 + 1;
+          out.push(ccyl(cx + r * ca, cy + r * sa, 1.1, (legs * i) / n, legs / n + 0.5, C.wood));
+        }
+      }
+      out.push(ccyl(cx, cy, 1, legs, Math.max(0.5, h - sh - legs + 3), C.black), shade(cx, cy, Math.min(R * 0.8, 22), h - sh, sh, 1));
+      return out;
+    },
+  },
+  {
+    id: 'flexo',
+    name: 'Flexo (lámpara de escritorio)',
+    cat: 'luz',
+    also: ['trabajo'],
+    w: 18,
+    d: 40,
+    h: 45,
+    rests: true,
+    plan(w, d) {
+      const r0 = Math.min(w / 2, 8);
+      const hr = Math.min(w / 2, 7);
+      return [circle(w / 2, r0, r0), line(w / 2, r0, w / 2, d - hr), circle(w / 2, d - hr, hr, { fill: 'none' })];
+    },
+    // Peana negra detrás, brazo de pie y brazo tumbado hacia delante, y la cabeza con la luz por abajo.
+    body(w, d, h) {
+      const r0 = Math.min(w / 2, 8);
+      const hr = Math.min(w / 2, 7);
+      return [
+        ccyl(w / 2, r0, r0, 0, 2, C.black),
+        cbox(w / 2 - 0.7, r0 - 0.7, 1.4, 1.4, 2, h - 8, C.black),
+        cbox(w / 2 - 0.7, r0, 1.4, d - r0 - hr, h - 6, 1.4, C.black),
+        ccyl(w / 2, d - hr, hr, h - 15, 10, C.black, 0.45),
+        lit(w / 2, d - hr, hr * 0.8, h - 16, 1),
       ];
     },
   },

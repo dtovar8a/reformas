@@ -5,7 +5,9 @@
 // cocina…), en build.ts; los complementos (plantas, cuadros, espejos, relojes, lámparas…), en decor.ts.
 
 import { restElevation, snapFurniture, type FurnitureSnap } from '../model/furniture';
-import type { Furniture, Id, Plan, Vec } from '../model/types';
+import { ceilingAt } from '../model/rooms';
+import type { FigureKind } from '../model/figures';
+import type { FigureLook, Furniture, Id, Plan, Vec } from '../model/types';
 import {
   barV,
   baseUnit,
@@ -20,6 +22,7 @@ import {
   fire,
   islandParts,
   jars,
+  kitchenware,
   legsAt,
   shift,
   swapXY,
@@ -34,11 +37,12 @@ import {
   washerParts,
 } from './build';
 import { DECOR } from './decor';
-import { box, circle, ellipse, fbox, fcyl, lim, line, rect, type Part, type Prim } from './parts';
+import { FIGURES } from './figures';
+import { box, cbox, circle, ellipse, fbox, fcyl, lim, line, rect, type Fin, type Part, type Prim } from './parts';
 
 export type { Fill, Fin, Mat, Part, Prim } from './parts';
 
-export type Category = 'salon' | 'comedor' | 'dormitorio' | 'cocina' | 'bano' | 'trabajo' | 'plantas' | 'deco' | 'espejos' | 'luz' | 'otros';
+export type Category = 'salon' | 'comedor' | 'dormitorio' | 'cocina' | 'bano' | 'trabajo' | 'plantas' | 'deco' | 'espejos' | 'luz' | 'habitantes' | 'otros';
 
 export const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'salon', label: 'Salón' },
@@ -51,8 +55,35 @@ export const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'deco', label: 'Decoración' },
   { id: 'espejos', label: 'Espejos' },
   { id: 'luz', label: 'Iluminación' },
+  { id: 'habitantes', label: 'Habitantes' },
   { id: 'otros', label: 'Otros' },
 ];
+
+/**
+ * Lo que un mueble colocado aporta a su dibujo además de las medidas: su altura (las piernas de quien
+ * está sentado bajan hasta el suelo) y el aspecto de los habitantes.
+ */
+export interface Placed {
+  elevation: number;
+  figure?: FigureLook;
+  options?: Record<string, string>;
+}
+
+/** Opción que se elige en el panel para un mueble del catálogo: la mampara de un plato de ducha. */
+export interface ItemOption {
+  key: string;
+  label: string;
+  /** Valores posibles; el primero es el de serie. */
+  values: { id: string; label: string }[];
+}
+
+/** Valor elegido de una opción del mueble, o el de serie si no hay ninguno (o no es uno de los suyos). */
+export function optionOf(item: Pick<CatalogItem, 'options'>, f: Placed | undefined, key: string): string {
+  const opt = item.options?.find((o) => o.key === key);
+  if (!opt) return '';
+  const v = f?.options?.[key];
+  return v && opt.values.some((x) => x.id === v) ? v : opt.values[0].id;
+}
 
 export interface CatalogItem {
   id: string;
@@ -92,12 +123,146 @@ export interface CatalogItem {
    * encima del mueble que tenga debajo.
    */
   rests?: true;
-  plan(w: number, d: number): Prim[];
-  body(w: number, d: number, h: number): Part[];
+  /** Habitante (persona o mascota): se dibuja según su aspecto y se sienta o se tumba en los muebles. */
+  figure?: FigureKind;
+  /**
+   * Va en el techo (ojos de buey, focos, lámparas de techo): se pone donde se suelte, sin imán a las
+   * paredes pero alineado con las otras luces del techo, y siempre pegado al techo de la estancia (o al
+   * falso techo): su alto es lo que cuelga.
+   */
+  ceiling?: true;
+  /**
+   * Tamaños de serie, para elegirlos de un toque en el panel (las teles, por pulgadas; los ojos de buey,
+   * por diámetro, con el fondo `d`). Al cambiar de tamaño, lo colgado deja el centro a la misma altura y
+   * lo del techo sigue pegado al techo.
+   */
+  sizes?: { label: string; w: number; h: number; d?: number }[];
+  /** Nota para el panel, con las medidas que tenga (la diagonal de una tele). */
+  info?(w: number, d: number, h: number): string;
+  /** Opciones para elegir en el panel (tipo de mampara, color de los perfiles); el mueble guarda lo elegido. */
+  options?: ItemOption[];
+  plan(w: number, d: number, f?: Placed): Prim[];
+  body(w: number, d: number, h: number, f?: Placed): Part[];
 }
 
 // ---------------------------------------------------------------------------
 // Ayudas
+
+/** Mampara del plato de ducha y color de sus perfiles. */
+const SHOWER_OPTIONS: ItemOption[] = [
+  {
+    key: 'mampara',
+    label: 'Mampara',
+    values: [
+      { id: 'fija', label: 'Fija, de un panel' },
+      { id: 'corredera', label: 'Corredera de dos hojas' },
+      { id: 'abatible', label: 'Con puerta abatible' },
+      { id: 'esquina', label: 'En esquina, frontal y lateral' },
+      { id: 'cortina', label: 'Cortina' },
+      { id: 'sin', label: 'Sin mampara' },
+    ],
+  },
+  {
+    key: 'perfil',
+    label: 'Perfiles',
+    values: [
+      { id: 'cromo', label: 'Cromados' },
+      { id: 'negro', label: 'Negro mate' },
+      { id: 'dorado', label: 'Dorados' },
+    ],
+  },
+];
+const PROFILE_FIN: Record<string, Fin> = { cromo: 'chrome', negro: 'blackMetal', dorado: 'brass' };
+
+/**
+ * La mampara en el plano: el cristal fijo con trazo seguido, lo que se abre o se corre en discontinuo
+ * (la cortina, recogida a un lado).
+ */
+function screenPlan(w: number, d: number, kind: string): Prim[] {
+  const glass = (x: number, y: number, len: number, dash = false) => rect(x, y, len, 1.5, { fill: 'glass', dash });
+  switch (kind) {
+    case 'corredera':
+      return [glass(0, d - 2, w * 0.55), glass(w * 0.45, d - 4, w * 0.55, true)];
+    case 'abatible': {
+      // La puerta, con bisagras junto a la pared de la derecha, barre hacia fuera del plato.
+      const L = w * 0.55;
+      const arc: [number, number][] = Array.from({ length: 9 }, (_, i) => {
+        const t = (i / 8) * (Math.PI / 2);
+        return [w - L * Math.cos(t), d + L * Math.sin(t)];
+      });
+      return [glass(0, d - 2, w * 0.45), glass(w * 0.45, d - 2, L, true), { k: 'poly', pts: [[w, d], ...arc], fill: 'none', dash: true }];
+    }
+    case 'esquina':
+      return [glass(0, d - 2, w * 0.4), glass(w * 0.35, d - 4, w * 0.65 - 2, true), rect(w - 2, 0, 1.5, d - 2, { fill: 'glass' })];
+    case 'cortina':
+      return [line(0, d - 2.5, w, d - 2.5, true), rect(1, d - 5, w * 0.3, 4, { r: 2 })];
+    case 'sin':
+      return [];
+    default:
+      return [glass(0, d - 2, w * 0.55)];
+  }
+}
+
+/**
+ * La mampara en 3D, por dentro del plato (el frente es y = d): cristales de 1 cm, perfiles contra la
+ * pared, guía arriba en las correderas, bisagras y tirador en la abatible, barra con la cortina recogida.
+ */
+function screenBody(w: number, d: number, h: number, kind: string, P: Fin): Part[] {
+  const z = 5;
+  const top = h - 5;
+  const pane = (x: number, y: number, len: number, z0 = z, z1 = top) => box(x, y, len, 1, z0, z1 - z0, 'glass');
+  const wallPost = (x: number) => fbox(x, d - 4, 1.5, 4, z, top - z, P);
+  const handle = (x: number, y: number) => fbox(x, y, 1.5, 0.6, 85, 35, P, 0.3);
+  switch (kind) {
+    case 'corredera':
+      // Dos hojas que se cruzan; guía arriba y perfiles en las dos paredes.
+      return [
+        pane(1.5, d - 1.6, w * 0.55 - 1.5, z + 1, top - 5),
+        pane(w * 0.45, d - 3.4, w * 0.55 - 1.5, z + 1, top - 5),
+        fbox(0, d - 4, w, 4, top - 4, 3, P, 0.5),
+        wallPost(0),
+        wallPost(w - 1.5),
+        handle(w * 0.55 - 6, d - 0.6),
+        handle(w * 0.45 + 4.5, d - 4),
+      ];
+    case 'abatible':
+      // Panel fijo y puerta con bisagras en el perfil de la pared y tirador junto al panel.
+      return [
+        pane(1.5, d - 1.6, w * 0.45 - 2),
+        pane(w * 0.45 + 0.5, d - 1.6, w * 0.55 - 2.5, z + 1, top - 1),
+        fbox(0, d - 2.5, 1.5, 2.5, z, top - z, P),
+        fbox(w - 1.5, d - 2.5, 1.5, 2.5, z, top - z, P),
+        fbox(w - 5, d - 2.4, 4, 2.4, z + 20, 7, P, 0.4),
+        fbox(w - 5, d - 2.4, 4, 2.4, top - 30, 7, P, 0.4),
+        handle(w * 0.45 + 4, d - 0.6),
+      ];
+    case 'esquina':
+      // Frontal con un fijo y una corredera, lateral fijo a la derecha y poste en la esquina.
+      return [
+        pane(1.5, d - 1.6, w * 0.4),
+        pane(w * 0.35, d - 3.4, w * 0.65 - 3.5, z + 1, top - 5),
+        box(w - 1.6, 1.5, 1, d - 3.5, z, top - z, 'glass'),
+        fbox(0, d - 4, w, 4, top - 4, 3, P, 0.5),
+        wallPost(0),
+        fbox(w - 2.5, d - 2.5, 2.5, 2.5, z, top - z, P),
+        fbox(w - 2.5, 0, 2.5, 1.5, z, top - z, P),
+        handle(w * 0.35 + 4.5, d - 4),
+      ];
+    case 'cortina': {
+      // Barra de pared a pared y la cortina recogida a la izquierda, en pliegues.
+      const out: Part[] = [fbox(0, d - 3.25, w, 1.5, top - 1.5, 1.5, P, 0.7)];
+      const cw = w * 0.3;
+      const n = 7;
+      for (let i = 0; i < n; i++) out.push(cbox(1 + (i * cw) / n, d - (i % 2 ? 4 : 5), cw / n, 2.5, z + 10, top - z - 14, '#dde5e8'));
+      return out;
+    }
+    case 'sin':
+      return [];
+    default:
+      // Fija: un panel con perfil en la pared y barra estabilizadora hasta la pared del fondo.
+      return [pane(1.5, d - 1.6, w * 0.55 - 1.5), fbox(0, d - 2.5, 1.5, 2.5, z, top - z, P), fbox(w * 0.55 - 1.5, 0, 1.5, d - 1.6, top - 3, 1.5, P, 0.6)];
+  }
+}
 
 /** Alturas de las baldas de una estantería de `h` cm, una cada `gap` cm más o menos (suelo y techo incluidos). */
 const shelfLevels = (h: number, gap = 38): number[] => {
@@ -152,6 +317,54 @@ const cornerUnit = (arm: number, kind: 'doors' | 'plain' | 'shelves') => {
         const space = levels[i + 1] - z - 2;
         out.push(...shift(jars(t, w - 3, z + 2, space, t - 1.5, i + 1), 0, 1.5));
         out.push(...shift(swapXY(jars(t, d - 3, z + 2, space, t - 1.5, i + 7)), 1.5, 0));
+      });
+      return out;
+    },
+  };
+};
+
+/**
+ * Estantería de cocina, vacía o con menaje (platos, cuencos, tazas, tarros, ollas…): `float`, balda
+ * volada de madera, sin soportes a la vista (vacía, su alto es el grueso de la balda; con menaje, la
+ * balda va abajo y el menaje encima); `wall`, de pared, con baldas de madera entre dos costados de
+ * varilla negra; `floor`, de pie, con cuatro postes de metal negro y la balda de abajo levantada del
+ * suelo. Las colgadas se dibujan en discontinuo, como los muebles altos.
+ */
+const kitchenShelf = (kind: 'float' | 'wall' | 'floor', ware: boolean) => {
+  /** Grueso de la balda volada con menaje. */
+  const slab = (h: number) => Math.min(4, h * 0.15);
+  const POST = kind === 'floor' ? 2.5 : 1.5;
+  /** Alturas de las baldas (su cara de abajo), de pared o de pie. */
+  const levels = (h: number) => {
+    if (kind === 'wall') return shelfLevels(h, 34).map((z) => Math.min(z, h - 2.5));
+    const n = Math.max(2, Math.round((h - 12) / 38));
+    return Array.from({ length: n + 1 }, (_, i) => 12 + ((h - 14.5) * i) / n);
+  };
+  return {
+    ...(kind === 'float' && ware ? { surface: slab } : {}),
+    plan(w: number, d: number): Prim[] {
+      const out: Prim[] = [rect(0, 0, w, d)];
+      if (kind === 'wall') out.push(line(POST, 0, POST, d), line(w - POST, 0, w - POST, d));
+      if (kind === 'floor') for (const [x, y] of [[0, 0], [w - POST, 0], [0, d - POST], [w - POST, d - POST]]) out.push(rect(x, y, POST, POST, { fill: 'dark' }));
+      if (ware) {
+        const r = Math.min(d * 0.38, 11);
+        out.push(circle(POST + 2 + r, d / 2, r, { fill: 'none' }), circle(w * 0.62, d / 2, r * 0.55, { fill: 'none' }), circle(w * 0.62 + r * 1.3, d / 2, r * 0.55, { fill: 'none' }));
+      }
+      return out;
+    },
+    body(w: number, d: number, h: number): Part[] {
+      if (kind === 'float') {
+        if (!ware) return [fbox(0, 0, w, d, 0, h, 'oak', 0.4)];
+        const t = slab(h);
+        return [fbox(0, 0, w, d, 0, t, 'oak', 0.4), ...kitchenware(2, w - 2, t, h - t, d - 1, 3)];
+      }
+      const out: Part[] = [];
+      for (const x of [0, w - POST]) for (const y of [0, d - POST]) out.push(fbox(x, y, POST, POST, 0, h, 'blackMetal'));
+      const zs = levels(h);
+      zs.forEach((z, i) => {
+        out.push(fbox(POST, 0, w - 2 * POST, d, z, 2.5, 'oak'));
+        if (kind === 'floor') for (const x of [0, w - POST]) out.push(fbox(x, POST, POST, d - 2 * POST, z, 2, 'blackMetal'));
+        if (ware && i < zs.length - 1) out.push(...kitchenware(POST + 1, w - POST - 1, z + 2.5, zs[i + 1] - z - 2.5, d - 1, i + (kind === 'floor' ? 11 : 5)));
       });
       return out;
     },
@@ -293,6 +506,42 @@ export const CATALOG: CatalogItem[] = [
     plan: (w, d) => [rect(0, 0, w, d, { r: 4 }), rect(6, 6, w - 12, d - 12, { r: 2 })],
     // Tablero de roble, patas finas de metal negro y una balda abajo.
     body: (w, d, h) => [fbox(0, 0, w, d, h - 4, 4, 'oak', 1), ...legsAt(w, d, h - 4, 'blackMetal', 2.5, 3), fbox(3, 3, w - 6, d - 6, Math.min(10, h * 0.25), 2, 'oak')],
+  },
+  {
+    // Colgada de la pared, sin mueble: con el imán se pega a la pared y, encima de un mueble bajo, se
+    // centra sobre él. La de 55″ por defecto, con el centro a unos 110 cm (los ojos, sentado).
+    id: 'television',
+    name: 'Televisión de pared (TV)',
+    cat: 'salon',
+    also: ['dormitorio'],
+    w: 123,
+    d: 6,
+    h: 70,
+    z0: 75,
+    sizes: [
+      { label: '43″', w: 96, h: 56 },
+      { label: '50″', w: 112, h: 64 },
+      { label: '55″', w: 123, h: 70 },
+      { label: '65″', w: 145, h: 83 },
+      { label: '75″', w: 167, h: 96 },
+      { label: '85″', w: 190, h: 109 },
+    ],
+    // Pulgadas de la pantalla, por su ancho (el de fuera menos el marco) en 16:9.
+    info: (w) =>
+      `Pantalla de unas ${Math.round(((w - 1.5) * Math.hypot(16, 9)) / 16 / 2.54)}″. Se suele colgar con el centro de la pantalla a la altura de los ojos, sentado: unos 100-110 cm del suelo.`,
+    plan: (w, d) => [rect(0, 0, w, d, { fill: 'dark' })],
+    body(w, d, h) {
+      // Soporte contra la pared, cuerpo fino con el marco y la pantalla delante.
+      const bd = Math.min(3, d * 0.4);
+      const bw = Math.min(30, w * 0.4);
+      const bh = Math.min(30, h * 0.5);
+      const f = Math.min(1, w * 0.02, h * 0.02);
+      return [
+        fbox((w - bw) / 2, 0, bw, bd, (h - bh) / 2, bh, 'blackMetal', 0, 'dark'),
+        fbox(0, bd, w, d - bd - 0.3, 0, h, 'blackMetal', 0.6, 'dark'),
+        fbox(f, d - 0.3, w - 2 * f, 0.3, f, h - 2 * f, 'blackGlass', 0, 'dark'),
+      ];
+    },
   },
   {
     id: 'mueble-tv',
@@ -646,6 +895,15 @@ export const CATALOG: CatalogItem[] = [
   },
   { id: 'estanteria-despensa', name: 'Estantería de despensa', cat: 'cocina', w: 100, d: 40, h: 200, ...shelving(35, jars) },
   { id: 'esquina-despensa', name: 'Estantería de despensa en esquina', cat: 'cocina', w: 120, d: 120, h: 200, ...cornerUnit(40, 'shelves') },
+
+  // Estanterías de cocina, vacías y con menaje: colgadas encima de la encimera, a la altura de los
+  // muebles altos, o de pie.
+  { id: 'balda-cocina', name: 'Balda de cocina', cat: 'cocina', w: 90, d: 25, h: 4, z0: 150, ...kitchenShelf('float', false) },
+  { id: 'balda-cocina-menaje', name: 'Balda de cocina con menaje', cat: 'cocina', w: 90, d: 25, h: 34, z0: 150, ...kitchenShelf('float', true) },
+  { id: 'estanteria-cocina-pared', name: 'Estantería de cocina de pared', cat: 'cocina', w: 80, d: 25, h: 70, z0: 150, ...kitchenShelf('wall', false) },
+  { id: 'estanteria-cocina-pared-menaje', name: 'Estantería de cocina de pared con menaje', cat: 'cocina', w: 80, d: 25, h: 70, z0: 150, ...kitchenShelf('wall', true) },
+  { id: 'estanteria-cocina', name: 'Estantería de cocina de pie', cat: 'cocina', w: 80, d: 40, h: 180, ...kitchenShelf('floor', false) },
+  { id: 'estanteria-cocina-menaje', name: 'Estantería de cocina de pie con menaje', cat: 'cocina', w: 80, d: 40, h: 180, ...kitchenShelf('floor', true) },
   {
     id: 'lavavajillas',
     name: 'Lavavajillas',
@@ -760,21 +1018,24 @@ export const CATALOG: CatalogItem[] = [
     w: 120,
     d: 80,
     h: 200,
-    plan: (w, d) => [rect(0, 0, w, d), line(0, 0, w, d), line(w, 0, 0, d), circle(w / 2, d / 2, 4), line(0, d - 1, w * 0.55, d - 1)],
-    // Plato, sumidero, mampara de cristal con su perfil y columna de ducha en la pared del fondo.
-    body(w, d, h) {
-      const cx = w * 0.78;
+    options: SHOWER_OPTIONS,
+    plan(w, d, f) {
+      return [rect(0, 0, w, d), line(0, 0, w, d), line(w, 0, 0, d), circle(w / 2, d / 2, 4), ...screenPlan(w, d, optionOf({ options: SHOWER_OPTIONS }, f, 'mampara'))];
+    },
+    // Plato, sumidero, columna de ducha en la pared del fondo y la mampara que se elija, con sus perfiles.
+    body(w, d, h, f) {
+      const cx = w * 0.25;
       const zm = Math.min(110, h * 0.55);
       const zh = h - 12;
+      const of = (k: string) => optionOf({ options: SHOWER_OPTIONS }, f, k);
       return [
         fbox(0, 0, w, d, 0, 5, 'ceramic', 1),
         fcyl(w / 2, d / 2, 4, 5, 0.2, 'chrome'),
-        box(0, d - 2, w * 0.55, 2, 5, h - 5, 'glass'),
-        fbox(w * 0.55 - 1, d - 2.2, 1, 2.2, 5, h - 5, 'chrome'),
         fbox(cx - 7, 0, 14, 6, zm, 6, 'chrome', 1.5),
         fcyl(cx, 3, 1.1, zm + 6, zh - zm - 6, 'chrome'),
         fbox(cx - 1, 3, 2, Math.min(28, d * 0.35), zh, 2, 'chrome', 0.8),
         fcyl(cx, 3 + Math.min(28, d * 0.35), Math.min(12, d * 0.15), zh - 2, 1.5, 'chrome'),
+        ...screenBody(w, d, h, of('mampara'), PROFILE_FIN[of('perfil')] ?? 'chrome'),
       ];
     },
   },
@@ -904,6 +1165,7 @@ export const CATALOG: CatalogItem[] = [
   },
 
   ...DECOR,
+  ...FIGURES,
 ];
 
 /** Altura de lo que se ve desde arriba de un mueble colocado (ver `top`). */
@@ -924,8 +1186,8 @@ export const catalogItem = (type: string): CatalogItem => BY_ID.get(type) ?? BY_
 
 export const hasCatalogItem = (type: string): boolean => BY_ID.has(type);
 
-/** Los complementos no hacen de apoyo de otros (ni una maceta encima de un cuadro o de una lámpara). */
-const DECOR_CATS = new Set<Category>(['plantas', 'deco', 'espejos', 'luz']);
+/** Los complementos y los habitantes no hacen de apoyo de otros (ni una maceta encima de un cuadro o de una persona). */
+const DECOR_CATS = new Set<Category>(['plantas', 'deco', 'espejos', 'luz', 'habitantes']);
 
 /**
  * A qué altura se posa un complemento pequeño puesto en p: encima del mueble que haya debajo (en su
@@ -936,6 +1198,38 @@ export const restHeight = (plan: Plan, p: Vec, exclude?: Id): number =>
     const item = catalogItem(f.type);
     return DECOR_CATS.has(item.cat) ? null : item.surface?.(f.height) ?? f.height;
   }, exclude);
+
+/** Altura a la que empieza algo del techo de `height` cm puesto en p: lo que cuelga, desde el techo. */
+export const ceilingElevation = (plan: Plan, p: Vec, height: number): number => Math.max(0, Math.round((ceilingAt(plan, p) - height) * 10) / 10);
+
+/**
+ * Altura de un mueble puesto en p sin imán (con Mayús): los complementos pequeños, encima de lo que
+ * tengan debajo; lo del techo, pegado al techo; lo demás, a la que tenía.
+ */
+export function freeElevation(plan: Plan, f: Pick<Furniture, 'type' | 'height' | 'elevation'> & { id?: Id }, p: Vec): number {
+  const item = catalogItem(f.type);
+  if (item.rests) return restHeight(plan, p, f.id);
+  if (item.ceiling) return ceilingElevation(plan, p, f.height);
+  return f.elevation;
+}
+
+/**
+ * Luces del techo: donde se suelten, alineadas en x o en y con otra del techo que quede a menos de tol
+ * (para hacer filas de ojos de buey) y subidas hasta el techo.
+ */
+function snapCeiling(plan: Plan, f: Pick<Furniture, 'x' | 'y' | 'rotation' | 'height'> & { id?: Id }, tol: number): FurnitureSnap & { elevation: number } {
+  let x = f.x;
+  let y = f.y;
+  let bx = tol;
+  let by = tol;
+  for (const o of Object.values(plan.furniture)) {
+    if (o.id === f.id || !catalogItem(o.type).ceiling) continue;
+    if (Math.abs(o.x - f.x) < bx) [bx, x] = [Math.abs(o.x - f.x), o.x];
+    if (Math.abs(o.y - f.y) < by) [by, y] = [Math.abs(o.y - f.y), o.y];
+  }
+  const p = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
+  return { ...p, rotation: f.rotation, wall: null, elevation: ceilingElevation(plan, p, f.height) };
+}
 
 /**
  * Dónde queda un mueble que se coloca o se mueve: pegado a la pared con el imán (centrado en el muro si
@@ -948,6 +1242,7 @@ export function snapPlaced(
   opts: { tol: number; backToWall?: boolean },
 ): FurnitureSnap & { elevation: number } {
   const item = catalogItem(f.type);
+  if (item.ceiling) return snapCeiling(plan, f, opts.tol);
   const z0 = item.rests ? restHeight(plan, f, f.id) : f.elevation;
   const sn = snapFurniture(plan, f, {
     tol: opts.tol,

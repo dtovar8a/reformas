@@ -4,11 +4,14 @@
 import { memo } from 'react';
 import { FIXTURE_R, fixtureCenter } from '../model/fixtures';
 import type { Fixture, FixtureKind, Plan } from '../model/types';
+import { useViewRotation } from './viewRotation';
 
 /** Texto que se lee derecho aunque el símbolo gire con la pared. */
 function Label({ x, rot, light, children }: { x: number; rot: number; light?: boolean; children: string }) {
+  // También derecho con la vista girada.
+  const view = useViewRotation();
   return (
-    <text x={x} y={0} transform={`rotate(${-rot} ${x} 0)`} className={light ? 'fx-text fx-text-light' : 'fx-text'}>
+    <text x={x} y={0} transform={`rotate(${-rot - view} ${x} 0)`} className={light ? 'fx-text fx-text-light' : 'fx-text'}>
       {children}
     </text>
   );

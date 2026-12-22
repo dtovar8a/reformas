@@ -4,6 +4,7 @@
 import { useMemo, useState } from 'react';
 import type { Id } from '../model/types';
 import { useEditor, versionPlan } from '../state/editor';
+import { rotLabel } from '../state/viewMath';
 import { Dialog } from '../ui/Dialog';
 import { downloadBlob } from '../ui/download';
 import { PAPERS, printSheet, SCALES, sheetCss, sheetPng, sheetSvg, type Orientation, type Paper, type SheetOptions } from './exportSheet';
@@ -13,10 +14,12 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
   const versions = useEditor((s) => s.versions);
   const meta = useEditor((s) => s.meta);
   const obrasRef = useEditor((s) => s.obrasRef);
+  // Con la vista 2D girada, la hoja sale girada igual (se puede quitar).
+  const viewRot = useEditor((s) => s.view.rot);
   const [source, setSource] = useState<'draft' | Id>('draft');
   const [opts, setOpts] = useState<SheetOptions>(() => {
     const s = useEditor.getState();
-    return { paper: 'A4', orientation: 'auto', scale: 0, dims: s.showDims, rooms: s.showRooms, furniture: s.showFurniture, fixtures: true };
+    return { paper: 'A4', orientation: 'auto', scale: 0, dims: s.showDims, rooms: s.showRooms, furniture: s.showFurniture, fixtures: true, rotation: s.view.rot };
   });
   const [obras, setObras] = useState(!!obrasRef);
   const [today] = useState(() => new Date().toISOString());
@@ -140,6 +143,12 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
               Obras
             </label>
           </fieldset>
+          {viewRot !== 0 && (
+            <label className="check" title="Como en la vista 2D. Sin marcar, el plano sale derecho, sin girar.">
+              <input type="checkbox" checked={!!opts.rotation} onChange={(e) => set({ rotation: e.target.checked ? viewRot : 0 })} />
+              Girado como en pantalla ({rotLabel(viewRot)})
+            </label>
+          )}
           <p className="muted small">Para el PDF, elige «Guardar como PDF» en el diálogo de impresión. Imprime al 100 % (tamaño real) para que la escala sea exacta.</p>
         </div>
         <div className="export-preview">

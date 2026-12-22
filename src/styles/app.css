@@ -635,6 +635,46 @@ p {
   background: var(--paper);
   border-bottom: 1px solid var(--hair);
 }
+/* Girar la vista, abajo a la derecha del lienzo (crece hacia la izquierda: los botones no se mueven). */
+.view-controls {
+  position: absolute;
+  right: 12px;
+  bottom: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 2;
+}
+.view-rot {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--hair);
+  border-radius: 20px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+}
+.view-rot .icon-btn {
+  width: 34px;
+  height: 34px;
+}
+/* Brújula: con la vista girada, cuánto y hacia dónde queda el «arriba» del plano. */
+.view-compass {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 11px 6px 7px;
+  border: 1px solid var(--hair);
+  border-radius: 18px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  color: var(--accent);
+  font: 500 13px/1 var(--f-mono);
+  cursor: pointer;
+}
+.view-compass:hover {
+  border-color: var(--accent);
+}
 .options-left,
 .options-right {
   display: flex;
@@ -667,6 +707,7 @@ p {
 .tool-door,
 .tool-window,
 .tool-fixture,
+.tool-structure,
 .tool-measure,
 .tool-calibrate {
   cursor: crosshair;
@@ -1067,6 +1108,49 @@ p {
 .version-note {
   font-size: 14px;
 }
+.version-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  width: 100%;
+  min-height: 30px;
+}
+.version-tools {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+.group-note {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px dashed var(--accent);
+  border-radius: 10px;
+}
+.group-members {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.dialog-option {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+}
+.dialog-option .check {
+  font-weight: 600;
+}
+.confirm-note {
+  display: block;
+  margin-top: 8px;
+}
 .tag {
   font: 600 12px/1 var(--f-display);
   letter-spacing: 0.08em;
@@ -1388,6 +1472,10 @@ p {
 }
 .room-area {
   font: 500 11px var(--f-mono);
+  fill: var(--muted);
+}
+.room-ceiling {
+  font: italic 500 9.5px var(--f-body);
   fill: var(--muted);
 }
 
@@ -1924,6 +2012,16 @@ p {
   stroke-dasharray: 4 3;
   vector-effect: non-scaling-stroke;
 }
+.sel-group,
+.hover-group {
+  fill: var(--accent);
+  fill-opacity: 0.05;
+  stroke: var(--accent);
+}
+.hover-group {
+  fill-opacity: 0.03;
+  stroke-opacity: 0.7;
+}
 .fu-handle-line {
   stroke: var(--accent);
 }
@@ -2068,6 +2166,17 @@ p {
 .seg-block button {
   flex: 1 1 0;
 }
+/* Cuatro opciones en una línea (la ropa de los habitantes): más apretadas. */
+.seg-tight {
+  display: flex;
+  flex-wrap: nowrap;
+}
+.seg-tight button {
+  flex: 1 1 auto;
+  padding: 8px 6px;
+  letter-spacing: 0.03em;
+  font-size: 13px;
+}
 .radio-list {
   display: grid;
   gap: 6px;
@@ -2163,10 +2272,15 @@ p {
   color: var(--muted);
 }
 
-/* Acabados de una estancia */
-.finish-editor {
+/* Acabados de una estancia, los generales (Superficies) y el aspecto de las puertas */
+.finish-editor,
+.general-finish,
+.door-look {
   display: grid;
   gap: 10px;
+}
+.general-finish {
+  margin-bottom: 18px;
 }
 .finish-row {
   display: flex;
@@ -2254,6 +2368,113 @@ p {
   fill: none;
   stroke: var(--accent);
   opacity: 0.55;
+}
+
+/* Estructura: pilares macizos, patinillos con aspa, bajantes con su sigla y vigas a trazos. */
+.st-solid {
+  fill: var(--ink);
+}
+.st-mark {
+  fill: none;
+  stroke: var(--paper);
+  opacity: 0.85;
+}
+.st-code {
+  text-anchor: middle;
+}
+.st-shaft-fill {
+  fill: url(#hatch-ink);
+}
+.st-line,
+.st-box,
+.st-tube,
+.st-beam-line {
+  fill: none;
+  stroke: var(--ink);
+}
+.st-box {
+  fill: var(--paper);
+}
+.st-tube {
+  fill: var(--paper);
+}
+.st-beam-line {
+  stroke: var(--muted);
+}
+.st-text {
+  fill: var(--ink);
+  font-family: var(--f-display);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  paint-order: stroke;
+  stroke: var(--paper);
+  stroke-linejoin: round;
+}
+.st-beam-text {
+  fill: var(--muted);
+  text-anchor: middle;
+  font-weight: 500;
+}
+.hatch-ink {
+  stroke: var(--ink);
+  opacity: 0.55;
+}
+.st-ghost {
+  opacity: 0.55;
+}
+.sel-structure,
+.hover-structure {
+  fill: var(--accent);
+  fill-opacity: 0.1;
+  stroke: var(--accent);
+}
+.hover-structure {
+  fill-opacity: 0.04;
+}
+.lock-check {
+  margin: 2px 0 12px;
+  font-weight: 600;
+}
+.lock-check svg {
+  color: var(--accent);
+}
+.eyebrow-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+}
+.fieldset-plain {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+.fieldset-plain:disabled,
+.field.is-disabled {
+  opacity: 0.55;
+}
+/* Dentro de un bloque ya desactivado, no se apaga dos veces. */
+.fieldset-plain:disabled .field.is-disabled {
+  opacity: 1;
+}
+.st-lock-bg {
+  fill: var(--paper);
+  stroke: var(--accent);
+  stroke-width: 1.2;
+}
+.st-lock-shackle {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.st-lock-body {
+  fill: var(--accent);
+}
+.st-demo {
+  fill: var(--demo);
+  fill-opacity: 0.25;
+  stroke: var(--demo);
 }
 
 /* Visita virtual: barra encima de la vista 3D */

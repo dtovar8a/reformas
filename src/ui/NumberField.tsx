@@ -32,7 +32,7 @@ export function NumberField({ label, value, unit, min, max, disabled, onCommit }
     else setText(num2(value));
   };
   return (
-    <label className="field" htmlFor={id}>
+    <label className={`field ${disabled ? 'is-disabled' : ''}`} htmlFor={id}>
       <span className="field-label">{label}</span>
       <span className={`field-input ${bad ? 'is-bad' : ''}`}>
         <input

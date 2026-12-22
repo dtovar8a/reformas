@@ -20,8 +20,9 @@ import { buildGroup, disposeGroup, Materials, readPalette, type FloorInfo } from
 import { buildTimeline, planTour, samplePose, type Timeline, type Tour } from '../model/tour';
 import { TourRecorder, videoMime } from './recorder';
 import { TourBar, type TourControls, type TourUi } from './TourBar';
-import { collide, placeAt, stepWalk, walkSetup, type WalkInput, type WalkPose, type WalkSetup, type WalkState } from '../model/walk';
+import { collide, keysInput, MAX_PITCH, placeAt, stepWalk, tiltPitch, walkSetup, type WalkPose, type WalkSetup, type WalkState } from '../model/walk';
 import type { Vec } from '../model/types';
+import { rotate } from '../model/geometry';
 import { drawMap, mapToPlan, miniMap, paintMap, type MiniMap } from './minimap';
 import { WalkBar, type WalkControls, type WalkUi } from './WalkBar';
 
@@ -92,8 +93,7 @@ const FOV = 35;
 const TOUR_FOV = 62;
 const EYE = 160;
 const PITCH = (-7 * Math.PI) / 180;
-/** En el paseo: hasta dónde se mira arriba y abajo, y cuánto gira la vista por píxel arrastrado. */
-const MAX_PITCH = (55 * Math.PI) / 180;
+/** En el paseo: cuánto gira la vista por píxel arrastrado. */
 const LOOK = (0.2 * Math.PI) / 180;
 const ease = (k: number) => (k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2);
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -230,9 +230,10 @@ export default function View3D() {
           if (k >= 1) walk.glide = null;
           busy = true;
         } else {
-          const input = walkInput(walk);
+          const { input, tilt } = keysInput(walk.keys, walk.stick);
           walk.st = stepWalk(walk.setup.blocks, walk.st, input, dt);
-          busy = input.forward !== 0 || input.strafe !== 0 || input.turn !== 0 || walk.st.vel.x !== 0 || walk.st.vel.y !== 0;
+          walk.pitch = tiltPitch(walk.pitch, tilt, dt);
+          busy = input.forward !== 0 || input.strafe !== 0 || input.turn !== 0 || tilt !== 0 || walk.st.vel.x !== 0 || walk.st.vel.y !== 0;
         }
         const { pos, yaw } = walk.st;
         camera.position.set(pos.x, EYE, pos.y);
@@ -282,8 +283,12 @@ export default function View3D() {
     const goTo = (preset: Preset, instant = false) => {
       const { cx, cz, size } = frame(ctx.bounds);
       const k = size / 1300; // el artefacto encuadra un piso de unos 13 m
-      const pos = preset === 'general' ? new THREE.Vector3(cx - 950 * k, 1550 * k, cz + 1400 * k) : new THREE.Vector3(cx, 2400 * k, cz + 40 * k);
-      const target = new THREE.Vector3(cx, 0, preset === 'general' ? cz - 40 * k : cz);
+      // Desde donde se mira, girado como la vista 2D: lo que en el plano queda arriba, arriba también aquí.
+      const rot = useEditor.getState().view.rot;
+      const off = rotate(preset === 'general' ? { x: -950 * k, y: 1400 * k } : { x: 0, y: 40 * k }, -rot);
+      const aim = rotate({ x: 0, y: preset === 'general' ? -40 * k : 0 }, -rot);
+      const pos = new THREE.Vector3(cx + off.x, (preset === 'general' ? 1550 : 2400) * k, cz + off.y);
+      const target = new THREE.Vector3(cx + aim.x, 0, cz + aim.y);
       if (instant || reducedMotion()) {
         tween = null;
         camera.position.copy(pos);
@@ -740,6 +745,7 @@ export default function View3D() {
       root.dataset.x = run.st.pos.x.toFixed(1);
       root.dataset.y = run.st.pos.y.toFixed(1);
       root.dataset.yaw = String(Math.round((((run.st.yaw * 180) / Math.PI) % 360 + 360) % 360));
+      root.dataset.pitch = String(Math.round((run.pitch * 180) / Math.PI));
     }
     const cv = mapRef.current;
     const camera = ctxRef.current?.camera;
@@ -802,7 +808,8 @@ export default function View3D() {
   const walkCtl: WalkControls = useMemo(() => {
     const live = () => ctxRef.current?.walk ?? null;
     const wake = () => ctxRef.current?.request();
-    const idle = (w: WalkRun) => !w.keys.size && !w.stick && !w.glide && !w.st.vel.x && !w.st.vel.y;
+    // Mayús o Ctrl solas no mueven nada: al pulsar luego una flecha, se empieza a contar desde ahí.
+    const idle = (w: WalkRun) => ![...w.keys].some((k) => k !== 'shift' && k !== 'control') && !w.stick && !w.glide && !w.st.vel.x && !w.st.vel.y;
     return {
       key(k, isDown) {
         const w = live();
@@ -868,18 +875,6 @@ export default function View3D() {
       )}
     </div>
   );
-}
-
-/** Lo que se pide al andar: teclas (W A S D, flechas, Mayús) y el mando de la pantalla táctil. */
-function walkInput(w: WalkRun): WalkInput {
-  const has = (...k: string[]) => k.some((x) => w.keys.has(x));
-  const clamp1 = (v: number) => Math.max(-1, Math.min(1, v));
-  return {
-    forward: clamp1((has('w', 'arrowup') ? 1 : 0) - (has('s', 'arrowdown') ? 1 : 0) - (w.stick?.y ?? 0)),
-    strafe: clamp1((has('d') ? 1 : 0) - (has('a') ? 1 : 0) + (w.stick?.x ?? 0)),
-    turn: (has('arrowright') ? 1 : 0) - (has('arrowleft') ? 1 : 0),
-    run: has('shift'),
-  };
 }
 
 /** Guarda lo que se ve como PNG, con los nombres de las estancias dibujados encima. */

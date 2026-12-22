@@ -95,6 +95,9 @@ function sanitizeMeta(raw: Partial<ProjectMeta>, dir: string): ProjectMeta {
     created: raw.created ?? now,
     modified: raw.modified ?? now,
     background: raw.background ?? null,
+    ...(typeof raw.viewRotation === 'number' && Number.isFinite(raw.viewRotation) && raw.viewRotation % 360 !== 0
+      ? { viewRotation: ((raw.viewRotation % 360) + 360) % 360 }
+      : {}),
   };
 }
 
@@ -167,8 +170,13 @@ export class Repository {
     return out.sort((p, q) => p.number - q.number);
   }
 
+  /** Guarda una versión nueva o vuelve a escribir una que ya existe (van por su número). */
   async saveVersion(dir: string, version: Version): Promise<void> {
     await this.fs.write(`${dir}/${VERSIONS}/${versionFile(version.number)}`, stableJson(version, 1));
+  }
+
+  async removeVersion(dir: string, number: number): Promise<void> {
+    await this.fs.remove(`${dir}/${VERSIONS}/${versionFile(number)}`);
   }
 
   async writeFile(dir: string, name: string, data: Blob): Promise<void> {

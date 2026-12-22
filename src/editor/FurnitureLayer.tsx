@@ -5,8 +5,9 @@ import { memo } from 'react';
 import { catalogItem, planOrder, type Prim } from '../furniture/catalog';
 import { furnitureAxes } from '../model/furniture';
 import type { Furniture, Plan, Vec } from '../model/types';
+import { uprightAt, useViewRotation } from './viewRotation';
 
-type Shape = Pick<Furniture, 'type' | 'x' | 'y' | 'rotation' | 'width' | 'depth' | 'elevation' | 'mirror' | 'label'>;
+type Shape = Pick<Furniture, 'type' | 'x' | 'y' | 'rotation' | 'width' | 'depth' | 'elevation' | 'mirror' | 'label' | 'figure'>;
 
 const f2 = (v: number) => Math.round(v * 100) / 100;
 
@@ -17,10 +18,11 @@ export function PrimShape({ p, dashed }: { p: Prim; dashed?: boolean }) {
   const dash = dashed || ('dash' in p && p.dash);
   const fill = dashed ? 'none' : 'fill' in p ? p.fill : undefined;
   const cls = `fu ${fill ? `fu-${fill}` : ''} ${dash ? 'fu-dash' : ''}`;
-  if (p.k === 'rect') return <rect x={f2(p.x)} y={f2(p.y)} width={f2(p.w)} height={f2(p.h)} rx={p.r} className={cls} />;
   if (p.k === 'line') return <line x1={f2(p.x1)} y1={f2(p.y1)} x2={f2(p.x2)} y2={f2(p.y2)} className={`fu fu-line ${dash ? 'fu-dash' : ''}`} />;
-  if (p.k === 'poly') return <polygon points={p.pts.map(([x, y]) => `${f2(x)},${f2(y)}`).join(' ')} className={cls} />;
-  return <ellipse cx={f2(p.cx)} cy={f2(p.cy)} rx={f2(p.rx)} ry={f2(p.ry)} className={cls} />;
+  const style = p.color && !dashed ? { fill: p.color } : undefined;
+  if (p.k === 'rect') return <rect x={f2(p.x)} y={f2(p.y)} width={f2(p.w)} height={f2(p.h)} rx={p.r ? f2(p.r) : undefined} className={cls} style={style} />;
+  if (p.k === 'poly') return <polygon points={p.pts.map(([x, y]) => `${f2(x)},${f2(y)}`).join(' ')} className={cls} style={style} />;
+  return <ellipse cx={f2(p.cx)} cy={f2(p.cy)} rx={f2(p.rx)} ry={f2(p.ry)} className={cls} style={style} />;
 }
 
 /** Transformación de los ejes del mueble (esquina trasera izquierda en el origen) al plano. */
@@ -32,7 +34,7 @@ export function FurnitureSymbol({ f, className, id }: { f: Shape; className?: st
   const dashed = f.elevation >= HIGH;
   return (
     <g transform={furnitureTransform(f)} className={className} data-furniture={id}>
-      {item.plan(f.width, f.depth).map((p, i) => (
+      {item.plan(f.width, f.depth, f).map((p, i) => (
         <PrimShape key={i} p={p} dashed={dashed} />
       ))}
     </g>
@@ -40,6 +42,7 @@ export function FurnitureSymbol({ f, className, id }: { f: Shape; className?: st
 }
 
 export const FurnitureLayer = memo(function FurnitureLayer({ plan, px }: { plan: Plan; px: number }) {
+  const view = useViewRotation();
   // Lo más bajo primero: lo que queda debajo de otro mueble (la silla bajo la mesa) se tapa.
   const list = planOrder(Object.values(plan.furniture));
   return (
@@ -52,7 +55,7 @@ export const FurnitureLayer = memo(function FurnitureLayer({ plan, px }: { plan:
         if (!f.label || (f.type !== 'caja' && f.type !== 'cilindro')) return null;
         if (Math.min(f.width, f.depth) / px < 24) return null;
         return (
-          <text key={`t-${f.id}`} x={f.x} y={f.y} dy={3.5 * px} fontSize={10 * px} className="fu-label" style={{ strokeWidth: 3 * px }}>
+          <text key={`t-${f.id}`} x={f.x} y={f.y} dy={3.5 * px} transform={uprightAt(view, f.x, f.y)} fontSize={10 * px} className="fu-label" style={{ strokeWidth: 3 * px }}>
             {f.label}
           </text>
         );
@@ -68,7 +71,7 @@ export function rotateHandle(f: Pick<Furniture, 'x' | 'y' | 'rotation' | 'depth'
   return { edge, handle: { x: edge.x + uy.x * 22 * px, y: edge.y + uy.y * 22 * px } };
 }
 
-export function FurnitureHighlight({ f, px, className, handle }: { f: Furniture; px: number; className: string; handle?: boolean }) {
+export function FurnitureHighlight({ f, px, className, handle }: { f: Pick<Furniture, 'x' | 'y' | 'rotation' | 'width' | 'depth'>; px: number; className: string; handle?: boolean }) {
   const pad = 3 * px;
   const h = handle ? rotateHandle(f, px) : null;
   return (
@@ -81,6 +84,40 @@ export function FurnitureHighlight({ f, px, className, handle }: { f: Furniture;
         height={f.depth + pad * 2}
         className={className}
         style={{ strokeWidth: 1.5 * px }}
+      />
+      {h && (
+        <>
+          <line x1={h.edge.x} y1={h.edge.y} x2={h.handle.x} y2={h.handle.y} className="fu-handle-line" style={{ strokeWidth: px }} />
+          <circle cx={h.handle.x} cy={h.handle.y} r={5 * px} className="fu-handle" style={{ strokeWidth: 1.5 * px }} />
+        </>
+      )}
+    </g>
+  );
+}
+
+type Frame = Pick<Furniture, 'x' | 'y' | 'rotation' | 'width' | 'depth'>;
+
+/** Holgura del recuadro de un grupo alrededor de sus elementos, en píxeles. */
+const GROUP_PAD = 8;
+
+/** Tirador de giro de un grupo: delante de su recuadro, como el de un mueble. */
+export const groupHandle = (frame: Frame, px: number) => rotateHandle({ ...frame, depth: frame.depth + GROUP_PAD * 2 * px }, px);
+
+/** Recuadro de trazos de un grupo y, si se pide, su tirador de giro. */
+export function GroupHighlight({ frame, px, className, handle }: { frame: Frame; px: number; className: string; handle?: boolean }) {
+  const pad = GROUP_PAD * px;
+  const h = handle ? groupHandle(frame, px) : null;
+  return (
+    <g pointerEvents="none">
+      <rect
+        transform={furnitureTransform({ ...frame, mirror: false })}
+        x={-pad}
+        y={-pad}
+        width={frame.width + pad * 2}
+        height={frame.depth + pad * 2}
+        rx={4 * px}
+        className={className}
+        style={{ strokeWidth: 1.5 * px, strokeDasharray: `${7 * px} ${4 * px}` }}
       />
       {h && (
         <>

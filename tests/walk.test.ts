@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addOpening, addWall, emptyPlan, nearestWall, updateOpening, updateWalls, upsertRoomTag, type Target, type WallProps } from '../src/model/plan';
 import { addFurniture } from '../src/model/furniture';
-import { blocksWalk, collide, NO_INPUT, placeAt, RADIUS, SPEED, stepWalk, TURN, walkBlocks, walkSetup, type WalkInput, type WalkState } from '../src/model/walk';
+import { blocksWalk, collide, keysInput, MAX_PITCH, NO_INPUT, placeAt, RADIUS, SPEED, stepWalk, TILT, tiltPitch, TURN, walkBlocks, walkSetup, type WalkInput, type WalkState } from '../src/model/walk';
 import type { Plan } from '../src/model/types';
 
 const EXT: WallProps = { thickness: 20, height: 260, kind: 'exterior' };
@@ -78,6 +78,18 @@ describe('paseo libre', () => {
     expect(door.width).toBe(80);
   });
 
+  it('si queda metido en algo, sale lo justo y no sale disparado', () => {
+    const p = flat();
+    const blocks = walkBlocks(p);
+    // A 5 cm de la cara de dentro del muro de arriba (y = 10): se mete 17 cm en él.
+    let st: WalkState = { pos: { x: 450, y: 15 }, yaw: 0, vel: { x: 0, y: 0 } };
+    st = stepWalk(blocks, st, NO_INPUT, 1 / 60);
+    expect(st.pos.y).toBeCloseTo(10 + RADIUS, 6);
+    expect(Math.hypot(st.vel.x, st.vel.y)).toBe(0);
+    for (let i = 0; i < 90; i++) st = stepWalk(blocks, st, NO_INPUT, 1 / 60);
+    expect(st.pos).toEqual({ x: 450, y: 10 + RADIUS });
+  });
+
   it('chocan los muebles de suelo y a la altura del cuerpo; las alfombras y una lámpara de techo, no', () => {
     expect(blocksWalk({ elevation: 0, height: 75 })).toBe(true); // mesa
     expect(blocksWalk({ elevation: 150, height: 70 })).toBe(true); // mueble alto de cocina
@@ -108,6 +120,37 @@ describe('paseo libre', () => {
     const stopped = walk(p, cruising, {}, 0.6);
     expect(stopped.vel).toEqual({ x: 0, y: 0 });
     expect(stopped.pos.x - cruising.pos.x).toBeLessThan(25);
+  });
+
+  it('con Ctrl, las flechas ← → van de lado y ↑ ↓ suben o bajan la mirada sin moverse', () => {
+    const keys = (...k: string[]) => keysInput(new Set(k));
+    // Sin Ctrl: ↑ ↓ andan y ← → giran.
+    expect(keys('arrowup')).toEqual({ input: { forward: 1, strafe: 0, turn: 0, run: false }, tilt: 0 });
+    expect(keys('arrowright').input.turn).toBe(1);
+    expect(keys('arrowleft').input.turn).toBe(-1);
+    // Con Ctrl: → a la derecha y ← a la izquierda, sin girar.
+    expect(keys('control', 'arrowright')).toEqual({ input: { forward: 0, strafe: 1, turn: 0, run: false }, tilt: 0 });
+    expect(keys('control', 'arrowleft').input).toEqual({ forward: 0, strafe: -1, turn: 0, run: false });
+    // Con Ctrl: ↑ mira arriba y ↓ abajo, sin andar; Mayús sigue corriendo y W S A D siguen andando.
+    expect(keys('control', 'arrowup')).toEqual({ input: NO_INPUT, tilt: 1 });
+    expect(keys('control', 'arrowdown')).toEqual({ input: NO_INPUT, tilt: -1 });
+    expect(keys('control', 'shift', 'arrowright').input).toEqual({ forward: 0, strafe: 1, turn: 0, run: true });
+    expect(keys('control', 'w', 'arrowup')).toEqual({ input: { forward: 1, strafe: 0, turn: 0, run: false }, tilt: 1 });
+    // Ctrl sola no hace nada.
+    expect(keys('control')).toEqual({ input: NO_INPUT, tilt: 0 });
+    // El mando táctil se suma y no pasa de 1.
+    expect(keysInput(new Set(['control', 'arrowright']), { x: 0.6, y: -0.5 }).input).toEqual({ forward: 0.5, strafe: 1, turn: 0, run: false });
+
+    // La mirada sube y baja a su ritmo, hasta el techo o el suelo (no da la vuelta).
+    expect(tiltPitch(0, 1, 0.5)).toBeCloseTo(TILT * 0.5, 6);
+    expect(tiltPitch(0, -1, 0.5)).toBeCloseTo(-TILT * 0.5, 6);
+    expect(tiltPitch(0, 1, 10)).toBe(MAX_PITCH);
+    expect(tiltPitch(0, -1, 10)).toBe(-MAX_PITCH);
+    expect(tiltPitch(0.3, 0, 1)).toBe(0.3);
+    // Y quien pasea no se mueve al mirar arriba o abajo.
+    const still = walk(flat(), { pos: { x: 450, y: 200 } }, keys('control', 'arrowup').input, 0.8);
+    expect(still.pos).toEqual({ x: 450, y: 200 });
+    expect(still.yaw).toBe(0);
   });
 
   it('empieza donde para la visita al entrar (o en la estancia elegida) y salta a cada estancia', () => {
