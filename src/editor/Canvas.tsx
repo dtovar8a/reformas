@@ -1,6 +1,6 @@
 // Lienzo del plano: dibuja las capas y traduce el ratón y el teclado en operaciones del editor.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { add, dist, dot, len, mul, norm, projectOnSegment, rotate, sub } from '../model/geometry';
 import { cm0, metres } from '../model/format';
 import {
@@ -91,6 +91,47 @@ type Hover =
   | { kind: 'rotate-group'; id: Id }
   | null;
 
+/** Lo que hay bajo el cursor es lo mismo (para no redibujar el plano si no cambia). */
+function sameHover(a: Hover, b: Hover): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.kind !== b.kind) return false;
+  if ('id' in a && 'id' in b) return a.id === b.id;
+  if (a.kind === 'room' && b.kind === 'room') return a.room === b.room;
+  if (a.kind === 'label' && b.kind === 'label') return a.room === b.room && a.tagId === b.tagId && a.at.x === b.at.x && a.at.y === b.at.y;
+  return false;
+}
+
+/** Posición del cursor para las coordenadas del pie: va aparte para no redibujar el plano en cada movimiento. */
+interface PointStore {
+  get(): Vec | null;
+  set(p: Vec | null): void;
+  subscribe(fn: () => void): () => void;
+}
+
+function pointStore(): PointStore {
+  let value: Vec | null = null;
+  const subs = new Set<() => void>();
+  return {
+    get: () => value,
+    set(p) {
+      value = p;
+      for (const fn of subs) fn();
+    },
+    subscribe(fn) {
+      subs.add(fn);
+      return () => void subs.delete(fn);
+    },
+  };
+}
+
+const Coords = memo(function Coords({ store }: { store: PointStore }) {
+  const p = useSyncExternalStore(store.subscribe, store.get);
+  return <span className="coords">{p ? `x ${metres(p.x)} · y ${metres(p.y)} m` : ''}</span>;
+});
+
+/** Herramientas que dibujan algo hasta el cursor (una medida, una viga, la calibración). */
+const FOLLOWS_CURSOR = new Set(['measure', 'calibrate', 'structure']);
+
 /** Vista previa del mueble que se va a colocar. */
 /** Los habitantes cambian también de medidas y de aspecto al sentarse o tumbarse. */
 type Ghost = Pick<Furniture, 'x' | 'y' | 'rotation'> & Partial<Pick<Furniture, 'mirror' | 'elevation' | 'width' | 'depth' | 'height' | 'figure'>>;
@@ -175,6 +216,7 @@ export function Canvas() {
 
   const [hover, setHover] = useState<Hover>(null);
   const [cursor, setCursor] = useState<Vec | null>(null);
+  const [coords] = useState(pointStore);
   const [snap, setSnap] = useState<SnapResult | null>(null);
   const [chain, setChainState] = useState<Chain | null>(null);
   const chainRef = useRef<Chain | null>(null);
@@ -680,8 +722,9 @@ export function Canvas() {
     const l = local(e);
     lastLocal.current = l;
     const world = toWorld(l);
-    setCursor(world);
+    coords.set(world);
     const s = useEditor.getState();
+    if (FOLLOWS_CURSOR.has(s.tool)) setCursor(world);
     const it = inter.current;
     const moved = (start: Vec) => dist(start, l) >= DRAG_PX;
 
@@ -906,9 +949,11 @@ export function Canvas() {
 
     // Sin arrastre: vista previa de la herramienta.
     switch (s.tool) {
-      case 'select':
-        setHover(hitTest(world));
+      case 'select': {
+        const h = hitTest(world);
+        setHover((prev) => (sameHover(prev, h) ? prev : h));
         break;
+      }
       case 'wall': {
         const sn = wallSnap(world, e.shiftKey);
         setSnap(sn);
@@ -1271,6 +1316,7 @@ export function Canvas() {
       onPointerLeave={() => {
         if (inter.current.kind === 'none') {
           setCursor(null);
+          coords.set(null);
           setHover(null);
           setPreview(null);
         }
@@ -1446,7 +1492,7 @@ export function Canvas() {
       <div className="canvas-foot">
         <ScaleBar zoom={view.zoom} />
         <span className="hint">{HINTS[tool]}</span>
-        <span className="coords">{cursor ? `x ${metres(cursor.x)} · y ${metres(cursor.y)} m` : ''}</span>
+        <Coords store={coords} />
       </div>
     </div>
   );

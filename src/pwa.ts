@@ -1,7 +1,7 @@
 // Aplicación instalable: registra el service worker (solo en la web compilada) y avisa cuando hay una
 // versión nueva esperando, para que el usuario elija cuándo recargar.
 
-import { flushSave, pendingSave } from './state/editor';
+import { flushSave, pendingSave } from './state/pendingSave';
 
 type Listener = (waiting: ServiceWorker | null) => void;
 let waiting: ServiceWorker | null = null;

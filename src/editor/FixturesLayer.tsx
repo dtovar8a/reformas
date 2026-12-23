@@ -5,6 +5,7 @@ import { memo } from 'react';
 import { FIXTURE_R, fixtureCenter } from '../model/fixtures';
 import type { Fixture, FixtureKind, Plan } from '../model/types';
 import { useViewRotation } from './viewRotation';
+import { samePlanParts } from './planMemo';
 
 /** Texto que se lee derecho aunque el símbolo gire con la pared. */
 function Label({ x, rot, light, children }: { x: number; rot: number; light?: boolean; children: string }) {
@@ -125,7 +126,7 @@ export const FixturesLayer = memo(function FixturesLayer({ plan, px }: { plan: P
       ))}
     </g>
   );
-});
+}, samePlanParts('fixtures'));
 
 export function FixtureHighlight({ f, px, className }: { f: Fixture; px: number; className: string }) {
   const c = fixtureCenter(f);

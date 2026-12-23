@@ -92,13 +92,23 @@ export function diffWalls(ref: Plan, cur: Plan, tol = 3): WallDiff {
   return { demolished, added, demolishedLength: total(demolished), addedLength: total(added) };
 }
 
-const cache = new WeakMap<Plan, WeakMap<Plan, WallDiff>>();
+interface Cached {
+  nodes: Plan['nodes'];
+  openings: Plan['openings'];
+  diff: WallDiff;
+}
+const cache = new WeakMap<Plan, WeakMap<Plan['walls'], Cached>>();
 
-/** Igual que diffWalls, pero guarda el resultado por pareja de planos. */
+/**
+ * Igual que diffWalls, pero guarda el resultado. Del plano actual solo cuentan nudos, muros y huecos,
+ * así que mover un mueble no lo recalcula.
+ */
 export function diffWallsCached(ref: Plan, cur: Plan): WallDiff {
   let inner = cache.get(ref);
   if (!inner) cache.set(ref, (inner = new WeakMap()));
-  let d = inner.get(cur);
-  if (!d) inner.set(cur, (d = diffWalls(ref, cur)));
-  return d;
+  const hit = inner.get(cur.walls);
+  if (hit && hit.nodes === cur.nodes && hit.openings === cur.openings) return hit.diff;
+  const diff = diffWalls(ref, cur);
+  inner.set(cur.walls, { nodes: cur.nodes, openings: cur.openings, diff });
+  return diff;
 }

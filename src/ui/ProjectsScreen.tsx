@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { date } from '../model/format';
-import { flushSave } from '../state/editor';
+import { flushSave } from '../state/pendingSave';
 import type { ProjectInput, ProjectSummary, Repository } from '../storage/repository';
 import { exportProjects, importProjects, importSummary } from '../storage/transfer';
 import { Confirm, Dialog } from './Dialog';

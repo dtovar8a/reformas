@@ -391,6 +391,14 @@ try {
   await page.keyboard.press('p');
   await clickWorld({ x: tabX + 160 - 15, y: P.a.y + (P.d.y - P.a.y) * 0.3 });
   await page.keyboard.press('v');
+  // Las coordenadas del pie siguen al cursor (van aparte del plano) y un muro se resalta al pasar por él.
+  for (const p of [{ x: P.a.x + 40, y: P.a.y + 60 }, { x: P.a.x, y: (P.a.y + P.d.y) / 2 }]) {
+    const q = await toPage(p);
+    await page.mouse.move(q.x, q.y, { steps: 3 });
+  }
+  const coordsText = (await page.locator('.coords').textContent()) ?? '';
+  check(/^x [\d.,−-]+ · y [\d.,−-]+ m$/.test(coordsText), `las coordenadas siguen al cursor (${coordsText})`);
+  check((await page.locator('.hover-wall').count()) > 0, 'al pasar por un muro se resalta');
   await page.getByRole('button', { name: '3D', exact: true }).click();
   await page.locator('.l3d-layer[data-ready="1"]').waitFor({ timeout: 20000 });
   await page.waitForTimeout(400);
@@ -425,9 +433,17 @@ try {
     const r = el.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.bottom + 30 };
   });
+  // Elegir una estancia solo cambia el color de su suelo: los nombres (que se rehacen con la escena) siguen.
+  await page.evaluate(() => document.querySelectorAll('.l3d').forEach((e) => (e.dataset.mark = '1')));
+  const beforePick = await page.locator('.v3d-canvas').screenshot();
   await page.mouse.click(Math.min(target.x, box.x + box.width - 5), Math.min(target.y, box.y + box.height - 5));
   await page.waitForTimeout(200);
   check((await page.locator('input[list="room-names"]').inputValue().catch(() => '')) === 'Salón', 'un clic en el suelo selecciona la estancia');
+  await page.waitForTimeout(300);
+  const afterPick = await page.locator('.v3d-canvas').screenshot();
+  check(await page.evaluate(() => [...document.querySelectorAll('.l3d')].every((e) => e.dataset.mark === '1')), 'elegir la estancia no rehace la escena 3D');
+  check(!beforePick.equals(afterPick), 'y su suelo se marca');
+  await shot('3d-estancia-elegida');
   const dl = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Guardar imagen' }).click();
   const file = await dl;

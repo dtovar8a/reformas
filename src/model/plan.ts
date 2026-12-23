@@ -38,16 +38,44 @@ export function wallFrame(plan: Plan, wall: Wall): WallFrame {
 
 export const wallLength = (plan: Plan, wall: Wall): number => wallFrame(plan, wall).length;
 
+// Índices: qué muros llegan a cada nudo y qué huecos tiene cada muro. Los muros y los huecos de un
+// plano no se cambian nunca en su sitio (cada cambio crea un objeto nuevo), así que el índice se
+// guarda por objeto y solo se rehace cuando cambian. Las listas que devuelven no se deben tocar.
+const wallsByNode = new WeakMap<Record<Id, Wall>, Map<Id, Wall[]>>();
+const openingsByWall = new WeakMap<Record<Id, Opening>, Map<Id, Opening[]>>();
+
 export function wallsAtNode(plan: Plan, nodeId: Id): Wall[] {
-  return Object.values(plan.walls).filter((w) => w.a === nodeId || w.b === nodeId);
+  let index = wallsByNode.get(plan.walls);
+  if (!index) {
+    index = new Map();
+    for (const w of Object.values(plan.walls)) {
+      for (const n of w.a === w.b ? [w.a] : [w.a, w.b]) {
+        const list = index.get(n);
+        if (list) list.push(w);
+        else index.set(n, [w]);
+      }
+    }
+    wallsByNode.set(plan.walls, index);
+  }
+  return index.get(nodeId) ?? [];
 }
 
 export const otherEnd = (wall: Wall, nodeId: Id): Id => (wall.a === nodeId ? wall.b : wall.a);
 
+/** Huecos de un muro, por su distancia al nudo a. */
 export function openingsOfWall(plan: Plan, wallId: Id): Opening[] {
-  return Object.values(plan.openings)
-    .filter((o) => o.wallId === wallId)
-    .sort((p, q) => p.offset - q.offset);
+  let index = openingsByWall.get(plan.openings);
+  if (!index) {
+    index = new Map();
+    for (const o of Object.values(plan.openings)) {
+      const list = index.get(o.wallId);
+      if (list) list.push(o);
+      else index.set(o.wallId, [o]);
+    }
+    for (const list of index.values()) list.sort((p, q) => p.offset - q.offset);
+    openingsByWall.set(plan.openings, index);
+  }
+  return index.get(wallId) ?? [];
 }
 
 export const openingRange = (o: Pick<Opening, 'offset' | 'width'>): [number, number] => [o.offset - o.width / 2, o.offset + o.width / 2];
@@ -716,7 +744,18 @@ export interface Bounds {
   maxY: number;
 }
 
+/** Contorno de lo dibujado, guardado por muros y nudos (las cotas lo piden en cada zum). */
+const boundsCache = new WeakMap<Record<Id, Wall>, { nodes: Record<Id, PlanNode>; bounds: Bounds | null }>();
+
 export function planBounds(plan: Plan): Bounds | null {
+  const hit = boundsCache.get(plan.walls);
+  if (hit && hit.nodes === plan.nodes) return hit.bounds && { ...hit.bounds };
+  const bounds = computeBounds(plan);
+  boundsCache.set(plan.walls, { nodes: plan.nodes, bounds });
+  return bounds && { ...bounds };
+}
+
+function computeBounds(plan: Plan): Bounds | null {
   const ws = Object.values(plan.walls);
   if (!ws.length) return null;
   let b: Bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };

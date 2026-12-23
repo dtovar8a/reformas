@@ -347,12 +347,21 @@ export function polylabel(poly: Vec[], precision = 5): Vec {
 
 // ---------------------------------------------------------------------------
 
-const cache = new WeakMap<Plan, RoomsResult>();
+// Las estancias solo dependen de nudos, muros, nombres de estancia, estructura y acabados generales.
+// Se guardan por los muros y se comprueba el resto, para que mover un mueble no las recalcule.
+interface Cached {
+  nodes: Plan['nodes'];
+  rooms: Plan['rooms'];
+  structure: Plan['structure'];
+  general: Plan['general'];
+  result: RoomsResult;
+}
+const cache = new WeakMap<Plan['walls'], Cached>();
 
-/** Estancias del plano. El resultado se guarda por plano, así que llamarla varias veces es barato. */
+/** Estancias del plano. El resultado se guarda, así que llamarla varias veces es barato. */
 export function detectRooms(plan: Plan): RoomsResult {
-  const hit = cache.get(plan);
-  if (hit) return hit;
+  const hit = cache.get(plan.walls);
+  if (hit && hit.nodes === plan.nodes && hit.rooms === plan.rooms && hit.structure === plan.structure && hit.general === plan.general) return hit.result;
   const walls = wallMap(plan);
   const pos = (id: Id): Vec => ({ x: plan.nodes[id].x, y: plan.nodes[id].y });
 
@@ -493,7 +502,7 @@ export function detectRooms(plan: Plan): RoomsResult {
   const built = unionWithWalls(list, inside, walls, pos) / CM2_PER_M2;
 
   const result = { rooms, orphanTags, built };
-  cache.set(plan, result);
+  cache.set(plan.walls, { nodes: plan.nodes, rooms: plan.rooms, structure: plan.structure, general: plan.general, result });
   return result;
 }
 

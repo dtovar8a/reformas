@@ -1,6 +1,7 @@
 // Pantalla del editor de un proyecto.
 
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import './testHooks';
 import type { OpeningKind, WallKind, FixtureKind, StructureKind, DownpipeUse } from '../model/types';
 import { DOWNPIPE_USES, STRUCTURES, type StructureDraft } from '../model/structure';
 import { DOOR_KINDS, OPENING_DEFAULTS, STRUCTURE_KINDS, WALL_DEFAULTS, WINDOW_KINDS } from '../model/types';

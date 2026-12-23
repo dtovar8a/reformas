@@ -212,6 +212,32 @@ function furnitureShape(f: Plan['furniture'][string], shrink = 1.5): Vec[] {
   return furnitureCorners({ ...f, width: Math.max(1, f.width - 2 * shrink), depth: Math.max(1, f.depth - 2 * shrink) });
 }
 
+/** Polígono con su caja: si las cajas no se tocan, no hace falta la prueba de solape, que es cara. */
+interface Boxed {
+  poly: Vec[];
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+function boxed(poly: Vec[]): Boxed {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const p of poly) {
+    x0 = Math.min(x0, p.x);
+    y0 = Math.min(y0, p.y);
+    x1 = Math.max(x1, p.x);
+    y1 = Math.max(y1, p.y);
+  }
+  return { poly, x0, y0, x1, y1 };
+}
+
+const boxedOverlap = (a: Boxed, b: Boxed): boolean =>
+  a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1 && convexOverlap(a.poly, b.poly);
+
 /**
  * Avisos del plano. `nameOf` da el nombre de un tipo de mueble (el modelo no carga el catálogo);
  * `inWall` dice si un tipo va a propósito dentro de un muro o en un paso (chimeneas de doble cara).
@@ -313,14 +339,15 @@ export function runChecks(
   if (rules.furniture) {
     // Los habitantes no cuentan: se sientan en los sofás, se tumban en las camas y pasan por las puertas.
     const furniture = Object.values(plan.furniture).filter((f) => !isFigureType(f.type));
+    const shapes = new Map(furniture.map((f) => [f.id, boxed(furnitureShape(f))]));
     // Muebles que tapan una puerta (los colgados por encima del dintel no).
     for (const o of Object.values(plan.openings)) {
       if (!DOOR_KINDS.includes(o.kind)) continue;
-      const zones = doorClearance(plan, o);
+      const zones = doorClearance(plan, o).map(boxed);
       for (const f of furniture) {
         if (f.elevation >= o.head || (o.kind === 'paso' && inWall(f.type))) continue;
-        const shape = furnitureShape(f);
-        if (zones.some((z) => convexOverlap(z, shape))) {
+        const shape = shapes.get(f.id)!;
+        if (zones.some((z) => boxedOverlap(z, shape))) {
           out.push({
             key: `mueble-puerta-${o.id}-${f.id}`,
             kind: 'mueble-puerta',
@@ -334,16 +361,16 @@ export function runChecks(
       }
     }
     // Muebles que atraviesan un muro (los huecos no cuentan: ya avisa lo de las puertas).
-    const segs = solidSegments(plan);
+    const segs = solidSegments(plan).map((g) => {
+      const u = norm(sub(g.b, g.a));
+      const n = { x: -u.y, y: u.x };
+      const h = g.thickness / 2;
+      return boxed([add(g.a, mul(n, h)), add(g.b, mul(n, h)), add(g.b, mul(n, -h)), add(g.a, mul(n, -h))]);
+    });
     for (const f of furniture) {
       if (inWall(f.type)) continue;
-      const shape = furnitureShape(f, 2);
-      const hit = segs.some((g) => {
-        const u = norm(sub(g.b, g.a));
-        const n = { x: -u.y, y: u.x };
-        const h = g.thickness / 2;
-        return convexOverlap([add(g.a, mul(n, h)), add(g.b, mul(n, h)), add(g.b, mul(n, -h)), add(g.a, mul(n, -h))], shape);
-      });
+      const shape = boxed(furnitureShape(f, 2));
+      const hit = segs.some((g) => boxedOverlap(g, shape));
       if (hit) {
         out.push({
           key: `mueble-muro-${f.id}`,

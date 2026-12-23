@@ -6,6 +6,7 @@ import { catalogItem, planOrder, type Prim } from '../furniture/catalog';
 import { furnitureAxes } from '../model/furniture';
 import type { Furniture, Plan, Vec } from '../model/types';
 import { uprightAt, useViewRotation } from './viewRotation';
+import { samePlanParts } from './planMemo';
 
 type Shape = Pick<Furniture, 'type' | 'x' | 'y' | 'rotation' | 'width' | 'depth' | 'elevation' | 'mirror' | 'label' | 'figure'>;
 
@@ -29,7 +30,7 @@ export function PrimShape({ p, dashed }: { p: Prim; dashed?: boolean }) {
 export const furnitureTransform = (f: Pick<Shape, 'x' | 'y' | 'rotation' | 'width' | 'depth' | 'mirror'>): string =>
   `translate(${f2(f.x)} ${f2(f.y)}) rotate(${f2(f.rotation)})${f.mirror ? ' scale(-1 1)' : ''} translate(${f2(-f.width / 2)} ${f2(-f.depth / 2)})`;
 
-export function FurnitureSymbol({ f, className, id }: { f: Shape; className?: string; id?: string }) {
+export const FurnitureSymbol = memo(function FurnitureSymbol({ f, className, id }: { f: Shape; className?: string; id?: string }) {
   const item = catalogItem(f.type);
   const dashed = f.elevation >= HIGH;
   return (
@@ -39,7 +40,7 @@ export function FurnitureSymbol({ f, className, id }: { f: Shape; className?: st
       ))}
     </g>
   );
-}
+});
 
 export const FurnitureLayer = memo(function FurnitureLayer({ plan, px }: { plan: Plan; px: number }) {
   const view = useViewRotation();
@@ -62,7 +63,7 @@ export const FurnitureLayer = memo(function FurnitureLayer({ plan, px }: { plan:
       })}
     </g>
   );
-});
+}, samePlanParts('furniture'));
 
 /** Posición del tirador de giro: delante del frente del mueble, a 22 px. */
 export function rotateHandle(f: Pick<Furniture, 'x' | 'y' | 'rotation' | 'depth'>, px: number): { edge: Vec; handle: Vec } {

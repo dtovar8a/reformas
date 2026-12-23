@@ -1,6 +1,6 @@
 // Comprobaciones sobre el plano: marcas en los sitios con aviso y una lista que lleva a cada uno.
 
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
 import { DEFAULT_RULES, runChecks, type CheckRules, type Issue } from '../model/checks';
 import { catalogItem } from '../furniture/catalog';
 import type { Plan } from '../model/types';
@@ -19,10 +19,15 @@ const inWall = (type: string) => !!catalogItem(type).through;
 export function useIssues(on: boolean, plan: Plan, rules: CheckRules): Issue[] {
   // La versión entera (no solo su id): si se guarda en ella el borrador, cambia y se vuelve a comparar.
   const first = useEditor((s) => s.versions[0] ?? null);
-  return useMemo(() => (on ? runChecks(plan, rules, nameOf, inWall, first ? (versionPlan(first.id) ?? null) : null) : []), [on, plan, rules, first]);
+  // Mientras se arrastra algo, los avisos se quedan como estaban y se repasan al soltar.
+  const dragging = useEditor((s) => s.gestureBase !== null);
+  const checked = useRef(plan);
+  if (!dragging) checked.current = plan;
+  const p = checked.current;
+  return useMemo(() => (on ? runChecks(p, rules, nameOf, inWall, first ? (versionPlan(first.id) ?? null) : null) : []), [on, p, rules, first]);
 }
 
-export function ChecksLayer({ issues, px }: { issues: Issue[]; px: number }) {
+export const ChecksLayer = memo(function ChecksLayer({ issues, px }: { issues: Issue[]; px: number }) {
   const r = 9 * px;
   const view = useViewRotation();
   return (
@@ -38,9 +43,9 @@ export function ChecksLayer({ issues, px }: { issues: Issue[]; px: number }) {
       ))}
     </g>
   );
-}
+});
 
-export function ChecksCard({ issues, below }: { issues: Issue[]; below: boolean }) {
+export const ChecksCard = memo(function ChecksCard({ issues, below }: { issues: Issue[]; below: boolean }) {
   const [settings, setSettings] = useState(false);
   const avisos = issues.filter((i) => i.level === 'aviso').length;
   const notas = issues.length - avisos;
@@ -95,7 +100,7 @@ export function ChecksCard({ issues, below }: { issues: Issue[]; below: boolean 
       {settings && <ChecksSettings onClose={() => setSettings(false)} />}
     </div>
   );
-}
+});
 
 function ChecksSettings({ onClose }: { onClose: () => void }) {
   const rules = useEditor((s) => s.checkRules);

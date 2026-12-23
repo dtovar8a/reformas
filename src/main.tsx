@@ -9,13 +9,7 @@ import '@fontsource/ibm-plex-mono/400.css';
 import '@fontsource/ibm-plex-mono/500.css';
 import './styles/app.css';
 import { App } from './App';
-import { diffWalls } from './model/diff';
-import { groupFrame } from './model/groups';
-import { nodeFreedom } from './model/plan';
-import { detectRooms } from './model/rooms';
-import { planTour } from './model/tour';
-import { catalogItem } from './furniture/catalog';
-import { flushSave, pendingSave, useEditor } from './state/editor';
+import { flushSave, pendingSave } from './state/pendingSave';
 import { DirFileStore } from './storage/fileStore';
 import { Repository } from './storage/repository';
 import { initTheme } from './ui/theme';
@@ -35,7 +29,8 @@ window.addEventListener('beforeunload', (e) => {
   }
 });
 
-// Acceso para las pruebas automáticas (e2e/smoke.mjs).
-(window as unknown as { __reformas: unknown }).__reformas = { useEditor, DirFileStore, Repository, detectRooms, diffWalls, planTour, catalogItem, groupFrame, nodeFreedom };
+// Acceso para las pruebas automáticas (e2e/smoke.mjs). El resto lo añade el editor al cargarse.
+const hooks = window as unknown as { __reformas?: Record<string, unknown> };
+hooks.__reformas = { ...hooks.__reformas, DirFileStore, Repository };
 
 createRoot(document.getElementById('root')!).render(<App />);

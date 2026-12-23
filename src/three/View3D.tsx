@@ -16,7 +16,7 @@ import { roomAt } from '../model/rooms';
 import type { Bounds } from '../model/plan';
 import { useEditor, versionPlan } from '../state/editor';
 import { buildModel, CUT_HEIGHT, type Model3D } from './model3d';
-import { buildGroup, disposeGroup, Materials, readPalette, type FloorInfo } from './scene';
+import { buildGroup, disposeGroup, Materials, readPalette, selectFloor, type FloorInfo } from './scene';
 import { buildTimeline, planTour, samplePose, type Timeline, type Tour } from '../model/tour';
 import { TourRecorder, videoMime } from './recorder';
 import { TourBar, type TourControls, type TourUi } from './TourBar';
@@ -136,6 +136,8 @@ export default function View3D() {
     [plan, cut, obrasPlan, showFurniture, v3d.finishes],
   );
   const selectedKey = v3d.source === 'draft' && selection.room ? (roomAt(draft, selection.room)?.key ?? null) : null;
+  const selectedRef = useRef(selectedKey);
+  selectedRef.current = selectedKey;
 
   // Escena, cámara, luces y bucle de dibujo: una vez por montaje.
   useEffect(() => {
@@ -498,7 +500,7 @@ export default function View3D() {
       ctx.scene.remove(ctx.model);
       disposeGroup(ctx.model);
     }
-    ctx.model = buildGroup(model, ctx.mats, selectedKey);
+    ctx.model = buildGroup(model, ctx.mats, selectedRef.current);
     ctx.scene.add(ctx.model);
     const ceil = ctx.model.getObjectByName('techos');
     if (ceil) ceil.visible = !!(ctx.tour || ctx.walk);
@@ -550,7 +552,15 @@ export default function View3D() {
     ctx.labels = labels;
     if (first) ctx.goTo('general', true);
     ctx.request();
-  }, [model, selectedKey]);
+  }, [model]);
+
+  // Elegir una estancia solo cambia el color de su suelo: no se rehace el modelo.
+  useEffect(() => {
+    const ctx = ctxRef.current;
+    if (!ctx?.model) return;
+    selectFloor(ctx.model, model, ctx.mats, selectedKey);
+    ctx.request();
+  }, [selectedKey, model]);
 
   // Vistas, imagen y visita, a petición de la barra de opciones. Solo las que llegan con la vista
   // abierta: al volver a ella desde el plano no se repite la última (otra visita, otra imagen).

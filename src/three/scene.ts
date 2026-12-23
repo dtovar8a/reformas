@@ -238,13 +238,32 @@ function partBox(b: Box, mat: THREE.Material, round: number, outline: THREE.Line
   return mesh;
 }
 
+// Cajas redondeadas ya hechas, por medidas redondeadas al milímetro: muchas piezas se repiten
+// (puertas de armario, cajones, patas) y hacer cada una cuesta. Se comparten entre modelos, así que
+// van marcadas para que disposeGroup no las libere. Pasado el tope se hacen sin guardar.
+const ROUNDED = new Map<string, THREE.BufferGeometry>();
+const ROUNDED_MAX = 1500;
+const mm = (v: number) => Math.round(v * 10) / 10;
+
+function roundedBox(w: number, h: number, d: number, r: number): THREE.BufferGeometry {
+  const key = `${mm(w)}|${mm(h)}|${mm(d)}|${mm(r)}`;
+  const hit = ROUNDED.get(key);
+  if (hit) return hit;
+  const g = new RoundedBoxGeometry(mm(w), mm(h), mm(d), 3, mm(r));
+  if (ROUNDED.size < ROUNDED_MAX) {
+    g.userData.shared = true;
+    ROUNDED.set(key, g);
+  }
+  return g;
+}
+
 function boxMesh(b: Box, mat: THREE.Material | THREE.Material[], grow = 0, round = 0): THREE.Mesh {
   const w = b.length + grow;
   const h = b.z1 - b.z0 + grow / 2;
   const d = b.thickness + grow;
   // Aristas redondeadas, sin pasar de la mitad del lado más corto.
   const r = Math.min(round, w / 2, h / 2, d / 2) * 0.999;
-  const g = r > 0.05 ? new RoundedBoxGeometry(w, h, d, 3, r) : new THREE.BoxGeometry(w, h, d);
+  const g = r > 0.05 ? roundedBox(w, h, d, r) : new THREE.BoxGeometry(w, h, d);
   const mesh = new THREE.Mesh(g, mat);
   mesh.position.set(b.c.x, (b.z0 + b.z1) / 2 + grow / 4, b.c.y);
   mesh.rotation.y = -Math.atan2(b.u.y, b.u.x);
@@ -257,6 +276,22 @@ export interface FloorInfo {
   labelAt: { x: number; y: number };
 }
 
+/** Material del suelo de una estancia, marcado si es la elegida. */
+function floorMaterial(f: Model3D['floors'][number], mats: Materials, sel: boolean): THREE.Material {
+  const zone: ZoneKey = f.use ?? 'none';
+  return f.color ? mats.finish(f.color, sel, 0.8) : sel ? mats.selected[zone] : mats.zones[zone];
+}
+
+/** Marca la estancia elegida cambiando solo el material de los suelos, sin rehacer el modelo. */
+export function selectFloor(root: THREE.Object3D, m: Model3D, mats: Materials, selectedKey: string | null): void {
+  const floors = root.getObjectByName('suelos');
+  if (!floors) return;
+  m.floors.forEach((f, i) => {
+    const mesh = floors.children[i];
+    if (mesh instanceof THREE.Mesh) mesh.material = floorMaterial(f, mats, f.key === selectedKey);
+  });
+}
+
 /** Grupo con todo el modelo. Los suelos llevan en userData la estancia, para poder pincharlos. */
 export function buildGroup(m: Model3D, mats: Materials, selectedKey: string | null): THREE.Group {
   const root = new THREE.Group();
@@ -267,9 +302,7 @@ export function buildGroup(m: Model3D, mats: Materials, selectedKey: string | nu
   for (const f of m.floors) {
     const shape = new THREE.Shape(f.polygon.map((p) => new THREE.Vector2(p.x, p.y)));
     const geo = new THREE.ExtrudeGeometry(shape, { depth: 3, bevelEnabled: false });
-    const zone: ZoneKey = f.use ?? 'none';
-    const sel = f.key === selectedKey;
-    const mesh = new THREE.Mesh(geo, f.color ? mats.finish(f.color, sel, 0.8) : sel ? mats.selected[zone] : mats.zones[zone]);
+    const mesh = new THREE.Mesh(geo, floorMaterial(f, mats, f.key === selectedKey));
     mesh.rotation.x = Math.PI / 2; // (x, y) del plano → (x, z); el grosor queda de −3 a 0
     mesh.receiveShadow = true;
     mesh.userData = { key: f.key, labelAt: f.labelAt } satisfies FloorInfo;

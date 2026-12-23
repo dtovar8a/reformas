@@ -23,6 +23,7 @@ import { DEFAULT_DETECT, type DetectParams, type Detection } from '../import/det
 import { filledWalls } from '../import/detect/vector';
 import { planJson, type Repository } from '../storage/repository';
 import { bgCorners, fitPoints, MAX_ZOOM, MIN_ZOOM, normRot, screenToWorld, type View, type Viewport } from './viewMath';
+import { registerSave } from './pendingSave';
 
 export type Tool = 'select' | 'wall' | 'door' | 'window' | 'furniture' | 'fixture' | 'structure' | 'measure' | 'pan' | 'calibrate' | 'moveBg' | 'detect';
 
@@ -921,6 +922,7 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let saveChain: Promise<void> = Promise.resolve();
 
 export const pendingSave = (): boolean => saveTimer !== undefined;
+registerSave({ pending: () => pendingSave(), flush: () => flushSave() });
 
 export function flushSave(): Promise<void> {
   if (saveTimer !== undefined) clearTimeout(saveTimer);

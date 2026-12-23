@@ -13,6 +13,7 @@ import { isSeparator, isWindowKind } from '../model/types';
 import { leavesMeet, shutterDown, windowLeaves, windowType as typeOfWindow } from '../model/windows';
 import { readableDeg } from '../state/viewMath';
 import { useViewRotation } from './viewRotation';
+import { samePlanParts } from './planMemo';
 
 const f2 = (v: number) => (Math.round(v * 100) / 100).toString();
 const pt = (p: Vec) => `${f2(p.x)} ${f2(p.y)}`;
@@ -88,6 +89,9 @@ function wallPath(plan: Plan, ids: Id[]): string {
   return d;
 }
 
+// Qué partes del plano mira cada capa (ver samePlanParts).
+const WALL_PARTS = samePlanParts('nodes', 'walls', 'openings');
+
 export const WallsLayer = memo(function WallsLayer({ plan }: { plan: Plan }) {
   const { all, carga } = useMemo(() => {
     const walls = Object.values(plan.walls);
@@ -105,13 +109,13 @@ export const WallsLayer = memo(function WallsLayer({ plan }: { plan: Plan }) {
       {carga && <path className="wall-carga" d={carga} />}
     </g>
   );
-});
+}, WALL_PARTS);
 
 export const SeparatorsLayer = memo(function SeparatorsLayer({ plan, px }: { plan: Plan; px: number }) {
   const d = useMemo(() => separatorPath(plan, Object.keys(plan.walls)), [plan]);
   if (!d) return null;
   return <path className="wall-sep" d={d} style={{ strokeWidth: 1.5 * px, strokeDasharray: `${6 * px} ${4 * px}` }} pointerEvents="none" />;
-});
+}, samePlanParts('nodes', 'walls'));
 
 export function WallHighlight({ plan, ids, className, px = 1 }: { plan: Plan; ids: Id[]; className: string; px?: number }) {
   const d = useMemo(() => wallPath(plan, ids), [plan, ids]);
@@ -203,7 +207,7 @@ export const RoomLabels = memo(function RoomLabels({
       })}
     </g>
   );
-});
+}, samePlanParts('rooms'));
 
 // ---------------------------------------------------------------------------
 // Obras: derribos (bajo los muros) y muro nuevo (encima)
@@ -417,7 +421,8 @@ export const OpeningsLayer = memo(function OpeningsLayer({ plan, px }: { plan: P
       })}
     </g>
   );
-});
+  // El lado interior de las ventanas sale de las estancias.
+}, samePlanParts('nodes', 'walls', 'openings', 'rooms', 'structure', 'general'));
 
 export function OpeningHighlight({ plan, opening, px }: { plan: Plan; opening: Opening; px: number }) {
   const w = plan.walls[opening.wallId];
@@ -515,7 +520,7 @@ export const AllDimsLayer = memo(function AllDimsLayer({ plan, px, skip }: { pla
       )}
     </g>
   );
-});
+}, WALL_PARTS);
 
 /** Cotas encadenadas de un muro: tramos macizos y huecos, en cm. */
 export function WallChainDims({ plan, wallId, px }: { plan: Plan; wallId: Id; px: number }) {
@@ -544,13 +549,24 @@ export function WallChainDims({ plan, wallId, px }: { plan: Plan; wallId: Id; px
 // ---------------------------------------------------------------------------
 // Nudos
 
-export function NodeDots({ plan, ids, px, className }: { plan: Plan; ids: Iterable<Id>; px: number; className: string }) {
-  const out = [];
-  for (const id of ids) {
-    const n = plan.nodes[id];
-    if (n) out.push(<circle key={id} cx={n.x} cy={n.y} r={4 * px} className={className} style={{ strokeWidth: 1.5 * px }} />);
-  }
-  return <g pointerEvents="none">{out}</g>;
+function sameIds(a: Iterable<Id>, b: Iterable<Id>): boolean {
+  if (a === b) return true;
+  const x = [...a];
+  const y = [...b];
+  return x.length === y.length && x.every((id, i) => id === y[i]);
 }
+
+/** Los ids llegan en una lista nueva en cada dibujo: se comparan por contenido. */
+export const NodeDots = memo(
+  function NodeDots({ plan, ids, px, className }: { plan: Plan; ids: Iterable<Id>; px: number; className: string }) {
+    const out = [];
+    for (const id of ids) {
+      const n = plan.nodes[id];
+      if (n) out.push(<circle key={id} cx={n.x} cy={n.y} r={4 * px} className={className} style={{ strokeWidth: 1.5 * px }} />);
+    }
+    return <g pointerEvents="none">{out}</g>;
+  },
+  (p, n) => p.plan.nodes === n.plan.nodes && p.px === n.px && p.className === n.className && sameIds(p.ids, n.ids),
+);
 
 export type { Selection };

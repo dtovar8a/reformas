@@ -10,6 +10,7 @@ import type { Plan, Structure, Vec } from '../model/types';
 import { readableDeg } from '../state/viewMath';
 import { polyPath } from './Layers';
 import { uprightAt, useViewRotation } from './viewRotation';
+import { samePlanParts } from './planMemo';
 
 const n0 = (v: number) => String(Math.round(v));
 
@@ -134,7 +135,7 @@ export const StructureLayer = memo(function StructureLayer({ plan, px }: { plan:
         ))}
     </g>
   );
-});
+}, samePlanParts('structure'));
 
 /** Contorno de selección, un poco por fuera de la huella. */
 export function StructureHighlight({ e, px, className }: { e: Item; px: number; className: string }) {
