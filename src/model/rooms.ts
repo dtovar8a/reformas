@@ -7,7 +7,7 @@
 
 import { dist, lineIntersection, perp, sub, add, mul, norm, cross, dot } from './geometry';
 import { areaInside, ceilingHeight, onFloor } from './structure';
-import type { GeneralFinish, Id, Plan, RoomFinish, RoomUse, Vec, Wall } from './types';
+import type { GeneralFinish, Id, Opening, Plan, RoomFinish, RoomUse, Vec, Wall } from './types';
 
 export interface Room {
   /** Clave de la cara: sus nudos ordenados. Sirve como clave de lista, no como identidad duradera. */
@@ -520,6 +520,27 @@ export function opensToOutside(plan: Plan, wallId: Id, offset: number): boolean 
   const sides = [roomAt(plan, add(c, mul(n, d))), roomAt(plan, add(c, mul(n, -d)))];
   if (!sides[0] && !sides[1]) return w.kind === 'exterior';
   return sides.some((r) => !r || r.use === 'exterior');
+}
+
+/**
+ * Lado del interior de una ventana: 1 si queda hacia la normal del muro, -1 si no. Es el que se le haya
+ * dado («Dar la vuelta») o, si no, el de la estancia de dentro cuando al otro lado no hay estancia o es
+ * exterior (terraza, balcón). Si no se sabe (estancias a los dos lados, o ninguna), su lado de apertura.
+ */
+export function windowInside(plan: Plan, o: Opening): 1 | -1 {
+  if (o.inside) return o.inside;
+  const w = plan.walls[o.wallId];
+  const a = plan.nodes[w?.a ?? ''];
+  const b = plan.nodes[w?.b ?? ''];
+  if (!w || !a || !b) return o.side;
+  const u = norm(sub(b, a));
+  const n = perp(u);
+  const c = add(a, mul(u, o.offset));
+  const d = w.thickness / 2 + 5;
+  const isIn = (r: Room | null) => !!r && r.use !== 'exterior';
+  const plus = isIn(roomAt(plan, add(c, mul(n, d))));
+  const minus = isIn(roomAt(plan, add(c, mul(n, -d))));
+  return plus === minus ? o.side : plus ? 1 : -1;
 }
 
 export interface AreaSummary {

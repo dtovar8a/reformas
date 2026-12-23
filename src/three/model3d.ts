@@ -6,10 +6,11 @@
 
 import { add, mul } from '../model/geometry';
 import { doorAngle, doorClosed, doorLook, hasLeaf, takesGeneral } from '../model/doors';
-import { doorLeaf, doorTrim, LEAF, PANE, type DoorOut, type LeafFrame } from './doors3d';
+import { doorLeaf, doorTrim, LEAF, type DoorOut, type LeafFrame } from './doors3d';
 import { diffWalls } from '../model/diff';
 import { openingRange, openingsOfWall, planBounds, wallFrame, wallPieces, type Bounds } from '../model/plan';
-import { ceilingAt, detectRooms } from '../model/rooms';
+import { ceilingAt, detectRooms, windowInside } from '../model/rooms';
+import { windowParts } from './windows3d';
 import { furnitureAxes } from '../model/furniture';
 import { catalogItem, type Fin, type Mat } from '../furniture/catalog';
 import { ceilingHeight, footprintSize, isRound } from '../model/structure';
@@ -202,10 +203,9 @@ export function buildModel(plan: Plan, opts: Options): Model3D {
       const sill = Math.min(o.sill, h);
       if (sill > 0.1) walls.push({ ...box(f.a, f.u, s, e, w.thickness, 0, sill), wallId: w.id, kind: 'sill', carga });
       if (o.head < h - 0.1) walls.push({ ...box(f.a, f.u, s, e, w.thickness, o.head, h), wallId: w.id, kind: 'lintel', carga });
-      const glassTop = Math.min(o.head, h);
-
       if (isWindowKind(o.kind)) {
-        if (glassTop - o.sill > 0.1) panes.push({ ...box(f.a, f.u, s, e, PANE, o.sill, glassTop), openingId: o.id });
+        // Marco, hojas, vidrios y persiana; la persiana, hacia fuera (al contrario que el interior).
+        windowParts({ leaves, panes, hardware }, { o, a: f.a, u: f.u, out: mul(f.n, -windowInside(plan, o)), s, e, thickness: w.thickness, zMax: h, withFinishes });
         continue;
       }
       const leafTop = Math.min(o.head, h);

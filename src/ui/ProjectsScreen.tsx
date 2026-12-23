@@ -1,9 +1,12 @@
-// Lista de proyectos: crear, abrir, editar datos y eliminar.
+// Lista de proyectos: crear, abrir, editar datos, exportar e importar (en .zip) y eliminar.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { date } from '../model/format';
+import { flushSave } from '../state/editor';
 import type { ProjectInput, ProjectSummary, Repository } from '../storage/repository';
+import { exportProjects, importProjects, importSummary } from '../storage/transfer';
 import { Confirm, Dialog } from './Dialog';
+import { downloadBlob } from './download';
 import { IconPlus } from './icons';
 import { ThemeToggle } from './theme';
 
@@ -18,6 +21,10 @@ export function ProjectsScreen({ repo, onOpen, onChangeStorage }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<ProjectSummary | 'new' | null>(null);
   const [removing, setRemoving] = useState<ProjectSummary | null>(null);
+  // Exportando o importando (texto del botón) y lo que ha pasado al importar.
+  const [busy, setBusy] = useState<string | null>(null);
+  const [report, setReport] = useState<{ text: string; errors: string[] } | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -33,6 +40,38 @@ export function ProjectsScreen({ repo, onOpen, onChangeStorage }: Props) {
   }, [reload]);
 
   const where = repo.fs.kind === 'carpeta' ? `en la carpeta «${repo.fs.label}»` : 'en este navegador';
+
+  const doExport = async (list: ProjectSummary[], file: string) => {
+    setBusy('export');
+    setReport(null);
+    try {
+      // Lo último del proyecto que se acaba de cerrar, ya guardado.
+      await flushSave();
+      downloadBlob(await exportProjects(repo, list.map((p) => p.dir)), file);
+    } catch (e) {
+      setError(`No se ha podido exportar: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const doImport = async (files: File[]) => {
+    if (!files.length) return;
+    setBusy('import');
+    setReport(null);
+    try {
+      const r = await importProjects(
+        repo,
+        files.map((f) => ({ name: f.name, data: f })),
+      );
+      setReport({ text: importSummary(r), errors: r.errors });
+      await reload();
+    } catch (e) {
+      setError(`No se ha podido importar: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
 
   return (
     <div className="projects">
@@ -53,10 +92,50 @@ export function ProjectsScreen({ repo, onOpen, onChangeStorage }: Props) {
       <main className="projects-main">
         <div className="projects-bar">
           <h2>Proyectos</h2>
-          <button type="button" className="btn btn-primary" onClick={() => setEditing('new')}>
-            <IconPlus /> Nuevo proyecto
-          </button>
+          <div className="projects-bar-actions">
+            <button type="button" className="btn" disabled={!!busy} title="Proyectos exportados desde Reformas (.zip), uno o varios a la vez" onClick={() => fileRef.current?.click()}>
+              {busy === 'import' ? 'Importando…' : 'Importar…'}
+            </button>
+            {!!projects?.length && (
+              <button
+                type="button"
+                className="btn"
+                disabled={!!busy}
+                title="Todos los proyectos en un .zip, con tus muebles y tus precios"
+                onClick={() => void doExport(projects, `Reformas - proyectos ${new Date().toISOString().slice(0, 10)}.zip`)}
+              >
+                {busy === 'export' ? 'Exportando…' : 'Exportar todos'}
+              </button>
+            )}
+            <button type="button" className="btn btn-primary" onClick={() => setEditing('new')}>
+              <IconPlus /> Nuevo proyecto
+            </button>
+          </div>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".zip,application/zip"
+            multiple
+            hidden
+            data-testid="import-file"
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? []);
+              e.target.value = '';
+              void doImport(files);
+            }}
+          />
         </div>
+        {report && (
+          <div className={report.errors.length ? 'warn-box import-report' : 'import-report'} role="status">
+            {report.text && <p>{report.text}</p>}
+            {report.errors.map((m) => (
+              <p key={m}>{m}</p>
+            ))}
+            <button type="button" className="btn-link" onClick={() => setReport(null)}>
+              Cerrar
+            </button>
+          </div>
+        )}
         {error && <p className="error">{error}</p>}
         {projects === null && !error && <p className="muted">Cargando…</p>}
         {projects?.length === 0 && (
@@ -79,6 +158,9 @@ export function ProjectsScreen({ repo, onOpen, onChangeStorage }: Props) {
               <div className="project-actions">
                 <button type="button" className="btn btn-small" onClick={() => setEditing(p)}>
                   Editar datos
+                </button>
+                <button type="button" className="btn btn-small" disabled={!!busy} title="El proyecto en un .zip, con sus versiones y su plano de fondo, para guardarlo o llevarlo a otro sitio" onClick={() => void doExport([p], `${p.meta.name}.zip`)}>
+                  Exportar
                 </button>
                 <button type="button" className="btn btn-small btn-danger-quiet" onClick={() => setRemoving(p)}>
                   Eliminar

@@ -26,7 +26,7 @@ import {
   wallsAtNode,
 } from '../model/plan';
 import { allLocked, lockableOf, lockCount, lockLabel, setLocked, type Lockable } from '../model/locks';
-import { detectRooms, roomAt, type Room } from '../model/rooms';
+import { detectRooms, roomAt, windowInside, type Room } from '../model/rooms';
 import { rotateFurniture, templateOf, updateFurniture } from '../model/furniture';
 import { groupMembers, groupOf, groupsIn, mirrorGroup, removeFromGroup, renameGroup, rotateGroup, selectedGroup } from '../model/groups';
 import { catalogItem, ceilingElevation, optionOf } from '../furniture/catalog';
@@ -57,6 +57,7 @@ import { normDeg } from '../model/furniture';
 import { DOOR_KINDS, DOUBLE_EXTERIOR, OPENING_DEFAULTS, ROOM_NAMES, ROOM_USES, ROOM_USE_ORDER, WALL_DEFAULTS, WINDOW_KINDS, isSeparator, isWindowKind, useForName } from '../model/types';
 import { FinishEditor } from './FinishEditor';
 import { DoorLookEditor } from './DoorLookEditor';
+import { WindowEditor } from './WindowEditor';
 import { doorLook, hasLeaf, isSliding, takesGeneral } from '../model/doors';
 import { FIXTURE_GROUPS, FIXTURE_ORDER, FIXTURES } from '../model/fixtures';
 import { useEditor } from '../state/editor';
@@ -389,8 +390,10 @@ function OpeningProps({ id }: { id: Id }) {
             onChange={(ev) => {
               const kind = ev.target.value as OpeningKind;
               const d = OPENING_DEFAULTS[kind];
+              // Al pasar a puerta, fuera lo de las ventanas (hojas, persiana, lado).
+              const noWindow = isWindowKind(kind) ? {} : { windowType: undefined, leaves: undefined, shutter: undefined, inside: undefined, locked: undefined };
               commit((p) =>
-                updateOpening(p, id, { kind, sill: d.sill, head: d.head, entry: isWindowKind(kind) || kind === 'paso' ? false : o.entry, exterior: undefined }),
+                updateOpening(p, id, { kind, sill: d.sill, head: d.head, entry: isWindowKind(kind) || kind === 'paso' ? false : o.entry, exterior: undefined, ...noWindow }),
               );
             }}
           >
@@ -442,6 +445,12 @@ function OpeningProps({ id }: { id: Id }) {
         </div>
       </fieldset>
       {error && <p className="error small">{error}</p>}
+      {isWindow && (
+        <>
+          <h4 className="panel-sub">Apertura y persiana</h4>
+          <WindowEditor o={o} onChange={(patch) => commit((p) => updateOpening(p, id, patch))} />
+        </>
+      )}
       {(o.kind === 'abatible' || o.kind === 'corredera' || (o.kind === 'doble' && !o.exterior)) && (
         <label className="check">
           <input type="checkbox" checked={!!o.entry} onChange={(ev) => commit((p) => updateOpening(p, id, { entry: ev.target.checked }))} />
@@ -488,6 +497,16 @@ function OpeningProps({ id }: { id: Id }) {
             {o.kind === 'corredera' ? 'Pasar la hoja al otro lado' : 'Abrir hacia el otro lado'}
           </button>
         )}
+        {isWindow && (
+          <button
+            type="button"
+            className="btn"
+            title="Las hojas abren hacia dentro y la persiana va por fuera: cambia cuál es cada lado"
+            onClick={() => commit((p) => updateOpening(p, id, { inside: windowInside(p, p.openings[id]) === 1 ? -1 : 1 }))}
+          >
+            Dar la vuelta
+          </button>
+        )}
         <DeleteButton disabled={locked} />
       </div>
       <p className="muted small">
@@ -496,6 +515,7 @@ function OpeningProps({ id }: { id: Id }) {
           : 'Arrastra el hueco para deslizarlo por el muro.'}{' '}
         Muro de {metres(f.length)} m.
         {isWindow && !locked && ' «Bloquear» la deja fija.'}
+        {isWindow && ' Las hojas abren hacia dentro (sale de las estancias; «Dar la vuelta» lo cambia). La persiana va metida en la ventana: el cajón arriba, dentro del hueco, y las lamas por fuera.'}
         {hasLeaf(o.kind) && takesGeneral(o) && ' Lo que no elijas aquí sale de Superficies › General.'}
       </p>
     </section>

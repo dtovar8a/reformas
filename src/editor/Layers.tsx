@@ -1,15 +1,16 @@
 // Capas SVG del plano. Todo se dibuja en centímetros; "px" es lo que mide un píxel de pantalla en cm,
 // para que trazos y textos tengan siempre el mismo tamaño en pantalla.
 
-import { memo, useMemo } from 'react';
+import { memo, useMemo, type CSSProperties, type ReactNode } from 'react';
 import { add, cross, mul, norm, perp, sub } from '../model/geometry';
 import { metres, metres1, cm0, num2 } from '../model/format';
 import { openingRange, openingsOfWall, piecePolygon, planBounds, wallFrame, wallPieces, type Selection, type WallFrame } from '../model/plan';
 import { doorAngle, doorClosed } from '../model/doors';
 import type { Segment } from '../model/diff';
-import type { Room } from '../model/rooms';
+import { windowInside, type Room } from '../model/rooms';
 import type { BgImage, BgPlacement, Id, Opening, OpeningKind, Plan, Vec } from '../model/types';
-import { isSeparator } from '../model/types';
+import { isSeparator, isWindowKind } from '../model/types';
+import { leavesMeet, shutterDown, windowLeaves, windowType as typeOfWindow } from '../model/windows';
 import { readableDeg } from '../state/viewMath';
 import { useViewRotation } from './viewRotation';
 
@@ -245,11 +246,17 @@ interface SymbolProps {
   exterior?: boolean;
   /** Abierta (sin poner), entreabierta o cerrada: la hoja se dibuja así; el arco, siempre entero. */
   position?: Opening['position'];
+  /** Ventanas: cómo abren, cuántas hojas tienen y su persiana. */
+  windowType?: Opening['windowType'];
+  leaves?: number;
+  shutter?: Opening['shutter'];
+  /** Ventanas: lado del interior (ver windowInside); sin poner, su lado de apertura. */
+  inside?: 1 | -1;
   px: number;
   className?: string;
 }
 
-export function OpeningSymbol({ f, kind, offset, width, thickness, hinge, side, entry, exterior, position, px, className }: SymbolProps) {
+export function OpeningSymbol({ f, kind, offset, width, thickness, hinge, side, entry, exterior, position, windowType, leaves, shutter, inside, px, className }: SymbolProps) {
   const s = offset - width / 2;
   const e = offset + width / 2;
   const ps = add(f.a, mul(f.u, s));
@@ -269,18 +276,51 @@ export function OpeningSymbol({ f, kind, offset, width, thickness, hinge, side, 
   const slid = mul(toOther, -(1 - doorClosed(o)) * width);
 
   if (kind === 'ventana' || kind === 'balconera') {
-    const box = piecePolygon(f, s, e, thickness);
-    const line = (k: number) => {
-      const a = add(ps, mul(f.n, k));
-      const b = add(pe, mul(f.n, k));
-      return <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="op-glass" />;
-    };
-    return (
-      <g className={cls}>
-        <path d={polyPath(box)} className="op-window" />
-        {kind === 'ventana' ? line(0) : [line(-h / 3), line(h / 3)]}
-      </g>
-    );
+    // Punto a t del principio del hueco y a k hacia dentro (negativo, hacia fuera) del eje del muro.
+    const nIn = mul(f.n, inside ?? side);
+    const at = (t: number, k: number) => add(add(f.a, mul(f.u, s + t)), mul(nIn, k));
+    const seg = (key: string, p: Vec, q: Vec, className: string, style?: CSSProperties) => <line key={key} x1={p.x} y1={p.y} x2={q.x} y2={q.y} className={className} style={style} />;
+    const dash = (a: number, b: number, w = 1): CSSProperties => ({ strokeWidth: w * px, strokeDasharray: `${a * px} ${b * px}` });
+    const spec = { windowType, leaves, width, hinge };
+    const ls = windowLeaves(spec);
+    const parts: ReactNode[] = [<path key="box" d={polyPath(piecePolygon(f, s, e, thickness))} className="op-window" />];
+    if (typeOfWindow(spec) === 'corredera') {
+      // Dos carriles: cada hoja es una línea en el suyo (el de dentro, el 0), solapada con la vecina.
+      ls.forEach((l, i) => parts.push(seg(`l${i}`, at(l.t0, ((l.track === 0 ? 1 : -1) * h) / 3), at(l.t1, ((l.track === 0 ? 1 : -1) * h) / 3), 'op-glass')));
+    } else {
+      // El vidrio (en la balconera, doble), un montante donde dos hojas no cierran una contra otra y, a
+      // trazos, el giro de cada hoja hacia dentro desde la cara del muro. La oscilobatiente lleva además
+      // una uve: bascula hacia dentro por arriba.
+      for (const k of kind === 'ventana' ? [0] : [-h / 3, h / 3]) parts.push(seg(`g${k}`, at(0, k), at(width, k), 'op-glass'));
+      ls.forEach((l, i) => {
+        if (i + 1 < ls.length && !leavesMeet(ls, i)) parts.push(seg(`m${i}`, at(l.t1, -h), at(l.t1, h), 'op-glass'));
+        const lw = l.t1 - l.t0;
+        const hp = at(l.hinge === 'start' ? l.t0 : l.t1, h);
+        const free = at(l.hinge === 'start' ? l.t1 : l.t0, h);
+        const tip = add(hp, mul(nIn, lw));
+        const sweep = cross(sub(tip, hp), sub(free, hp)) > 0 ? 1 : 0;
+        parts.push(<path key={`a${i}`} d={`M${pt(tip)}A${f2(lw)} ${f2(lw)} 0 0 ${sweep} ${pt(free)}`} className="op-swing" style={dash(4, 3)} />);
+        if (l.tilt) {
+          const v = at((l.t0 + l.t1) / 2, h + Math.min(15, lw * 0.3));
+          parts.push(<path key={`t${i}`} d={`M${pt(at(l.t0, h))}L${pt(v)}L${pt(at(l.t1, h))}`} className="op-swing" style={dash(2, 2)} />);
+        }
+      });
+    }
+    if (shutter) {
+      // Persiana, por fuera: las guías en las jambas y las lamas entre ellas; bajada, una línea entera;
+      // a media altura, a trazos; recogida en el cajón, de puntos.
+      const g = Math.min(3, h * 0.45, width / 6);
+      const k1 = -h + Math.min(0.8, h * 0.1);
+      const k0 = k1 + g;
+      const guide = (t: number) => polyPath([at(t, k0), at(t + g, k0), at(t + g, k1), at(t, k1)]);
+      const down = shutterDown(shutter);
+      parts.push(
+        <path key="sg0" d={guide(0)} className="op-guide" />,
+        <path key="sg1" d={guide(width - g)} className="op-guide" />,
+        seg('sl', at(g, (k0 + k1) / 2), at(width - g, (k0 + k1) / 2), 'op-shutter', down === 1 ? { strokeWidth: 1.6 * px } : down > 0 ? dash(5, 3, 1.3) : dash(1.2, 2.4, 1.3)),
+      );
+    }
+    return <g className={cls}>{parts}</g>;
   }
 
   if (kind === 'abatible') {
@@ -373,7 +413,7 @@ export const OpeningsLayer = memo(function OpeningsLayer({ plan, px }: { plan: P
       {Object.values(plan.openings).map((o) => {
         const w = plan.walls[o.wallId];
         if (!w) return null;
-        return <OpeningSymbol key={o.id} f={wallFrame(plan, w)} {...o} thickness={w.thickness} px={px} />;
+        return <OpeningSymbol key={o.id} f={wallFrame(plan, w)} {...o} inside={isWindowKind(o.kind) ? windowInside(plan, o) : undefined} thickness={w.thickness} px={px} />;
       })}
     </g>
   );

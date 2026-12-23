@@ -470,6 +470,30 @@ p {
   gap: 12px;
   margin-bottom: 16px;
 }
+.projects-bar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* Lo importado (y lo que no se ha podido importar) */
+.import-report {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  background: var(--paper);
+}
+.import-report p {
+  margin: 0;
+}
+.import-report.warn-box {
+  border-color: var(--demo);
+  background: color-mix(in srgb, var(--demo) 10%, var(--paper));
+}
 .empty {
   background: var(--paper);
   border: 1px dashed var(--hair);
@@ -865,8 +889,20 @@ p {
   stroke-width: 1.3;
 }
 .op .op-pocket,
-.op .op-pass {
+.op .op-pass,
+.op .op-swing,
+.op .op-shutter {
   vector-effect: none;
+}
+.op-swing {
+  fill: none;
+  stroke: var(--win);
+}
+.op-shutter {
+  stroke: var(--ink);
+}
+.op-guide {
+  fill: var(--ink);
 }
 .op-pocket {
   fill: none;
@@ -1227,6 +1263,16 @@ p {
 }
 .export-show legend {
   margin-bottom: 6px;
+}
+.export-project {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  padding-top: 12px;
+  border-top: 1px solid var(--hair);
+}
+.export-project p {
+  margin: 0;
 }
 .export-preview {
   display: grid;
@@ -2275,7 +2321,8 @@ p {
 /* Acabados de una estancia, los generales (Superficies) y el aspecto de las puertas */
 .finish-editor,
 .general-finish,
-.door-look {
+.door-look,
+.window-editor {
   display: grid;
   gap: 10px;
 }

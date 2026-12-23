@@ -59,8 +59,9 @@ describe('buildModel', () => {
     const lintel = m.walls.find((w) => w.kind === 'lintel')!;
     expect([sill.z0, sill.z1, sill.length]).toEqual([0, 90, 120]);
     expect([lintel.z0, lintel.z1]).toEqual([215, 260]);
-    expect(m.panes).toHaveLength(1);
-    expect([m.panes[0].z0, m.panes[0].z1]).toEqual([90, 215]);
+    // Dos hojas (mide 120), cada una con su vidrio dentro del marco y de los perfiles de la hoja.
+    expect(m.panes).toHaveLength(2);
+    expect(m.panes.every((g) => g.z0 > 90 && g.z0 < 102 && g.z1 < 215 && g.z1 > 203)).toBe(true);
     // El muro queda partido en dos tramos a los lados del hueco.
     expect(m.walls.filter((w) => w.kind === 'wall')).toHaveLength(5);
   });
@@ -71,7 +72,8 @@ describe('buildModel', () => {
     const m = buildModel(p, { cut: CUT_HEIGHT });
     expect(m.walls.some((w) => w.kind === 'lintel')).toBe(false);
     expect(Math.max(...m.walls.map((w) => w.z1))).toBe(120);
-    expect(m.panes[0].z1).toBe(120);
+    expect(m.panes.map((g) => g.z1)).toEqual([120, 120]);
+    expect(Math.max(...m.leaves.map((l) => l.z1))).toBeLessThanOrEqual(120);
   });
 
   it('una puerta abatible tiene hoja abierta hacia su lado y una corredera, recogida', () => {

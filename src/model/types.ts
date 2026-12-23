@@ -58,6 +58,26 @@ export interface Opening {
   position?: 'entreabierta' | 'cerrada';
   /** Bloqueada (las ventanas): no se mueve, ni cambia de medidas, ni se borra; su muro tampoco se mueve. */
   locked?: boolean;
+  /** Ventanas: cómo abren las hojas; sin poner, abatibles. */
+  windowType?: WindowType;
+  /** Ventanas: número de hojas, de 1 a 4 (la corredera, al menos 2); sin poner, según el ancho. */
+  leaves?: number;
+  /** Ventanas: persiana enrollable metida en el marco; sin poner, no tiene. */
+  shutter?: Shutter;
+  /** Ventanas: lado del interior (1 sigue la normal del muro) si se le ha dado la vuelta; sin poner, el de las estancias. */
+  inside?: 1 | -1;
+}
+
+/** Cómo abren las hojas de una ventana o balconera (ver WINDOW_TYPES). */
+export type WindowType = 'abatible' | 'oscilobatiente' | 'corredera';
+/** Persiana recogida en su cajón, bajada hasta media altura o bajada del todo. */
+export type ShutterPosition = 'abierta' | 'entreabierta' | 'cerrada';
+
+/** Persiana enrollable montada en la ventana (monobloc): el cajón va arriba, dentro del hueco, y las lamas por fuera. */
+export interface Shutter {
+  position: ShutterPosition;
+  /** Color de las lamas, las guías y el cajón; sin poner, el de serie (SHUTTER_DEFAULT). */
+  color?: string;
 }
 
 /** Diseño de la hoja de una puerta (ver DOOR_STYLES). */

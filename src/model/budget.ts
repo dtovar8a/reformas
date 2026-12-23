@@ -10,6 +10,7 @@ import { dist } from './geometry';
 import { newId } from './ids';
 import { detectRooms } from './rooms';
 import { DOOR_KINDS, OPENING_DEFAULTS, type FloorKind, type Id, type OpeningKind, type Plan, type WallKind } from './types';
+import { defaultLeaves, leafCount, windowDescription, windowType } from './windows';
 
 export type Unit = 'm²' | 'm' | 'ud';
 export const UNITS: Unit[] = ['m²', 'm', 'ud'];
@@ -78,7 +79,9 @@ export function measurements(plan: Plan, ref: Plan | null): MeasureLine[] {
     for (const k of ['tabique', 'exterior', 'carga'] as const) push(`nuevo-${k}`, 'Albañilería', WALL_WORDS[k].add, 'm²', wallArea(d.added, k));
   }
 
-  // Carpintería: puertas por tipo (la de entrada aparte) y ventanas por medida.
+  // Carpintería: puertas por tipo (la de entrada aparte) y ventanas por medida, apertura, hojas y
+  // persiana. La clave de la ventana abatible con sus hojas de siempre y sin persiana es la de antes
+  // (tipo y medida), para no perder los precios ya puestos.
   const doors = new Map<string, { label: string; n: number }>();
   const windows = new Map<string, { label: string; n: number }>();
   for (const o of Object.values(plan.openings)) {
@@ -91,8 +94,10 @@ export function measurements(plan: Plan, ref: Plan | null): MeasureLine[] {
     } else {
       const w = Math.round(o.width);
       const h = Math.round(o.head - o.sill);
-      const key = `${o.kind}-${w}x${h}`;
-      const e = windows.get(key) ?? { label: `${OPENING_DEFAULTS[o.kind].label} ${w} × ${h} cm`, n: 0 };
+      const type = windowType(o);
+      const n = leafCount(o);
+      const key = `${o.kind}-${w}x${h}${type === 'abatible' ? '' : `-${type}`}${n === defaultLeaves(type, o.width) ? '' : `-${n}h`}${o.shutter ? '-persiana' : ''}`;
+      const e = windows.get(key) ?? { label: `${OPENING_DEFAULTS[o.kind].label} ${windowDescription(o)}, ${w} × ${h} cm`, n: 0 };
       e.n++;
       windows.set(key, e);
     }

@@ -4,7 +4,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { addWall, type Target, type WallProps } from '../src/model/plan';
 import type { Plan } from '../src/model/types';
-import type { FileStore } from '../src/storage/fileStore';
 import { Repository } from '../src/storage/repository';
 import { flushSave, useEditor } from '../src/state/editor';
 import {
@@ -21,39 +20,7 @@ import {
   type View,
 } from '../src/state/viewMath';
 import { layoutSheet, sheetSvg, type SheetOptions } from '../src/editor/exportSheet';
-
-class MemoryStore implements FileStore {
-  readonly kind = 'navegador';
-  readonly label = 'memoria';
-  files = new Map<string, string | Blob>();
-  private children(path: string): string[] {
-    const pre = path ? `${path}/` : '';
-    return [...this.files.keys()].filter((k) => k.startsWith(pre)).map((k) => k.slice(pre.length));
-  }
-  async listDirs(path: string) {
-    return [...new Set(this.children(path).filter((r) => r.includes('/')).map((r) => r.split('/')[0]))];
-  }
-  async listFiles(path: string) {
-    return this.children(path).filter((r) => !r.includes('/'));
-  }
-  async readText(path: string) {
-    const v = this.files.get(path);
-    return v === undefined ? null : typeof v === 'string' ? v : await v.text();
-  }
-  async readBlob(path: string) {
-    const v = this.files.get(path);
-    return v === undefined ? null : typeof v === 'string' ? new Blob([v]) : v;
-  }
-  async write(path: string, data: string | Blob) {
-    this.files.set(path, data);
-  }
-  async remove(path: string) {
-    this.files.delete(path);
-  }
-  async removeDir(path: string) {
-    for (const k of [...this.files.keys()]) if (k.startsWith(`${path}/`)) this.files.delete(k);
-  }
-}
+import { MemoryStore } from './memoryStore';
 
 const vp = { w: 800, h: 600 };
 const close = (a: { x: number; y: number }, b: { x: number; y: number }, eps = 1e-6) => {

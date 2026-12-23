@@ -1,6 +1,7 @@
 // Operaciones sobre el plano. Todas son puras: reciben un plano y devuelven otro nuevo.
 import { add, clamp, cross, dist, dot, mul, norm, perp, projectOnSegment, segmentIntersection, sub } from './geometry';
 import { cleanDoorLook } from './doors';
+import { cleanWindow } from './windows';
 import { figureKind, sanitizeLook } from './figures';
 import { newId } from './ids';
 import type { Furniture, FurnitureGroup, GeneralFinish, Id, Opening, OpeningKind, Plan, PlanNode, RoomTag, Vec, Wall, WallKind, Fixture, RoomFinish, FloorKind, Structure } from './types';
@@ -795,7 +796,7 @@ export function sanitizePlan(input: unknown): Plan {
   const openings: Record<Id, Opening> = {};
   for (const o of Object.values(src.openings ?? {})) {
     if (!o || !walls[o.wallId]) continue;
-    const { look: rawLook, position: rawPosition, locked, ...rest } = o;
+    const { look: rawLook, position: rawPosition, locked, windowType: _t, leaves: _l, shutter: _s, inside: _i, ...rest } = o;
     const look = cleanDoorLook(rawLook);
     openings[o.id] = {
       ...rest,
@@ -805,8 +806,9 @@ export function sanitizePlan(input: unknown): Plan {
       head: num(o.head, 210),
       ...(look ? { look } : {}),
       ...(rawPosition === 'cerrada' || rawPosition === 'entreabierta' ? { position: rawPosition } : {}),
-      // Solo se bloquean las ventanas.
+      // Solo se bloquean las ventanas, y solo ellas tienen hojas de ventana y persiana.
       ...(locked === true && isWindowKind(o.kind) ? { locked } : {}),
+      ...(isWindowKind(o.kind) ? cleanWindow(o as unknown as Record<string, unknown>) : {}),
     };
   }
   const used = new Set<Id>();

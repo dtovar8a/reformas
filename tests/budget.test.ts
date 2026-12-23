@@ -57,7 +57,7 @@ describe('mediciones', () => {
     expect(line(ls, 'puerta-abatible')).toMatchObject({ qty: 2, unit: 'ud', chapter: 'Carpintería' });
     expect(line(ls, 'puerta-entrada')?.qty).toBe(1);
     expect(line(ls, 'puerta-doble-exterior')?.qty).toBe(1);
-    expect(line(ls, 'ventana-120x125')).toMatchObject({ qty: 2, label: 'Ventana 120 × 125 cm' });
+    expect(line(ls, 'ventana-120x125')).toMatchObject({ qty: 2, label: 'Ventana abatible de 2 hojas, 120 × 125 cm' });
   });
 
   it('suelos por tipo, rodapié, alicatado, pintura con techos e instalaciones', () => {

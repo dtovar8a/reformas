@@ -2,7 +2,7 @@
 // Uso: npm run build && npm run e2e [-- ruta/a/un/plano.png]
 // Guarda capturas en e2e/out/.
 
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
@@ -1865,6 +1865,48 @@ try {
   }
 
   // ---------------------------------------------------------------------------
+  // Ventanas: apertura, hojas y persiana (montada en la ventana: abierta, entreabierta o cerrada, y su
+  // color), en el panel, en el plano y en 3D.
+  {
+    const winId = await state(() => {
+      const st = window.__reformas.useEditor.getState();
+      const o = Object.values(st.doc.plan.openings).find((x) => x.kind === 'ventana' && !x.locked);
+      st.select({ openings: [o.id] });
+      return o.id;
+    });
+    const win = () => page.evaluate((id) => window.__reformas.useEditor.getState().doc.plan.openings[id], winId);
+    await page.getByRole('tab', { name: 'Selección' }).click();
+    const swingsBefore = await page.locator('.canvas .op-swing').count();
+    await page.getByRole('group', { name: 'Apertura de la ventana' }).getByRole('button', { name: 'Oscilobatiente' }).click();
+    await page.getByRole('group', { name: 'Hojas de la ventana' }).getByRole('button', { name: '3', exact: true }).click();
+    await page.getByRole('group', { name: 'Persiana' }).getByRole('button', { name: 'Con persiana' }).click();
+    await page.getByRole('group', { name: 'Posición de la persiana' }).getByRole('button', { name: 'Entreabierta' }).click();
+    await page.getByRole('radiogroup', { name: 'Color de la persiana' }).getByRole('radio', { name: 'Gris antracita' }).click();
+    const w1 = await win();
+    check(
+      w1.windowType === 'oscilobatiente' && w1.leaves === 3 && w1.shutter?.position === 'entreabierta' && w1.shutter?.color === '#4a4f54',
+      `la ventana pasa a oscilobatiente de 3 hojas, con persiana gris antracita entreabierta (${JSON.stringify({ t: w1.windowType, l: w1.leaves, s: w1.shutter })})`,
+    );
+    // En el plano: el giro de las tres hojas, la uve de las que basculan y la persiana por fuera.
+    const swings = await page.locator('.canvas .op-swing').count();
+    check(swings >= swingsBefore + 2 && (await page.locator('.canvas .op-shutter').count()) === 1 && (await page.locator('.canvas .op-guide').count()) === 2, `en el plano se dibujan las hojas y la persiana (${swings} trazos de giro)`);
+    await page.getByRole('group', { name: 'Apertura de la ventana' }).getByRole('button', { name: 'Corredera' }).click();
+    check(await page.getByRole('group', { name: 'Hojas de la ventana' }).getByRole('button', { name: '1', exact: true }).isDisabled(), 'la corredera no se puede dejar en una hoja');
+    await page.keyboard.press('Control+z');
+    await page.getByRole('button', { name: 'Dar la vuelta' }).click();
+    const flipped = (await win()).inside;
+    await page.keyboard.press('Control+z');
+    check((flipped === 1 || flipped === -1) && (await win()).inside === undefined && (await win()).windowType === 'oscilobatiente', `«Dar la vuelta» cambia el lado del interior y se deshace (${flipped})`);
+    await page.waitForTimeout(150);
+    await shot('ventana-persiana');
+    await page.getByRole('button', { name: '3D', exact: true }).click();
+    await page.locator('.l3d-layer[data-ready="1"]').waitFor({ timeout: 20000 });
+    await page.waitForTimeout(500);
+    await shot('ventana-persiana-3d');
+    await page.getByRole('button', { name: '2D', exact: true }).click();
+  }
+
+  // ---------------------------------------------------------------------------
   // Bloquear muros y ventanas: no se mueven, ni cambian de medidas, ni se borran. Un tabique que acaba
   // en un muro bloqueado se sigue moviendo: su punta se desliza por él.
   {
@@ -2285,6 +2327,47 @@ try {
   });
   check(kept?.name === 'Comedor' && kept.n >= 2, `al recargar se conserva el grupo («${kept?.name}», ${kept?.n} elementos)`);
   await page.context().setOffline(false);
+
+  // ---------------------------------------------------------------------------
+  // Exportar e importar proyectos (.zip): el proyecto se exporta y, al importarlo, sale una copia igual.
+  {
+    const canon = () =>
+      state(() => {
+        const sort = (v) => (Array.isArray(v) ? v.map(sort) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])])) : v);
+        const s = window.__reformas.useEditor.getState();
+        return JSON.stringify({ plan: sort(s.doc.plan), versions: s.versions.length, bg: !!s.bgImage });
+      });
+    const name = await state(() => window.__reformas.useEditor.getState().meta.name);
+    const original = await canon();
+    // Desde el proyecto abierto: en el diálogo de Exportar, el proyecto entero.
+    await page.keyboard.press('Control+p');
+    const expDlg = page.locator('dialog[open]');
+    const [inside] = await Promise.all([page.waitForEvent('download'), expDlg.getByRole('button', { name: 'Descargar el proyecto (.zip)' }).click()]);
+    check(inside.suggestedFilename() === `${name}.zip`, `desde el proyecto, Exportar descarga también el proyecto entero (${inside.suggestedFilename()})`);
+    await expDlg.getByRole('button', { name: 'Cerrar' }).last().click();
+    await page.getByRole('button', { name: /Proyectos/ }).click();
+    await page.getByRole('heading', { name: 'Proyectos' }).waitFor();
+    const escape = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, (c) => `\\${c}`);
+    const card = (n) => page.locator('.project-card', { has: page.locator('.project-name', { hasText: new RegExp(`^${escape(n)}$`) }) });
+    const [one] = await Promise.all([page.waitForEvent('download'), card(name).getByRole('button', { name: 'Exportar' }).click()]);
+    const onePath = join(out, one.suggestedFilename());
+    await one.saveAs(onePath);
+    const head = readFileSync(onePath).subarray(0, 2).toString();
+    check(one.suggestedFilename() === `${name}.zip` && head === 'PK', `exporta el proyecto en un .zip (${one.suggestedFilename()}, ${readFileSync(onePath).length} bytes)`);
+    const [all] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Exportar todos' }).click()]);
+    const allPath = join(out, all.suggestedFilename());
+    await all.saveAs(allPath);
+    check(/^Reformas - proyectos \d{4}-\d{2}-\d{2}\.zip$/.test(all.suggestedFilename()) && readFileSync(allPath).length > readFileSync(onePath).length, `exporta todos los proyectos en un .zip (${all.suggestedFilename()})`);
+    await page.getByTestId('import-file').setInputFiles(onePath);
+    await page.locator('.import-report').waitFor();
+    const report = await page.locator('.import-report').innerText();
+    check(report.includes(`Importado «${name} (2)»`), `importa el .zip como una copia (${report.split('\n')[0]})`);
+    await shot('proyecto-importado');
+    await card(`${name} (2)`).locator('.project-open').click();
+    await page.getByRole('heading', { name: `${name} (2)` }).waitFor();
+    const copy = await canon();
+    check(copy === original, `la copia importada tiene el mismo plano, versiones y fondo (${copy.length} caracteres)`);
+  }
 
   check(errors.length === 0, `sin errores en la consola${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } catch (e) {

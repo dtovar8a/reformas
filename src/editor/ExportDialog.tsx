@@ -1,9 +1,11 @@
 // Exportar el plano: hoja A4 o A3 a escala, con vista previa. Imprimir (o guardar en PDF desde el
 // diálogo de impresión) o descargar en PNG. Se carga aparte, con el renderizador de React a texto.
+// Abajo, el proyecto entero en un .zip (como «Exportar» en la lista de proyectos).
 
 import { useMemo, useState } from 'react';
 import type { Id } from '../model/types';
-import { useEditor, versionPlan } from '../state/editor';
+import { flushSave, useEditor, versionPlan } from '../state/editor';
+import { exportProjects } from '../storage/transfer';
 import { rotLabel } from '../state/viewMath';
 import { Dialog } from '../ui/Dialog';
 import { downloadBlob } from '../ui/download';
@@ -150,6 +152,29 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
             </label>
           )}
           <p className="muted small">Para el PDF, elige «Guardar como PDF» en el diálogo de impresión. Imprime al 100 % (tamaño real) para que la escala sea exacta.</p>
+          <div className="export-project">
+            <span className="field-label">Proyecto entero</span>
+            <p className="muted small">
+              Todo el proyecto (borrador, versiones, plano de fondo y presupuesto, con tus muebles y tus precios) en un .zip, para guardar una copia o llevarlo a otro sitio. Se
+              importa en la lista de proyectos, con «Importar…».
+            </p>
+            <button
+              type="button"
+              className="btn btn-small"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  const s = useEditor.getState();
+                  if (!s.repo || !s.dir) return;
+                  // Lo último, ya guardado.
+                  await flushSave();
+                  downloadBlob(await exportProjects(s.repo, [s.dir]), `${name}.zip`);
+                })
+              }
+            >
+              Descargar el proyecto (.zip)
+            </button>
+          </div>
         </div>
         <div className="export-preview">
           {preview && layout ? (
