@@ -320,6 +320,11 @@ export interface ProjectMeta {
   background: Background | null;
   /** Giro de la vista 2D en grados (horario), para verlo siempre igual al abrirlo. El plano no gira. */
   viewRotation?: number;
+  /**
+   * Versión de referencia: con ella se comparan las obras, el presupuesto, la hoja impresa, la
+   * comparación de versiones y los avisos de estructura. Sin poner (o si ya no existe), la primera.
+   */
+  refVersion?: Id;
 }
 
 export interface Draft {
@@ -404,13 +409,13 @@ export function useForName(name: string): RoomUse | null {
 
 export const WALL_HEIGHT = 260;
 
-/** short: nombre corto para la barra de opciones, donde no cabe el largo. */
-export const OPENING_DEFAULTS: Record<OpeningKind, { width: number; sill: number; head: number; label: string; short?: string }> = {
+/** label: el mismo nombre en la barra de opciones, en el panel y en los avisos. */
+export const OPENING_DEFAULTS: Record<OpeningKind, { width: number; sill: number; head: number; label: string }> = {
   abatible: { width: 80, sill: 0, head: 210, label: 'Abatible' },
-  doble: { width: 125, sill: 0, head: 210, label: 'Abatible doble', short: 'Doble' },
+  doble: { width: 125, sill: 0, head: 210, label: 'Abatible doble' },
   corredera: { width: 80, sill: 0, head: 210, label: 'Corredera' },
-  empotrada: { width: 80, sill: 0, head: 210, label: 'Corredera empotrada', short: 'Empotrada' },
-  paso: { width: 90, sill: 0, head: 210, label: 'Paso sin puerta', short: 'Sin puerta' },
+  empotrada: { width: 80, sill: 0, head: 210, label: 'Corredera empotrada' },
+  paso: { width: 90, sill: 0, head: 210, label: 'Paso sin puerta' },
   ventana: { width: 120, sill: 90, head: 215, label: 'Ventana' },
   balconera: { width: 140, sill: 0, head: 215, label: 'Balconera' },
 };

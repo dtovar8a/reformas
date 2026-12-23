@@ -39,7 +39,7 @@ export interface ExtraLine {
 
 /** Lo que guarda cada proyecto (presupuesto.json). */
 export interface Budget {
-  /** Versión con la que se miden las obras; sin ella, la primera. null: sin obras. */
+  /** null: sin derribos ni muros nuevos. Si no, se miden respecto a la versión de referencia del proyecto (un id guardado antes ya no se usa). */
   ref?: Id | null;
   /** Mediciones corregidas a mano, por clave. */
   qty: Record<string, number>;

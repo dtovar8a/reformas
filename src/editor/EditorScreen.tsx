@@ -5,14 +5,15 @@ import './testHooks';
 import type { OpeningKind, WallKind, FixtureKind, StructureKind, DownpipeUse } from '../model/types';
 import { DOWNPIPE_USES, STRUCTURES, type StructureDraft } from '../model/structure';
 import { DOOR_KINDS, OPENING_DEFAULTS, STRUCTURE_KINDS, WALL_DEFAULTS, WINDOW_KINDS } from '../model/types';
-import { useEditor, type Panel, type Tool, type ViewMode } from '../state/editor';
+import { refVersion, useEditor, type Panel, type Tool, type ViewMode } from '../state/editor';
 import type { Repository } from '../storage/repository';
-import { IconAlert, IconBack, IconBudget, IconColumn, IconPrint, IconDoor, IconFit, IconHand, IconMeasure, IconPlug, IconRedo, IconSelect, IconSofa, IconUndo, IconWall, IconWindow } from '../ui/icons';
+import { IconAlert, IconBack, IconBudget, IconColumn, IconDoor, IconFit, IconHand, IconMeasure, IconPlug, IconRedo, IconSelect, IconSofa, IconUndo, IconWall, IconWindow } from '../ui/icons';
 import { FIXTURE_GROUPS, FIXTURE_ORDER, FIXTURES } from '../model/fixtures';
 import { BudgetDialog } from './BudgetDialog';
+import { ExportMenu } from './ExportMenu';
+import { ShortcutsDialog } from './ShortcutsDialog';
 
 const ExportDialog = lazy(() => import('./ExportDialog'));
-import { catalogItem } from '../furniture/catalog';
 import { NumberField } from '../ui/NumberField';
 import { ThemeToggle } from '../ui/theme';
 import { BackgroundPanel } from './BackgroundPanel';
@@ -20,6 +21,7 @@ import { CalibrateDialog } from './CalibrateDialog';
 import { FurniturePanel } from './FurniturePanel';
 import { isTyping } from '../ui/keys';
 import { lockableOf, lockCount } from '../model/locks';
+import { isBlankPlan } from '../model/plan';
 import { Canvas } from './Canvas';
 import { PropertiesPanel } from './PropertiesPanel';
 import { SurfacesPanel } from './SurfacesPanel';
@@ -42,11 +44,16 @@ const TOOLS: { tool: Tool; label: string; key: string; icon: ReactNode }[] = [
 
 const KEY_TOOL: Record<string, Tool> = { v: 'select', t: 'wall', p: 'door', n: 'window', m: 'furniture', i: 'fixture', s: 'structure', r: 'measure', h: 'pan' };
 
-/** Enciende la vista de obras respecto a la primera versión (el estado de partida), o la apaga. */
+/** Texto de por qué no se pueden ver las obras todavía. */
+const NO_VERSIONS_NOTICE = 'Guarda una versión para ver las obras: se comparan con ella derribos y muros nuevos.';
+
+/** Enciende la vista de obras respecto a la versión de referencia, o la apaga. Sin versiones, dice por qué no se puede. */
 function toggleObras() {
   const s = useEditor.getState();
+  const ref = refVersion(s);
   if (s.obrasRef) void s.setObras(null);
-  else if (s.versions.length) void s.setObras(s.versions[0].id);
+  else if (ref) void s.setObras(ref.id);
+  else s.flashNotice(NO_VERSIONS_NOTICE);
 }
 
 export function EditorScreen({ repo, dir, onBack }: { repo: Repository; dir: string; onBack: () => void }) {
@@ -106,6 +113,7 @@ export function EditorScreen({ repo, dir, onBack }: { repo: Repository; dir: str
         if (s.mode === '3d') s.request3d('general');
         else s.fitView();
       } else if (k === '2' || k === '3') s.setMode(k === '2' ? '2d' : '3d');
+      else if (e.key === '?') s.setDialog('shortcuts');
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -179,8 +187,12 @@ function Header({ onBack, onSave }: { onBack: () => void; onSave: () => void }) 
         <span className={`save-state ${saveState === 'error' ? 'error' : ''}`} role="status">
           {status}
         </span>
+        <ExportMenu />
         <button type="button" className={`btn ${dirty ? 'btn-primary' : ''}`} onClick={onSave} title="Ctrl+S">
           Guardar versión
+        </button>
+        <button type="button" className="icon-btn shortcuts-btn" title="Atajos de teclado (?)" aria-label="Atajos de teclado" onClick={() => useEditor.getState().setDialog('shortcuts')}>
+          ?
         </button>
         <ThemeToggle />
       </div>
@@ -213,7 +225,7 @@ function Toolbar() {
         type="button"
         className={`tool tool-toggle ${showChecks && !is3d ? 'is-on' : ''}`}
         aria-pressed={showChecks && !is3d}
-        title="Comprobaciones orientativas: puertas, pasillos, superficies, luz y muebles (A)"
+        title="Avisos orientativos: puertas, pasillos, superficies, luz y muebles (A)"
         onClick={() => {
           const s = useEditor.getState();
           if (is3d) {
@@ -229,16 +241,13 @@ function Toolbar() {
         <IconBudget />
         <span>Presupuesto</span>
       </button>
-      <button type="button" className="tool" title="Plano a escala para imprimir, PDF o PNG (Ctrl+P)" onClick={() => useEditor.getState().setDialog('export')}>
-        <IconPrint />
-        <span>Exportar</span>
-      </button>
       {dialog === 'budget' && <BudgetDialog onClose={() => useEditor.getState().setDialog(null)} />}
       {dialog === 'export' && (
         <Suspense fallback={null}>
           <ExportDialog onClose={() => useEditor.getState().setDialog(null)} />
         </Suspense>
       )}
+      {dialog === 'shortcuts' && <ShortcutsDialog onClose={() => useEditor.getState().setDialog(null)} />}
     </nav>
   );
 }
@@ -320,7 +329,6 @@ function OptionsBar() {
   const showDims = useEditor((s) => s.showDims);
   const showRooms = useEditor((s) => s.showRooms);
   const showFurniture = useEditor((s) => s.showFurniture);
-  const placing = useEditor((s) => s.placing);
   const obrasOn = useEditor((s) => !!s.obrasRef);
   const hasVersions = useEditor((s) => s.versions.length > 0);
   const mode = useEditor((s) => s.mode);
@@ -349,12 +357,24 @@ function OptionsBar() {
         )}
         {(tool === 'door' || tool === 'window') && (
           <>
-            <Seg<OpeningKind>
-              label={tool === 'door' ? 'Tipo de puerta' : 'Tipo de ventana'}
-              value={opKind}
-              onChange={(k) => set(tool === 'door' ? { doorKind: k } : { windowKind: k })}
-              options={(tool === 'door' ? DOOR_KINDS : WINDOW_KINDS).map((k) => ({ value: k, label: OPENING_DEFAULTS[k].short ?? OPENING_DEFAULTS[k].label, title: OPENING_DEFAULTS[k].short && OPENING_DEFAULTS[k].label }))}
-            />
+            {/* Un desplegable, como en Selección: los mismos nombres y siempre en una línea. */}
+            <label className="field-inline">
+              <span>Tipo</span>
+              <select
+                aria-label={tool === 'door' ? 'Tipo de puerta' : 'Tipo de ventana'}
+                value={opKind}
+                onChange={(e) => {
+                  const k = e.target.value as OpeningKind;
+                  set(tool === 'door' ? { doorKind: k } : { windowKind: k });
+                }}
+              >
+                {(tool === 'door' ? DOOR_KINDS : WINDOW_KINDS).map((k) => (
+                  <option key={k} value={k}>
+                    {OPENING_DEFAULTS[k].label}
+                  </option>
+                ))}
+              </select>
+            </label>
             <NumberField label="Ancho" unit="cm" min={10} max={2000} value={openingWidth[opKind]} onCommit={(v) => set({ openingWidth: { ...openingWidth, [opKind]: v } })} />
           </>
         )}
@@ -394,21 +414,8 @@ function OptionsBar() {
             onDraft={(d) => set({ structureDrafts: { ...structureDrafts, [structureKind]: { ...structureDrafts[structureKind], ...d } } })}
           />
         )}
-        {tool === 'furniture' && (
-          <span className="muted small">
-            {placing ? (
-              <>
-                Colocando <strong>{placing.label || catalogItem(placing.type).name}</strong> ({placing.width} × {placing.depth} cm) · G gira · Mayús: sin imán
-              </>
-            ) : (
-              'Elige un mueble en el catálogo de la derecha.'
-            )}
-          </span>
-        )}
-        {tool === 'select' && <span className="muted small">Selecciona un muro, un hueco, un nudo, un mueble o una estancia para ver sus datos.</span>}
-        {tool === 'measure' && <span className="muted small">La medida no se guarda: es solo para comprobar.</span>}
-        {tool === 'pan' && <span className="muted small">También puedes desplazar con la rueda pulsada o con la barra espaciadora.</span>}
-        {(tool === 'calibrate' || tool === 'moveBg') && <span className="muted small">{tool === 'calibrate' ? 'Fijando la escala del plano de fondo.' : 'Moviendo el plano de fondo.'}</span>}
+        {/* Cómo se usa cada herramienta va abajo, al pie del plano; el mueble que se coloca, en su panel. */}
+        {(tool === 'calibrate' || tool === 'moveBg') && <span className="muted small">{tool === 'calibrate' ? 'Fijando la escala del plano de fondo' : 'Moviendo el plano de fondo'}</span>}
       </div>
       <div className="options-right">
         <label className="check" title="Cotas (C)">
@@ -423,8 +430,8 @@ function OptionsBar() {
           <input type="checkbox" checked={showFurniture} onChange={(e) => useEditor.getState().setShowFurniture(e.target.checked)} />
           Muebles
         </label>
-        <label className="check" title={hasVersions ? 'Obras respecto a una versión (O)' : 'Guarda una versión para ver las obras'}>
-          <input type="checkbox" checked={obrasOn} disabled={!hasVersions} onChange={toggleObras} />
+        <label className="check" title={hasVersions ? 'Derribos y muros nuevos respecto a la versión de referencia (O)' : NO_VERSIONS_NOTICE}>
+          <input type="checkbox" checked={obrasOn} onChange={toggleObras} />
           Obras
         </label>
         <button type="button" className="icon-btn" title="Encajar el plano (F)" aria-label="Encajar el plano en la pantalla" onClick={() => useEditor.getState().fitView()}>
@@ -492,9 +499,6 @@ function Options3D() {
             Paseo
           </button>
         </div>
-        <button type="button" className="btn btn-small" onClick={() => st.request3d('image')} aria-label="Guardar imagen" title="Guardar lo que se ve como imagen PNG">
-          Imagen
-        </button>
       </div>
       <div className="options-right">
         <label className="check" title="Corta los muros a 120 cm para ver el interior">
@@ -513,8 +517,8 @@ function Options3D() {
           <input type="checkbox" checked={v3d.labels} onChange={(e) => st.setV3d({ labels: e.target.checked })} />
           Nombres
         </label>
-        <label className="check" title={versions.length ? 'Obras respecto a una versión (O)' : 'Guarda una versión para ver las obras'}>
-          <input type="checkbox" checked={obrasOn} disabled={!versions.length} onChange={toggleObras} />
+        <label className="check" title={versions.length ? 'Derribos y muros nuevos respecto a la versión de referencia (O)' : NO_VERSIONS_NOTICE}>
+          <input type="checkbox" checked={obrasOn} onChange={toggleObras} />
           Obras
         </label>
       </div>
@@ -533,7 +537,8 @@ const PANELS: { id: Panel; label: string }[] = [
 function SidePanel({ onSave }: { onSave: () => void }) {
   const panel = useEditor((s) => s.panel);
   const versions = useEditor((s) => s.versions.length);
-  const hasBg = useEditor((s) => !!s.bgImage);
+  // El punto en Fondo, solo mientras el proyecto está vacío: si se dibuja sin plano, sobra.
+  const noBg = useEditor((s) => !s.bgImage && isBlankPlan(s.doc.plan));
   return (
     <aside className="side">
       <div className="tabs" role="tablist">
@@ -541,7 +546,7 @@ function SidePanel({ onSave }: { onSave: () => void }) {
           <button key={p.id} type="button" role="tab" aria-selected={panel === p.id} className="tab" onClick={() => useEditor.getState().setPanel(p.id)}>
             {p.label}
             {p.id === 'versions' && versions > 0 && <span className="badge">{versions}</span>}
-            {p.id === 'background' && !hasBg && <span className="badge badge-dot" aria-label="sin plano" />}
+            {p.id === 'background' && noBg && <span className="badge badge-dot" aria-label="sin plano" />}
           </button>
         ))}
       </div>

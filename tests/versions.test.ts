@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { addWall, type Target, type WallProps } from '../src/model/plan';
 import type { Plan } from '../src/model/types';
 import { Repository } from '../src/storage/repository';
-import { flushSave, isDirty, useEditor, versionPlan } from '../src/state/editor';
+import { flushSave, isDirty, refVersion, useEditor, versionPlan } from '../src/state/editor';
 import { MemoryStore } from './memoryStore';
 
 const T: WallProps = { thickness: 10, height: 260, kind: 'tabique' };
@@ -114,5 +114,71 @@ describe('versiones', () => {
     await st().deleteVersion(a.id);
     expect(st().obrasRef).toBe(b.id);
     expect(walls(st().obrasPlan ?? undefined)).toBe(2);
+  });
+});
+
+describe('versión de referencia', () => {
+  it('sin elegir, es la primera; sin versiones, ninguna', async () => {
+    expect(refVersion(st())).toBeNull();
+    addOne(0);
+    await st().saveVersion('A', '');
+    addOne(100);
+    await st().saveVersion('B', '');
+    expect(refVersion(st())?.id).toBe(st().versions[0].id);
+  });
+
+  it('se elige una, se guarda con el proyecto y las obras se ven respecto a ella', async () => {
+    addOne(0);
+    await st().saveVersion('A', '');
+    addOne(100);
+    await st().saveVersion('B', '');
+    const [a, b] = st().versions;
+    await st().setObras(a.id);
+    await st().setRefVersion(b.id);
+    expect(refVersion(st())?.id).toBe(b.id);
+    expect(st().obrasRef).toBe(b.id);
+    expect(walls(st().obrasPlan ?? undefined)).toBe(2);
+    // Una que no existe no cambia nada.
+    await st().setRefVersion('v_nada');
+    expect(st().meta?.refVersion).toBe(b.id);
+    // Al volver a abrir el proyecto, sigue siendo esa.
+    await flushSave();
+    await st().openProject(repo, dir);
+    expect(refVersion(st())?.id).toBe(b.id);
+  });
+
+  it('con las obras apagadas, elegirla no las enciende', async () => {
+    addOne(0);
+    await st().saveVersion('A', '');
+    await st().saveVersion('B', '');
+    await st().setRefVersion(st().versions[1].id);
+    expect(st().obrasRef).toBeNull();
+  });
+
+  it('si se borra la de referencia, vuelve a ser la primera que quede', async () => {
+    addOne(0);
+    await st().saveVersion('A', '');
+    addOne(100);
+    await st().saveVersion('B', '');
+    addOne(200);
+    await st().saveVersion('C', '');
+    const [a, b, c] = st().versions;
+    await st().setRefVersion(c.id);
+    await st().setObras(c.id);
+    await st().deleteVersion(c.id);
+    expect(st().meta?.refVersion).toBeUndefined();
+    expect(refVersion(st())?.id).toBe(a.id);
+    expect(st().obrasRef).toBe(a.id);
+    // Borrar otra no cambia la elegida.
+    await st().setRefVersion(b.id);
+    await st().deleteVersion(a.id);
+    expect(refVersion(st())?.id).toBe(b.id);
+  });
+
+  it('un id de referencia que ya no existe cuenta como la primera', async () => {
+    addOne(0);
+    await st().saveVersion('A', '');
+    useEditor.setState({ meta: { ...st().meta!, refVersion: 'v_borrada' } });
+    expect(refVersion(st())?.id).toBe(st().versions[0].id);
   });
 });

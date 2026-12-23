@@ -1,11 +1,9 @@
-// Exportar el plano: hoja A4 o A3 a escala, con vista previa. Imprimir (o guardar en PDF desde el
-// diálogo de impresión) o descargar en PNG. Se carga aparte, con el renderizador de React a texto.
-// Abajo, el proyecto entero en un .zip (como «Exportar» en la lista de proyectos).
+// Plano a escala: hoja A4 o A3, con vista previa. Imprimir (o guardar en PDF desde el diálogo de
+// impresión) o descargar en PNG. Se carga aparte, desde «Exportar ▾» o con Ctrl+P.
 
 import { useMemo, useState } from 'react';
 import type { Id } from '../model/types';
-import { flushSave, useEditor, versionPlan } from '../state/editor';
-import { exportProjects } from '../storage/transfer';
+import { refVersion, useEditor, versionPlan } from '../state/editor';
 import { rotLabel } from '../state/viewMath';
 import { Dialog } from '../ui/Dialog';
 import { downloadBlob } from '../ui/download';
@@ -15,7 +13,8 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
   const draft = useEditor((s) => s.doc.plan);
   const versions = useEditor((s) => s.versions);
   const meta = useEditor((s) => s.meta);
-  const obrasRef = useEditor((s) => s.obrasRef);
+  const obrasOn = useEditor((s) => !!s.obrasRef);
+  const ref = useEditor(refVersion);
   // Con la vista 2D girada, la hoja sale girada igual (se puede quitar).
   const viewRot = useEditor((s) => s.view.rot);
   const [source, setSource] = useState<'draft' | Id>('draft');
@@ -23,14 +22,14 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
     const s = useEditor.getState();
     return { paper: 'A4', orientation: 'auto', scale: 0, dims: s.showDims, rooms: s.showRooms, furniture: s.showFurniture, fixtures: true, rotation: s.view.rot };
   });
-  const [obras, setObras] = useState(!!obrasRef);
+  const [obras, setObras] = useState(obrasOn);
   const [today] = useState(() => new Date().toISOString());
   const [busy, setBusy] = useState(false);
   const set = (patch: Partial<SheetOptions>) => setOpts((o) => ({ ...o, ...patch }));
 
   const version = versions.find((v) => v.id === source);
   const plan = (version && versionPlan(version.id)) || draft;
-  const refId = obrasRef ?? versions[0]?.id ?? null;
+  const refId = ref?.id ?? null;
   const refPlan = obras && refId && refId !== source ? (versionPlan(refId) ?? null) : null;
   const sourceLabel = version ? `v${version.number} · ${version.name}` : 'Borrador';
   const name = meta?.name ?? 'Reforma';
@@ -59,7 +58,7 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog
-      title="Exportar el plano"
+      title="Plano a escala"
       xl
       onClose={onClose}
       footer={
@@ -143,9 +142,9 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
               <input type="checkbox" checked={opts.fixtures} onChange={(e) => set({ fixtures: e.target.checked })} />
               Instalaciones
             </label>
-            <label className="check" title={versions.length ? 'Derribos y muro nuevo respecto a la versión de las obras' : 'Guarda una versión para ver las obras'}>
-              <input type="checkbox" checked={obras} disabled={!versions.length} onChange={(e) => setObras(e.target.checked)} />
-              Obras
+            <label className="check" title={ref ? `Derribos y muros nuevos respecto a v${ref.number} · ${ref.name} (la versión de referencia)` : 'Guarda una versión para ver las obras'}>
+              <input type="checkbox" checked={obras} disabled={!ref} onChange={(e) => setObras(e.target.checked)} />
+              Obras{ref ? ` (respecto a v${ref.number})` : ''}
             </label>
           </fieldset>
           {viewRot !== 0 && (
@@ -155,29 +154,6 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
             </label>
           )}
           <p className="muted small">Para el PDF, elige «Guardar como PDF» en el diálogo de impresión. Imprime al 100 % (tamaño real) para que la escala sea exacta.</p>
-          <div className="export-project">
-            <span className="field-label">Proyecto entero</span>
-            <p className="muted small">
-              Todo el proyecto (borrador, versiones, plano de fondo y presupuesto, con tus muebles y tus precios) en un .zip, para guardar una copia o llevarlo a otro sitio. Se
-              importa en la lista de proyectos, con «Importar…».
-            </p>
-            <button
-              type="button"
-              className="btn btn-small"
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  const s = useEditor.getState();
-                  if (!s.repo || !s.dir) return;
-                  // Lo último, ya guardado.
-                  await flushSave();
-                  downloadBlob(await exportProjects(s.repo, [s.dir]), `${name}.zip`);
-                })
-              }
-            >
-              Descargar el proyecto (.zip)
-            </button>
-          </div>
         </div>
         <div className="export-preview">
           {preview && layout ? (

@@ -98,6 +98,7 @@ function sanitizeMeta(raw: Partial<ProjectMeta>, dir: string): ProjectMeta {
     ...(typeof raw.viewRotation === 'number' && Number.isFinite(raw.viewRotation) && raw.viewRotation % 360 !== 0
       ? { viewRotation: ((raw.viewRotation % 360) + 360) % 360 }
       : {}),
+    ...(typeof raw.refVersion === 'string' && raw.refVersion ? { refVersion: raw.refVersion } : {}),
   };
 }
 

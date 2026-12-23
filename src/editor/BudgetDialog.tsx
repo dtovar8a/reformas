@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { budgetCsv, CHAPTERS, computeBudget, emptyBudget, measurements, newExtraLine, UNITS, type Budget, type Chapter, type ExtraLine, type Prices, type Unit } from '../model/budget';
 import { eur, num2 } from '../model/format';
-import { useEditor, versionPlan } from '../state/editor';
+import { refVersion, useEditor, versionPlan } from '../state/editor';
 import { Dialog } from '../ui/Dialog';
 import { downloadBlob } from '../ui/download';
 import { NumInput } from '../ui/NumInput';
@@ -34,6 +34,8 @@ export function BudgetDialog({ onClose }: { onClose: () => void }) {
   const dir = useEditor((s) => s.dir);
   const plan = useEditor((s) => s.doc.plan);
   const versions = useEditor((s) => s.versions);
+  const shared = useEditor(refVersion);
+  const setRefVersion = useEditor((s) => s.setRefVersion);
   const name = useEditor((s) => s.meta?.name ?? 'Reforma');
   const [prices, setPrices] = useState<Prices | null>(null);
   const [budget, setBudget] = useState<Budget | null>(null);
@@ -53,7 +55,8 @@ export function BudgetDialog({ onClose }: { onClose: () => void }) {
     };
   }, [repo, dir]);
 
-  const refId = budget ? (budget.ref === undefined || (budget.ref && !versions.some((v) => v.id === budget.ref)) ? (versions[0]?.id ?? null) : budget.ref) : null;
+  // Las obras, respecto a la versión de referencia del proyecto (la de Versiones); null: sin obras.
+  const refId = budget ? (budget.ref === null ? null : (shared?.id ?? null)) : null;
   const refPlan = refId ? (versionPlan(refId) ?? null) : null;
   const lines = useMemo(() => measurements(plan, refPlan), [plan, refPlan]);
   const res = useMemo(() => (budget && prices ? computeBudget(lines, budget, prices) : null), [lines, budget, prices]);
@@ -106,8 +109,17 @@ export function BudgetDialog({ onClose }: { onClose: () => void }) {
         <>
           <div className="budget-head">
             <label className="field-inline">
-              <span>Obras respecto a</span>
-              <select aria-label="Obras respecto a" value={refId ?? ''} onChange={(e) => updateBudget((b) => ({ ...b, ref: e.target.value || null }))}>
+              <span>Comparar con</span>
+              <select
+                aria-label="Comparar con"
+                value={refId ?? ''}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  // Una versión: pasa a ser la de referencia de todo el proyecto. Sin obras: solo en el presupuesto.
+                  if (id) void setRefVersion(id);
+                  updateBudget((b) => ({ ...b, ref: id ? undefined : null }));
+                }}
+              >
                 {versions.map((v) => (
                   <option key={v.id} value={v.id}>
                     v{v.number} · {v.name}
@@ -190,10 +202,10 @@ export function BudgetDialog({ onClose }: { onClose: () => void }) {
                             <button
                               type="button"
                               className="btn-link btn-danger-quiet"
-                              aria-label={`Quitar ${r.label || 'la partida'}`}
+                              aria-label={`Eliminar ${r.label || 'la partida'}`}
                               onClick={() => updateBudget((b) => ({ ...b, extra: b.extra.filter((e) => e.id !== r.extraId) }))}
                             >
-                              Quitar
+                              Eliminar
                             </button>
                           </td>
                         </tr>

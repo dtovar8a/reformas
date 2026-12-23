@@ -9,7 +9,7 @@ Es una web estática (se publica en GitHub Pages) y no usa servidor ni IA: todo 
 1. Al abrirla por primera vez, elige dónde guardar los proyectos:
    - **En una carpeta de tu disco** (Chrome o Edge en un ordenador). Recomendado: si la carpeta está en OneDrive, tienes copia de seguridad y los proyectos en cualquier equipo.
    - **En este navegador** (cualquier navegador). Los proyectos se pierden si se borran los datos de navegación.
-2. Crea un proyecto, por ejemplo «Reforma Mayor, 1 2ºB».
+2. Crea un proyecto, por ejemplo «Reforma Mayor, 1 2ºB». Vacío, el plano ofrece las dos formas de empezar: **Importar plano** (para calcarlo) o **Dibujar muros** desde cero.
 3. En **Fondo**, importa el plano (imagen, PDF o DXF) y **fija la escala**: haz clic en los dos extremos de una medida que conozcas y escribe cuánto mide. Un DXF ya trae la escala: al importarlo eliges las unidades (si el fichero no las dice, se deducen por el tamaño) y las capas que se ven y las que tienen muros; las de cotas, textos, muebles y tramas salen apagadas. Los DWG hay que guardarlos antes como DXF (desde el programa de CAD o con un conversor gratuito como ODA File Converter).
 4. Con la escala fijada, **Detectar muros, puertas y ventanas** busca en el plano de fondo los muros (con su grosor: exterior desde 20 cm, tabique por debajo), las puertas (por el arco de la hoja), las ventanas (por las líneas de la carpintería) y los pasos. Si el plano es un PDF de CAD o un DXF, usa sus líneas, que son más precisas que la imagen. Lo encontrado se ve en azul sobre el fondo: un clic en un muro, una puerta o una ventana lo quita o lo vuelve a poner, y los ajustes (grosor mínimo y máximo, umbral de oscuro en imágenes) vuelven a buscar. **Pasar al plano** lo añade a lo dibujado o lo sustituye, en un solo paso que se deshace con Ctrl+Z. No usa IA: busca bandas oscuras de grosor de muro, pares de líneas paralelas y arcos. En un DXF, las capas de pilares (con «pilar», «column» o «soporte» en el nombre) no forman muros: cada contorno cerrado y pequeño (rectángulo o círculo) pasa al plano como pilar.
    - De una imagen solo salen muros horizontales y verticales; los inclinados se dibujan a mano.
@@ -26,8 +26,8 @@ Es una web estática (se publica en GitHub Pages) y no usa servidor ni IA: todo 
    - **Construida**: la útil más lo que ocupan los muros, los de fuera hasta su cara exterior y cada tabique una sola vez.
    - Las estancias de uso **Exterior** (terrazas, balcones) no cuentan en ninguna de las dos y se muestran aparte. Para dividir una estancia sin muro (salón y cocina abiertos), dibuja un muro de tipo **Separación**.
 8. En **Superficies**, arriba, **General**: el suelo (con su color), el color del techo y el aspecto de las puertas (diseño, color y manilla) para toda la vivienda. Vale para todas las estancias, salvo las de uso **Exterior**, y para todas las puertas; en cada estancia (sus **Acabados**) y en cada puerta (en **Selección**) se puede cambiar, y lo no cambiado dice «Como en General». Debajo tienes la útil, la construida y lo que ocupan los muros, el reparto por uso y **Comparar versiones** (m² útiles por uso, construida y metros de muro derribado y nuevo).
-9. Con **Obras** (O) se ve qué muro se derriba (amarillo) y cuál es nuevo (rojo) respecto a una versión, por ejemplo la del estado actual.
-10. Con **3D** (arriba, o las teclas 2 y 3) ves el plano en tres dimensiones, como en el artefacto: arrastra para girar, rueda para acercar y botón derecho para desplazar. Puedes ver el borrador o cualquier versión, bajar los muros a 120 cm (**Muros bajos**), ver las obras, pasar a la vista **Cenital** y **Guardar imagen** en PNG. Un clic en un suelo selecciona la estancia.
+9. Con **Obras** (O) se ve qué muro se derriba (amarillo) y cuál es nuevo (rojo) respecto a la **versión de referencia**: la que eliges en **Versiones** con **Comparar con** (si no eliges ninguna, la primera, que suele ser el estado actual). Sin versiones guardadas, **Obras** dice que hay que guardar una.
+10. Con **3D** (arriba, o las teclas 2 y 3) ves el plano en tres dimensiones, como en el artefacto: arrastra para girar, rueda para acercar y botón derecho para desplazar. Puedes ver el borrador o cualquier versión, bajar los muros a 120 cm (**Muros bajos**), ver las obras, pasar a la vista **Cenital** y guardar lo que se ve en PNG con **Exportar ▾ › Imagen 3D** (desde el plano, abre la vista 3D y la guarda). Un clic en un suelo selecciona la estancia.
     - Con **Acabados**, los muebles se ven con sus materiales (madera, tela, lacados, piedra, acero, cromo, cerámica y cristal; los metales y los espejos reflejan) y con su detalle: patas, cojines redondeados, colchón con nórdico y almohadas, puertas y cajones con sus holguras y tiradores, zócalos y encimeras, horno y placa, grifos, libros en las estanterías, botes en la despensa, menaje en las estanterías de cocina y brasas con llamas en las chimeneas. Sin **Acabados**, la maqueta blanca del artefacto, con las mismas piezas y su contorno.
     - **Visita** (junto a General y Cenital) hace una visita virtual: la cámara, a la altura de los ojos, entra por la puerta de entrada (la marcada como «Puerta de entrada a la vivienda» o, si no hay, una puerta que dé afuera) y va de estancia en estancia por las puertas, los pasos y las separaciones, con techo y los muros enteros. En cada una se para cerca de la puerta, en el sitio y mirando hacia donde más se ve de ella (sin ponerse encima de un mueble ni de cara a un armario o a la hoja de una puerta), y gira a un lado y al otro. La barra de abajo dice en qué estancia está; tiene una marca por estancia para saltar a ella, anterior y siguiente (← →), pausa (espacio), velocidad y **Salir** (Esc). **Grabar vídeo** la graba entera desde la entrada, con el nombre de cada estancia, y la descarga en MP4 (o WebM, según el navegador). Si alguna estancia no tiene puerta dibujada, la barra lo dice. **Pasear desde aquí** deja la visita y sigue en el paseo libre desde donde iba.
     - **Paseo** es un paseo libre en primera persona, a la altura de los ojos y con techo. Empieza en la estancia seleccionada o, si no hay, donde se para la visita al entrar.
@@ -54,26 +54,29 @@ Es una web estática (se publica en GitHub Pages) y no usa servidor ni IA: todo 
     - Pilares, bajantes y patinillos restan de la superficie útil lo que asoman en cada estancia; las vigas no (están en el techo).
     - En 3D, los pilares van de suelo a techo, las vigas cuelgan del techo su canto (se ven en la visita y el paseo) y no se atraviesan al pasear. Con **Obras**, un pilar quitado respecto a la versión sale como derribo.
     - **Bloquear** (en **Selección**, o Ctrl+Mayús+L) deja fijo un elemento: no se mueve al arrastrarlo, G no lo gira, sus medidas no se cambian y Supr no lo borra (avisa). Lleva un candado al pasar por encima o seleccionado. Una viga bloqueada deja coger los muebles que tiene debajo. Con varios seleccionados, se bloquean o desbloquean todos a la vez. La importación automática que sustituye el plano respeta los pilares bloqueados, y también los muros bloqueados (o con una ventana bloqueada) con sus huecos: lo detectado encima de ellos no se pone.
-15. **Presupuesto** (en la barra de herramientas, o en **Superficies**) abre las mediciones sacadas del plano, por capítulos: derribos y muros nuevos en m² respecto a una versión (la primera, o la que elijas), puertas por tipo y ventanas por medida, apertura, hojas y persiana, suelos por tipo, rodapié, falso techo, forrado de bajantes, alicatado, pintura de paredes y techos, puntos de instalación, ojos de buey y montaje de lámparas de techo, focos y apliques. Pones el precio de cada partida (se guarda para todos los proyectos), corriges una medición si hace falta (**Medido** vuelve a la del plano), añades partidas a mano y el IVA. **Exportar CSV** lo abre en Excel.
-16. **Avisos** (A) marca en el plano lo que suele dar problemas y lo lista; un clic en un aviso lo selecciona. Son comprobaciones orientativas, con valores que se cambian en **Ajustes** (la normativa de cada comunidad y ayuntamiento manda): puertas y pasillos estrechos, dormitorios, salones, cocinas y baños pequeños (se reconocen por el nombre o, sin él, por el uso), estancias vivideras sin ventana al exterior o con poca luz, muebles que tapan el barrido de una puerta o se meten en un muro, y la estructura: pilares, bajantes o patinillos en el paso de una puerta, vigas que bajan más que el dintel de una puerta o una ventana, muebles que se meten en un pilar o chocan con una viga (los altos y los colgados), y pilares, vigas, bajantes o patinillos de la primera versión que se quitan o se mueven.
-17. **Exportar** (Ctrl+P) prepara una hoja A4 o A3 a escala (1:50, 1:100… o la mayor que quepa) con cajetín: proyecto, plano o versión, fecha, escala, superficies y escala gráfica. Eliges qué se ve (cotas, estancias, muebles, instalaciones, obras) y, con la vista girada, si sale girado como en pantalla. **Imprimir o guardar en PDF** abre el diálogo de impresión (para el PDF, «Guardar como PDF»; imprime al 100 % para que la escala sea exacta) y **Descargar PNG** la guarda como imagen.
+15. **Presupuesto** (en la barra de herramientas, o en **Superficies**) abre las mediciones sacadas del plano, por capítulos: derribos y muros nuevos en m² respecto a la versión de referencia (o sin ellos, con **Sin derribos ni muros nuevos**), puertas por tipo y ventanas por medida, apertura, hojas y persiana, suelos por tipo, rodapié, falso techo, forrado de bajantes, alicatado, pintura de paredes y techos, puntos de instalación, ojos de buey y montaje de lámparas de techo, focos y apliques. Pones el precio de cada partida (se guarda para todos los proyectos), corriges una medición si hace falta (**Medido** vuelve a la del plano), añades partidas a mano y el IVA. **Exportar CSV** (o **Exportar ▾ › Presupuesto**, sin abrirlo) lo abre en Excel.
+16. **Avisos** (A) marca en el plano lo que suele dar problemas y lo lista; un clic en un aviso lo selecciona. Son orientativos, con valores que se cambian en **Ajustes** (la normativa de cada comunidad y ayuntamiento manda): puertas y pasillos estrechos, dormitorios, salones, cocinas y baños pequeños (se reconocen por el nombre o, sin él, por el uso), estancias vivideras sin ventana al exterior o con poca luz, muebles que tapan el barrido de una puerta o se meten en un muro, y la estructura: pilares, bajantes o patinillos en el paso de una puerta, vigas que bajan más que el dintel de una puerta o una ventana, muebles que se meten en un pilar o chocan con una viga (los altos y los colgados), y pilares, vigas, bajantes o patinillos de la versión de referencia que se quitan o se mueven.
+17. **Exportar ▾** (arriba) reúne todo lo que sale de la aplicación: el **plano a escala**, la **imagen 3D**, el **presupuesto** en CSV y el **proyecto entero** en .zip. **Plano a escala** (Ctrl+P) prepara una hoja A4 o A3 a escala (1:50, 1:100… o la mayor que quepa) con cajetín: proyecto, plano o versión, fecha, escala, superficies y escala gráfica. Eliges qué se ve (cotas, estancias, muebles, instalaciones y obras, respecto a la versión de referencia) y, con la vista girada, si sale girado como en pantalla. **Imprimir o guardar en PDF** abre el diálogo de impresión (para el PDF, «Guardar como PDF»; imprime al 100 % para que la escala sea exacta) y **Descargar PNG** la guarda como imagen.
 18. El borrador se guarda solo. Cuando quieras conservar un estado, pulsa **Guardar versión** (Ctrl+S). Puedes abrir cualquier versión y seguir trabajando a partir de ella.
     - Para no crear otra, **Guardar en la vN…** (en **Versiones**, o el enlace del diálogo de Ctrl+S) guarda los cambios del borrador en la versión de la que parte: sustituye su plano y conserva su número.
     - **Editar…** cambia el nombre y la nota de una versión y, si se marca **Guardar en ella el plano del borrador**, también su plano (si el borrador parte de otra, lo avisa).
-    - **Eliminar…** la borra del proyecto después de confirmarlo. El borrador no cambia; las versiones que partían de ella pasan a partir de la anterior, y las obras y los avisos de estructura pasan a compararse con la primera que quede. Los números no se reutilizan salvo el de la última.
+    - **Comparar con** elige la **versión de referencia**, marcada en la lista: con ella se comparan las obras, el presupuesto, la hoja a escala, **Comparar versiones** y los avisos de estructura. Se puede cambiar también desde la leyenda de las obras, el presupuesto y **Comparar versiones**, y se guarda con el proyecto.
+    - **Eliminar…** la borra del proyecto después de confirmarlo. El borrador no cambia; las versiones que partían de ella pasan a partir de la anterior y, si era la de referencia, pasa a serlo la primera que quede. Los números no se reutilizan salvo el de la última.
 
 ### Atajos
+
+Están todos en la ventana **Atajos de teclado**, que se abre con la tecla «?» o con el botón «?» de arriba.
 
 | Tecla | Acción |
 |---|---|
 | V · T · P · N · M · I · S · R · H | Seleccionar · Muro · Puerta · Ventana · Mueble · Instalación · Estructura · Medir · Mano |
-| A | Mostrar u ocultar los avisos (comprobaciones) |
-| Ctrl+P | Exportar el plano (imprimir, PDF o PNG) |
+| A | Mostrar u ocultar los avisos |
+| Ctrl+P | Plano a escala (imprimir, PDF o PNG) |
 | Espacio o rueda pulsada | Desplazar el plano |
 | Rueda | Acercar o alejar |
 | C | Mostrar u ocultar cotas |
 | E | Mostrar u ocultar estancias |
-| O | Ver las obras respecto a la primera versión |
+| O | Ver las obras respecto a la versión de referencia |
 | F | Encajar el plano en la pantalla (en 3D, vista general) |
 | < · > | Girar la vista 90° a la izquierda · a la derecha (el plano no cambia) |
 | Mayús + rueda | Girar la vista poco a poco |
@@ -86,15 +89,16 @@ Es una web estática (se publica en GitHub Pages) y no usa servidor ni IA: todo 
 | Ctrl+G · Ctrl+Mayús+G | Agrupar los muebles seleccionados · desagrupar |
 | Ctrl+Mayús+L | Bloquear o desbloquear lo seleccionado (estructura, muros y ventanas) |
 | Doble clic o Ctrl+clic | Seleccionar un solo elemento de un grupo |
-| Supr | Borrar la selección (en una estancia, quitarle el nombre) |
+| Supr | Eliminar la selección (en una estancia, su nombre y uso) |
 | Esc | Cancelar lo que se está haciendo |
 | Espacio · ← → · Esc | En la visita virtual: pausa, estancia anterior o siguiente, salir |
 | W A S D o flechas · Mayús · Esc | En el paseo: andar (← → giran), más rápido, salir |
 | Ctrl + ← → · Ctrl + ↑ ↓ | En el paseo: ir de lado · mirar arriba o abajo, sin moverse |
+| ? | Atajos de teclado |
 
 ### Exportar e importar proyectos
 
-En la lista de proyectos, **Exportar** (en cada proyecto) descarga un `.zip` con el proyecto entero: datos, borrador, versiones, plano de fondo y presupuesto, y además tus muebles propios y tus precios. **Exportar todos** los mete todos en un solo `.zip`. **Importar…** lee uno o varios `.zip` exportados desde Reformas. Con un proyecto abierto, el diálogo de **Exportar** (Ctrl+P) también tiene **Descargar el proyecto (.zip)**.
+En la lista de proyectos, **Exportar** (en cada proyecto) descarga un `.zip` con el proyecto entero: datos, borrador, versiones, plano de fondo y presupuesto, y además tus muebles propios y tus precios. **Exportar todos** los mete todos en un solo `.zip`. **Importar…** lee uno o varios `.zip` exportados desde Reformas. Con un proyecto abierto, **Exportar ▾ › Proyecto entero (.zip)**.
 
 - Sirve para guardar una copia o para llevar los proyectos a otro sitio: de «En este navegador» a una carpeta, a otro equipo o navegador, o de la versión local a la publicada en GitHub Pages (cada dirección web tiene su propio almacenamiento del navegador).
 - Cada proyecto importado va a una carpeta nueva; si ya hay uno con ese nombre, la copia se llama igual con « (2)». Los muebles propios y los precios se añaden a los que ya hay, sin cambiar ninguno.
@@ -108,11 +112,11 @@ Cada proyecto es una carpeta, y junto a ellas está el catálogo de muebles prop
 mis-muebles.json       los muebles guardados con «Guardar en mis muebles», para todos los proyectos
 mis-precios.json       los precios del presupuesto, para todos los proyectos
 Reforma Mayor, 1 2ºB/
-  proyecto.json        datos del proyecto, posición y escala del plano de fondo y giro de la vista 2D
+  proyecto.json        datos del proyecto, posición y escala del plano de fondo, giro de la vista 2D y versión de referencia
   borrador.json        el plano en el que estás trabajando, con los nombres de las estancias y los muebles (se guarda solo)
   plano.png            el plano importado (o .jpg, .webp…; de un PDF o un DXF, su dibujo en PNG)
   plano-trazos.json    las líneas del PDF o del DXF, en píxeles del plano, para detectar los muros con ellas
-  presupuesto.json     mediciones corregidas, partidas a mano, IVA y versión de referencia de las obras
+  presupuesto.json     mediciones corregidas, partidas a mano, IVA y si se miden los derribos y muros nuevos
   versiones/
     v001.json          cada versión guardada, con su nombre, nota, fecha y el plano completo
 ```

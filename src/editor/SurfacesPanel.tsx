@@ -9,9 +9,10 @@ import { removeRoomTags, setGeneral } from '../model/plan';
 import { detectRooms, summarize, type AreaSummary } from '../model/rooms';
 import type { FloorKind, GeneralFinish, Plan, RoomUse } from '../model/types';
 import { ROOM_USES, ROOM_USE_ORDER } from '../model/types';
-import { useEditor, versionPlan } from '../state/editor';
+import { refVersion, useEditor, versionPlan } from '../state/editor';
 import { Dialog } from '../ui/Dialog';
 import { Swatches } from '../ui/Swatches';
+import { Help } from '../ui/Help';
 import { DoorLookEditor } from './DoorLookEditor';
 
 const m2 = (v: number) => `${num2(Math.round(v * 100) / 100)} m²`;
@@ -53,10 +54,10 @@ export function SurfacesPanel() {
               {sum.exterior > 0 && ` · exterior ${sqm(sum.exterior)}`}
             </span>
           </div>
-          <p className="muted small">
-            La útil se mide por dentro de los muros (sin muros, tabiques ni pilares). La construida suma lo que ocupan todos los muros, los de fuera hasta su cara
-            exterior. Las terrazas y balcones (uso Exterior) van aparte.
-          </p>
+          <Help summary="La útil se mide por dentro de los muros; la construida los incluye.">
+            La útil no cuenta muros, tabiques ni pilares. La construida suma lo que ocupan todos los muros, los de fuera hasta su cara exterior. Las terrazas y balcones
+            (uso Exterior) van aparte.
+          </Help>
           <table className="surface-table">
             <tbody>
               {USE_ROWS.filter((u) => sum.byUse[u] > 0).map((u) => (
@@ -103,7 +104,7 @@ export function SurfacesPanel() {
             o puedes arrastrarlos a otra estancia.
           </p>
           <button type="button" className="btn" onClick={() => useEditor.getState().commitPlan((p) => removeRoomTags(p, orphanTags))}>
-            Quitarlos
+            Eliminarlos
           </button>
         </div>
       )}
@@ -132,10 +133,9 @@ function GeneralFinishEditor() {
   return (
     <div className="general-finish">
       <h4 className="panel-sub">General</h4>
-      <p className="muted small">
-        Vale para todas las estancias (salvo terrazas y balcones, de uso Exterior) y todas las puertas. Lo que elijas en una estancia o en una puerta, en
-        Selección, manda sobre esto.
-      </p>
+      <Help summary="Vale para todas las estancias y todas las puertas.">
+        Salvo terrazas y balcones (uso Exterior). Lo que elijas en una estancia o en una puerta, en Selección, manda sobre esto.
+      </Help>
       <label className="field">
         <span className="field-label">Suelo</span>
         <select aria-label="Suelo general" value={g.floor ?? ''} onChange={(e) => save({ floor: (e.target.value || undefined) as FloorKind | undefined, floorColor: undefined })}>
@@ -185,6 +185,8 @@ function CompareDialog({ onClose }: { onClose: () => void }) {
   const versions = useEditor((s) => s.versions);
   const draft = useEditor((s) => s.doc.plan);
   const baseJson = useEditor((s) => s.baseJson);
+  const refId = useEditor((s) => refVersion(s)?.id);
+  const setRefVersion = useEditor((s) => s.setRefVersion);
   const cols = useMemo(() => {
     const out: Column[] = [];
     for (const v of versions) {
@@ -199,7 +201,8 @@ function CompareDialog({ onClose }: { onClose: () => void }) {
     return out;
     // baseJson cambia al guardar una versión; draft, al editar.
   }, [versions, draft, baseJson]);
-  const ref = cols[0];
+  // Las diferencias, respecto a la versión de referencia del proyecto (la de Versiones).
+  const ref = cols.find((c) => c.key === refId) ?? cols[0];
   const uses = USE_ROWS.filter((u) => cols.some((c) => c.sum.byUse[u] > 0));
   const diffs = cols.map((c) => diffWallsCached(ref.plan, c.plan));
   const delta = (v: number, base: number) => {
@@ -219,13 +222,25 @@ function CompareDialog({ onClose }: { onClose: () => void }) {
         </button>
       }
     >
+      {versions.length > 1 && (
+        <label className="field-inline compare-ref">
+          <span>Comparar con</span>
+          <select aria-label="Comparar con" value={ref.key} onChange={(e) => void setRefVersion(e.target.value)}>
+            {versions.map((v) => (
+              <option key={v.id} value={v.id}>
+                v{v.number} · {v.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <div className="compare-wrap">
         <table className="compare-table">
           <thead>
             <tr>
               <th scope="col">Superficie (m²)</th>
               {cols.map((c) => (
-                <th key={c.key} scope="col">
+                <th key={c.key} scope="col" className={c === ref ? 'is-ref' : undefined}>
                   <span className="compare-col">{c.title}</span>
                   <span className="muted small">{c.sub}</span>
                 </th>
@@ -239,29 +254,29 @@ function CompareDialog({ onClose }: { onClose: () => void }) {
                   <i className={`swatch zone-${u}`} aria-hidden="true" />
                   {useLabel(u)}
                 </th>
-                {cols.map((c, i) => (
+                {cols.map((c) => (
                   <td key={c.key}>
                     {num2(Math.round(c.sum.byUse[u] * 100) / 100)}
-                    {i > 0 && delta(c.sum.byUse[u], ref.sum.byUse[u])}
+                    {c !== ref && delta(c.sum.byUse[u], ref.sum.byUse[u])}
                   </td>
                 ))}
               </tr>
             ))}
             <tr className="is-total">
               <th scope="row">Útil interior</th>
-              {cols.map((c, i) => (
+              {cols.map((c) => (
                 <td key={c.key}>
                   {num2(Math.round(c.sum.interior * 100) / 100)}
-                  {i > 0 && delta(c.sum.interior, ref.sum.interior)}
+                  {c !== ref && delta(c.sum.interior, ref.sum.interior)}
                 </td>
               ))}
             </tr>
             <tr className="is-total">
               <th scope="row">Construida</th>
-              {cols.map((c, i) => (
+              {cols.map((c) => (
                 <td key={c.key}>
                   {num2(Math.round(c.built * 100) / 100)}
-                  {i > 0 && delta(c.built, ref.built)}
+                  {c !== ref && delta(c.built, ref.built)}
                 </td>
               ))}
             </tr>
@@ -270,10 +285,10 @@ function CompareDialog({ onClose }: { onClose: () => void }) {
                 <i className="swatch zone-exterior" aria-hidden="true" />
                 Exterior
               </th>
-              {cols.map((c, i) => (
+              {cols.map((c) => (
                 <td key={c.key}>
                   {num2(Math.round(c.sum.exterior * 100) / 100)}
-                  {i > 0 && delta(c.sum.exterior, ref.sum.exterior)}
+                  {c !== ref && delta(c.sum.exterior, ref.sum.exterior)}
                 </td>
               ))}
             </tr>
@@ -291,7 +306,7 @@ function CompareDialog({ onClose }: { onClose: () => void }) {
                 Muro derribado (m)
               </th>
               {diffs.map((d, i) => (
-                <td key={cols[i].key}>{i === 0 ? '—' : metres(d.demolishedLength)}</td>
+                <td key={cols[i].key}>{cols[i] === ref ? '—' : metres(d.demolishedLength)}</td>
               ))}
             </tr>
             <tr>
@@ -300,7 +315,7 @@ function CompareDialog({ onClose }: { onClose: () => void }) {
                 Muro nuevo (m)
               </th>
               {diffs.map((d, i) => (
-                <td key={cols[i].key}>{i === 0 ? '—' : metres(d.addedLength)}</td>
+                <td key={cols[i].key}>{cols[i] === ref ? '—' : metres(d.addedLength)}</td>
               ))}
             </tr>
           </tbody>

@@ -1,10 +1,10 @@
-// Comprobaciones sobre el plano: marcas en los sitios con aviso y una lista que lleva a cada uno.
+// Avisos sobre el plano: marcas en los sitios con aviso y una lista que lleva a cada uno.
 
 import { memo, useMemo, useRef, useState } from 'react';
 import { DEFAULT_RULES, runChecks, type CheckRules, type Issue } from '../model/checks';
 import { catalogItem } from '../furniture/catalog';
 import type { Plan } from '../model/types';
-import { useEditor, versionPlan } from '../state/editor';
+import { refVersion, useEditor, versionPlan } from '../state/editor';
 import { useViewRotation } from './viewRotation';
 import { Dialog } from '../ui/Dialog';
 import { NumberField } from '../ui/NumberField';
@@ -14,11 +14,11 @@ const inWall = (type: string) => !!catalogItem(type).through;
 
 /**
  * Avisos del plano con las reglas del usuario, solo si se están mirando. La estructura se compara con
- * la primera versión (el estado de partida).
+ * la versión de referencia (normalmente, el estado de partida).
  */
 export function useIssues(on: boolean, plan: Plan, rules: CheckRules): Issue[] {
-  // La versión entera (no solo su id): si se guarda en ella el borrador, cambia y se vuelve a comparar.
-  const first = useEditor((s) => s.versions[0] ?? null);
+  // La de referencia, entera (no solo su id): si se guarda en ella el borrador, cambia y se vuelve a comparar.
+  const first = useEditor(refVersion);
   // Mientras se arrastra algo, los avisos se quedan como estaban y se repasan al soltar.
   const dragging = useEditor((s) => s.gestureBase !== null);
   const checked = useRef(plan);
@@ -59,12 +59,12 @@ export const ChecksCard = memo(function ChecksCard({ issues, below }: { issues: 
     <div
       className={`checks-card ${below ? 'is-below' : ''}`}
       role="region"
-      aria-label="Comprobaciones"
+      aria-label="Avisos"
       onPointerDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
     >
       <div className="checks-head">
-        <strong>Comprobaciones</strong>
+        <strong>Avisos</strong>
         <span className="muted small" data-testid="checks-count">
           {issues.length === 0 ? 'sin avisos' : [avisos && `${avisos} ${avisos === 1 ? 'aviso' : 'avisos'}`, notas && `${notas} ${notas === 1 ? 'nota' : 'notas'}`].filter(Boolean).join(' · ')}
         </span>
@@ -72,7 +72,7 @@ export const ChecksCard = memo(function ChecksCard({ issues, below }: { issues: 
           <button type="button" className="btn-link" onClick={() => setSettings(true)}>
             Ajustes
           </button>
-          <button type="button" className="btn-link" aria-label="Cerrar las comprobaciones" onClick={() => useEditor.getState().setShowChecks(false)}>
+          <button type="button" className="btn-link" aria-label="Cerrar los avisos" onClick={() => useEditor.getState().setShowChecks(false)}>
             Cerrar
           </button>
         </span>
@@ -96,7 +96,7 @@ export const ChecksCard = memo(function ChecksCard({ issues, below }: { issues: 
           ))}
         </ul>
       )}
-      <p className="muted small checks-note">Orientativas: la normativa de cada comunidad y ayuntamiento manda.</p>
+      <p className="muted small checks-note">Orientativos: la normativa de cada comunidad y ayuntamiento manda.</p>
       {settings && <ChecksSettings onClose={() => setSettings(false)} />}
     </div>
   );
@@ -107,7 +107,7 @@ function ChecksSettings({ onClose }: { onClose: () => void }) {
   const set = (patch: Partial<CheckRules>) => useEditor.getState().setCheckRules({ ...rules, ...patch });
   return (
     <Dialog
-      title="Ajustes de las comprobaciones"
+      title="Ajustes de los avisos"
       onClose={onClose}
       footer={
         <>

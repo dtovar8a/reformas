@@ -66,6 +66,7 @@ import {
   polyPath,
 } from './Layers';
 import { ObrasLegend } from './ObrasLegend';
+import { EmptyStart } from './EmptyStart';
 import { nodeDragBlock, wallDragBlock } from '../model/locks';
 import { snapPoint, type Guide, type SnapResult } from './snap';
 import { ScaleBar } from './ScaleBar';
@@ -186,8 +187,8 @@ const HINTS: Record<string, string> = {
   fixture: 'Elige el tipo arriba y haz clic: los de pared se pegan a la cara del muro más cercano, del lado del cursor · los de techo y suelo van donde hagas clic',
   structure:
     'Elige el tipo arriba · pilares, bajantes y patinillos: clic para ponerlos (se pegan a la cara del muro y a los rincones; los pilares, también a los cruces) · vigas: clic en un extremo y en el otro · G gira · Mayús: sin imán',
-  measure: 'Clic en dos puntos para medir · Esc borra la medida',
-  pan: 'Arrastra para desplazar el plano · rueda para acercar o alejar',
+  measure: 'Clic en dos puntos para medir (la medida no se guarda) · Esc la borra',
+  pan: 'Arrastra para desplazar el plano (también con la rueda pulsada o con la barra espaciadora) · rueda para acercar o alejar',
   calibrate: 'Clic en los dos extremos de una medida que conozcas · Mayús: sin imán',
   moveBg: 'Arrastra para mover el plano de fondo',
   detect: 'Clic en un muro, una puerta o una ventana detectados para quitarlo o volver a ponerlo',
@@ -1452,6 +1453,7 @@ export function Canvas() {
           </button>
         </div>
       )}
+      <EmptyStart />
       {obras && <ObrasLegend diff={obras} />}
       {showChecks && <ChecksCard issues={issues} below={!!obras} />}
       {roomsResult && !notice && <AreaBadge rooms={roomsResult.rooms} built={roomsResult.built} />}

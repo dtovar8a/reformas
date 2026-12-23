@@ -1,6 +1,7 @@
 // Panel de la selección: propiedades del muro, del hueco, del nudo o de la estancia seleccionada.
 
 import { useEffect, useRef, useState } from 'react';
+import { Help } from '../ui/Help';
 import { add, mul } from '../model/geometry';
 import { cm0, metres, num2 } from '../model/format';
 import {
@@ -97,7 +98,7 @@ export function PropertiesPanel() {
       </section>
     );
   }
-  return <Help />;
+  return <NothingSelected />;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -108,7 +109,7 @@ function DeleteButton({ label = 'Eliminar', disabled = false }: { label?: string
       type="button"
       className="btn btn-danger-quiet"
       disabled={disabled}
-      title={disabled ? 'Elemento bloqueado: quítale «Bloquear» para borrarlo' : undefined}
+      title={disabled ? 'Elemento bloqueado: quítale «Bloquear» para eliminarlo' : undefined}
       onClick={() => useEditor.getState().deleteSelection()}
     >
       {label}
@@ -130,7 +131,7 @@ function LockCheck({ items, locked, label = 'Bloquear' }: { items: Lockable; loc
   );
 }
 
-function Help() {
+function NothingSelected() {
   const plan = useEditor((s) => s.doc.plan);
   const all = Object.values(plan.walls);
   const walls = all.filter((w) => !isSeparator(w)).length;
@@ -159,64 +160,10 @@ function Help() {
         {structure > 0 && ` · ${plural(structure, 'elemento de estructura', 'elementos de estructura')}`}
         {lockedCount > 0 && ` · ${plural(lockedCount, 'elemento bloqueado', 'elementos bloqueados')}`}
       </p>
-      <p className="muted small">Haz clic dentro de una estancia para ponerle nombre y uso, o doble clic para escribir el nombre directamente.</p>
-      <h4 className="panel-sub">Atajos</h4>
-      <dl className="shortcuts">
-        <dt>V</dt>
-        <dd>Seleccionar</dd>
-        <dt>T</dt>
-        <dd>Muro o tabique</dd>
-        <dt>P</dt>
-        <dd>Puerta</dd>
-        <dt>N</dt>
-        <dd>Ventana</dd>
-        <dt>M</dt>
-        <dd>Muebles (catálogo)</dd>
-        <dt>I</dt>
-        <dd>Instalaciones (enchufes, luces, agua…)</dd>
-        <dt>S</dt>
-        <dd>Estructura (pilares, vigas, bajantes, patinillos)</dd>
-        <dt>G · Mayús+G</dt>
-        <dd>Girar el mueble, el grupo o el pilar 90°</dd>
-        <dt>Ctrl+D</dt>
-        <dd>Duplicar los muebles seleccionados</dd>
-        <dt>Ctrl+G</dt>
-        <dd>Agrupar los muebles seleccionados</dd>
-        <dt>Ctrl+Mayús+G</dt>
-        <dd>Desagrupar</dd>
-        <dt>Doble clic</dt>
-        <dd>Un solo elemento de un grupo (o Ctrl+clic)</dd>
-        <dt>Ctrl+Mayús+L</dt>
-        <dd>Bloquear o desbloquear lo seleccionado (estructura, muros y ventanas)</dd>
-        <dt>R</dt>
-        <dd>Medir</dd>
-        <dt>H o espacio</dt>
-        <dd>Desplazar el plano</dd>
-        <dt>C</dt>
-        <dd>Mostrar u ocultar cotas</dd>
-        <dt>E</dt>
-        <dd>Mostrar u ocultar estancias</dd>
-        <dt>A</dt>
-        <dd>Comprobaciones (avisos orientativos)</dd>
-        <dt>O</dt>
-        <dd>Ver las obras respecto a una versión</dd>
-        <dt>F</dt>
-        <dd>Encajar el plano en la pantalla</dd>
-        <dt>&lt; · &gt;</dt>
-        <dd>Girar la vista 90° a la izquierda o a la derecha (el plano no cambia)</dd>
-        <dt>Mayús + rueda</dt>
-        <dd>Girar la vista poco a poco</dd>
-        <dt>Ctrl+Z / Ctrl+Y</dt>
-        <dd>Deshacer / rehacer</dd>
-        <dt>Ctrl+S</dt>
-        <dd>Guardar versión</dd>
-        <dt>Ctrl+P</dt>
-        <dd>Exportar el plano (imprimir, PDF o PNG)</dd>
-        <dt>Supr</dt>
-        <dd>Borrar la selección</dd>
-        <dt>Espacio · ← → · Esc</dt>
-        <dd>En la visita virtual (3D): pausa, estancia anterior o siguiente, salir</dd>
-      </dl>
+      <Help summary="Haz clic en un muro, un hueco, un mueble o dentro de una estancia para ver y cambiar sus datos." />
+      <button type="button" className="btn btn-small shortcuts-link" onClick={() => useEditor.getState().setDialog('shortcuts')}>
+        Atajos de teclado <kbd>?</kbd>
+      </button>
     </section>
   );
 }
@@ -285,10 +232,9 @@ function WallProps({ ids }: { ids: Id[] }) {
         )}
       </fieldset>
       {allSeparators && (
-        <p className="muted small">
-          Una separación divide dos estancias sin muro (por ejemplo, el salón y una cocina abierta). No resta superficie, no admite puertas ni ventanas y no cuenta
-          como obra.
-        </p>
+        <Help summary="Una separación divide dos estancias sin muro (por ejemplo, el salón y una cocina abierta).">
+          No resta superficie, no admite puertas ni ventanas y no cuenta como obra.
+        </Help>
       )}
       {single && (
         <NumberField
@@ -333,10 +279,12 @@ function WallProps({ ids }: { ids: Id[] }) {
         <DeleteButton disabled={pinned.length === walls.length} />
       </div>
       {locked ? (
-        <p className="muted small">
-          {single ? `Bloquead${allSeparators ? 'a' : 'o'}: no se mueve (ni sus nudos), ni cambia de medidas, ni se borra` : 'Bloqueados: no se mueven (ni sus nudos), ni cambian de medidas, ni se borran'}. Quítale «Bloquear» (o pulsa Ctrl+Mayús+L) para
-          cambiar{single ? (allSeparators ? 'la' : 'lo') : 'los'}. Lo que acaba en {single ? (allSeparators ? 'la separación' : 'el muro') : 'ellos'} se sigue moviendo: su punta se desliza a lo largo.
-        </p>
+        <Help
+          summary={single ? `Bloquead${allSeparators ? 'a' : 'o'}: no se mueve (ni sus nudos), ni cambia de medidas, ni se borra.` : 'Bloqueados: no se mueven (ni sus nudos), ni cambian de medidas, ni se borran.'}
+        >
+          Quítale «Bloquear» (o pulsa Ctrl+Mayús+L) para cambiar{single ? (allSeparators ? 'la' : 'lo') : 'los'}. Lo que acaba en{' '}
+          {single ? (allSeparators ? 'la separación' : 'el muro') : 'ellos'} se sigue moviendo: su punta se desliza a lo largo.
+        </Help>
       ) : anyLocked ? (
         <p className="muted small">Hay alguno bloqueado: no cambian sus medidas, y el bloqueado no se mueve ni se borra.</p>
       ) : pinned.length ? (
@@ -346,7 +294,9 @@ function WallProps({ ids }: { ids: Id[] }) {
           Está unido a la punta de un muro bloqueado: no se arrastra{lengthEnd(plan, first) ? ', y su longitud cambia por el otro extremo' : ' ni cambia de longitud'}.
         </p>
       ) : (
-        single && <p className="muted small">Doble clic sobre el muro para partirlo en un punto concreto. Al arrastrarlo, se mueve en perpendicular y los muros unidos se estiran. «Bloquear» lo deja fijo.</p>
+        single && (
+          <Help summary="Doble clic sobre el muro para partirlo en un punto concreto.">Al arrastrarlo, se mueve en perpendicular y los muros unidos se estiran. «Bloquear» lo deja fijo.</Help>
+        )
       )}
     </section>
   );
@@ -509,15 +459,12 @@ function OpeningProps({ id }: { id: Id }) {
         )}
         <DeleteButton disabled={locked} />
       </div>
-      <p className="muted small">
-        {locked
-          ? 'Bloqueada: no se mueve, ni cambia de medidas, ni se borra, y su muro tampoco se mueve. Quítale «Bloquear» (o pulsa Ctrl+Mayús+L) para cambiarla.'
-          : 'Arrastra el hueco para deslizarlo por el muro.'}{' '}
-        Muro de {metres(f.length)} m.
-        {isWindow && !locked && ' «Bloquear» la deja fija.'}
+      <Help summary={`${locked ? 'Bloqueada: no se mueve, ni cambia de medidas, ni se borra.' : 'Arrastra el hueco para deslizarlo por el muro.'} Muro de ${metres(f.length)} m.`}>
+        {locked && 'Su muro tampoco se mueve. Quítale «Bloquear» (o pulsa Ctrl+Mayús+L) para cambiarla.'}
+        {isWindow && !locked && '«Bloquear» la deja fija.'}
         {isWindow && ' Las hojas abren hacia dentro (sale de las estancias; «Dar la vuelta» lo cambia). La persiana va metida en la ventana: el cajón arriba, dentro del hueco, y las lamas por fuera.'}
         {hasLeaf(o.kind) && takesGeneral(o) && ' Lo que no elijas aquí sale de Superficies › General.'}
-      </p>
+      </Help>
     </section>
   );
 }
@@ -670,10 +617,8 @@ function RoomProps({ room }: { room: Room }) {
           </button>
         </div>
       )}
-      <div className="btn-row">{tag && <DeleteButton label="Quitar nombre y uso" />}</div>
-      <p className="muted small">
-        Arrastra el nombre para moverlo dentro de la estancia. Para dividirla sin muro (salón y cocina abiertos), dibuja una separación: muro de tipo Separación.
-      </p>
+      <div className="btn-row">{tag && <DeleteButton label="Eliminar nombre y uso" />}</div>
+      <Help summary="Arrastra el nombre para moverlo dentro de la estancia.">Para dividirla sin muro (salón y cocina abiertos), dibuja una separación: muro de tipo Separación.</Help>
     </section>
   );
 }
@@ -826,13 +771,15 @@ function StructureProps({ id }: { id: Id }) {
       <div className="btn-row">
         <DeleteButton disabled={locked} />
       </div>
-      <p className="muted small">
-        {locked
-          ? `${words.done('Bloqueado')}: no se mueve, ni gira, ni cambia de medidas, ni se borra. Quítale «Bloquear» (o pulsa Ctrl+Mayús+L) para cambiar${it}.${e.kind === 'viga' ? ' Los muebles de debajo se cogen sin que estorbe.' : ''}`
-          : e.kind === 'viga'
-            ? 'Arrástrala para moverla. Cuelga del techo: en 3D se ve en la visita y el paseo, y avisa si baja más que una puerta o una ventana. «Bloquear» la deja fija.'
-            : 'Arrástralo para moverlo: se pega a los muros y a los rincones (Mayús, sin imán). G lo gira 90°. «Bloquear» lo deja fijo.'}
-      </p>
+      {locked ? (
+        <Help summary={`${words.done('Bloqueado')}: no se mueve, ni gira, ni cambia de medidas, ni se borra.`}>
+          Quítale «Bloquear» (o pulsa Ctrl+Mayús+L) para cambiar{it}.{e.kind === 'viga' ? ' Los muebles de debajo se cogen sin que estorbe.' : ''}
+        </Help>
+      ) : e.kind === 'viga' ? (
+        <Help summary="Arrástrala para moverla. Cuelga del techo.">En 3D se ve en la visita y el paseo, y avisa si baja más que una puerta o una ventana. «Bloquear» la deja fija.</Help>
+      ) : (
+        <Help summary="Arrástralo para moverlo: se pega a los muros y a los rincones (Mayús, sin imán).">G lo gira 90°. «Bloquear» lo deja fijo.</Help>
+      )}
     </section>
   );
 }
@@ -957,11 +904,13 @@ function FurnitureProps({ id }: { id: Id }) {
         <DeleteButton />
       </div>
       {saved && <p className="muted small">{saved}</p>}
-      <p className="muted small">
-        {onCeiling
-          ? 'Va en el techo (o en el falso techo) y lo sigue aunque cambie: para bajarlo, cambia lo que cuelga. Arrástralo para moverlo: se alinea con las otras luces del techo (Mayús, sin imán). En 3D se ve en la visita y el paseo.'
-          : 'Arrástralo para moverlo: se pega a las paredes y a los muebles de al lado (Mayús, sin imán). El círculo de delante lo gira de 15 en 15°.'}
-      </p>
+      {onCeiling ? (
+        <Help summary="Va en el techo (o en el falso techo) y lo sigue aunque cambie.">
+          Para bajarlo, cambia lo que cuelga. Arrástralo para moverlo: se alinea con las otras luces del techo (Mayús, sin imán). En 3D se ve en la visita y el paseo.
+        </Help>
+      ) : (
+        <Help summary="Arrástralo para moverlo: se pega a las paredes y a los muebles de al lado (Mayús, sin imán).">El círculo de delante lo gira de 15 en 15°.</Help>
+      )}
     </section>
   );
 }
@@ -1168,11 +1117,10 @@ function MultiFurnitureProps({ ids }: { ids: Id[] }) {
         </button>
         <DeleteButton />
       </div>
-      <p className="muted small">
-        Arrástralos para moverlos juntos; cada uno gira sobre su propio centro. <strong>Agrupar</strong> (Ctrl+G) los convierte en un conjunto: un clic lo
-        selecciona entero, se mueve con imán y gira alrededor de su centro.
+      <Help summary="Arrástralos para moverlos juntos; cada uno gira sobre su propio centro.">
+        <strong>Agrupar</strong> (Ctrl+G) los convierte en un conjunto: un clic lo selecciona entero, se mueve con imán y gira alrededor de su centro.
         {gids.length > 0 ? ' Los grupos que haya entre ellos se juntan en uno.' : ''}
-      </p>
+      </Help>
     </section>
   );
 }
@@ -1247,10 +1195,10 @@ function GroupProps({ gid }: { gid: Id }) {
           })}
         </ul>
       </div>
-      <p className="muted small">
-        Arrástralo para moverlo entero: se pega a las paredes como un mueble (Mayús, sin imán). El círculo de delante lo gira alrededor de su centro (G, de 90 en
-        90°). Doble clic o Ctrl+clic en un elemento lo selecciona solo, para moverlo o cambiarlo dentro del grupo.
-      </p>
+      <Help summary="Arrástralo para moverlo entero: se pega a las paredes como un mueble (Mayús, sin imán).">
+        El círculo de delante lo gira alrededor de su centro (G, de 90 en 90°). Doble clic o Ctrl+clic en un elemento lo selecciona solo, para moverlo o cambiarlo dentro
+        del grupo.
+      </Help>
     </section>
   );
 }

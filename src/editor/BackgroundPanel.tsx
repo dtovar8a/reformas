@@ -1,14 +1,29 @@
 // Panel del plano de fondo: importar, fijar la escala, girar, mover, transparencia.
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { num2 } from '../model/format';
 import { ACCEPT, isDxf, isPdf, pdfPageCount, type DxfChoice } from '../import/importPlan';
 import { decodeDxf, parseDxf, type DxfDrawing } from '../import/dxf';
 import { useEditor } from '../state/editor';
 import { Confirm, Dialog } from '../ui/Dialog';
 import { NumberField } from '../ui/NumberField';
+import { Help } from '../ui/Help';
 import { DetectPanel } from './DetectPanel';
 import { DxfDialog } from './DxfDialog';
+
+/** Para «Importar plano» del proyecto vacío: el selector se abre al montarse el panel. */
+let pickOnMount = false;
+let pickNow: (() => void) | null = null;
+
+/** Abre el panel Fondo y, en él, el selector de fichero del plano. */
+export function openBackgroundPicker(): void {
+  const s = useEditor.getState();
+  if (s.panel === 'background' && pickNow) pickNow();
+  else {
+    pickOnMount = true;
+    s.setPanel('background');
+  }
+}
 
 export function BackgroundPanel() {
   const img = useEditor((s) => s.bgImage);
@@ -23,6 +38,17 @@ export function BackgroundPanel() {
   const detection = useEditor((s) => !!s.detection);
   const detecting = useEditor((s) => s.detecting);
   const st = useEditor.getState;
+
+  useEffect(() => {
+    pickNow = () => fileRef.current?.click();
+    if (pickOnMount) {
+      pickOnMount = false;
+      pickNow();
+    }
+    return () => {
+      pickNow = null;
+    };
+  }, []);
 
   const detect = async () => {
     setError(null);
@@ -151,10 +177,9 @@ export function BackgroundPanel() {
       </div>
 
       <h4 className="panel-sub">Detección automática</h4>
-      <p className="muted small">
-        Busca en el plano de fondo los muros, las puertas y las ventanas y te los propone para pasarlos al plano.
-        {img.vector ? ' Usa las líneas del fichero, que son más precisas que la imagen.' : ''}
-      </p>
+      <Help summary="Busca en el plano de fondo los muros, las puertas y las ventanas y te los propone para pasarlos al plano.">
+        {img.vector && 'Usa las líneas del fichero, que son más precisas que la imagen.'}
+      </Help>
       <button type="button" className={`btn ${bg.calibrated ? 'btn-primary' : ''}`} disabled={!bg.calibrated || detecting} onClick={() => void detect()}>
         {detecting ? 'Detectando…' : 'Detectar muros, puertas y ventanas'}
       </button>
@@ -203,7 +228,7 @@ export function BackgroundPanel() {
           {busy ? 'Importando…' : 'Reemplazar plano'}
         </button>
         <button type="button" className="btn btn-danger-quiet" onClick={() => setConfirmRemove(true)}>
-          Quitar
+          Eliminar
         </button>
       </div>
       {error && <p className="error small">{error}</p>}
@@ -212,9 +237,9 @@ export function BackgroundPanel() {
         {dxfDialog}
       {confirmRemove && (
         <Confirm
-          title="Quitar el plano de fondo"
+          title="Eliminar el plano de fondo"
           text="Se borra la imagen del proyecto. Los muros, puertas y ventanas dibujados se quedan."
-          confirm="Quitar"
+          confirm="Eliminar"
           danger
           onCancel={() => setConfirmRemove(false)}
           onConfirm={() => {

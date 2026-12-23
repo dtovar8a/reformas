@@ -3,9 +3,10 @@
 import { useMemo, useRef, useState } from 'react';
 import { dateTime } from '../model/format';
 import type { Id, VersionInfo } from '../model/types';
-import { isDirty, useEditor, versionPlan } from '../state/editor';
+import { isDirty, refVersion, useEditor, versionPlan } from '../state/editor';
 import { planJson } from '../storage/repository';
 import { Confirm, Dialog } from '../ui/Dialog';
+import { Help } from '../ui/Help';
 
 export function useDirty(): boolean {
   const plan = useEditor((s) => s.doc.plan);
@@ -21,6 +22,8 @@ export function useDirty(): boolean {
 export function VersionsPanel({ onSave }: { onSave: () => void }) {
   const versions = useEditor((s) => s.versions);
   const baseVersion = useEditor((s) => s.baseVersion);
+  const ref = useEditor(refVersion);
+  const setRefVersion = useEditor((s) => s.setRefVersion);
   const dirty = useDirty();
   const [confirm, setConfirm] = useState<Id | null>(null);
   const [editing, setEditing] = useState<{ id: Id; replace: boolean } | null>(null);
@@ -56,7 +59,7 @@ export function VersionsPanel({ onSave }: { onSave: () => void }) {
           {base ? `Parte de la versión ${base.number} · ${base.name}` : 'Todavía no hay ninguna versión guardada.'}
         </span>
         <span className="small">{dirty ? 'Tiene cambios que no están en ninguna versión.' : base ? 'Sin cambios desde esa versión.' : 'Sin cambios.'}</span>
-        <span className="muted small">El borrador se guarda solo mientras trabajas. Una versión es una copia fija que puedes volver a abrir.</span>
+        <Help summary="Se guarda solo mientras trabajas.">Una versión es una copia fija que puedes volver a abrir, comparar con otras o usar de referencia para las obras.</Help>
       </div>
       <div className="btn-row">
         <button type="button" className="btn btn-primary" onClick={onSave}>
@@ -69,6 +72,23 @@ export function VersionsPanel({ onSave }: { onSave: () => void }) {
         )}
       </div>
       {error && <p className="error small">{error}</p>}
+      {ref && (
+        <div className="version-ref">
+          <label className="field-inline">
+            <span>Comparar con</span>
+            <select aria-label="Comparar con" value={ref.id} disabled={versions.length < 2} onChange={(e) => void setRefVersion(e.target.value)}>
+              {versions.map((v) => (
+                <option key={v.id} value={v.id}>
+                  v{v.number} · {v.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Help summary="La versión de referencia, normalmente el estado actual de la vivienda.">
+            Con ella se miden las obras (derribos y muros nuevos), el presupuesto, la hoja impresa, la comparación de versiones y los avisos de estructura.
+          </Help>
+        </div>
+      )}
       <ol className="version-list" reversed>
         {[...versions].reverse().map((v) => {
           const parent = v.parent ? byId.get(v.parent) : null;
@@ -77,6 +97,11 @@ export function VersionsPanel({ onSave }: { onSave: () => void }) {
               <div className="version-head">
                 <span className="version-num">v{v.number}</span>
                 <span className="version-name">{v.name}</span>
+                {v.id === ref?.id && versions.length > 1 && (
+                  <span className="tag" title="Con ella se comparan las obras, el presupuesto y los avisos">
+                    Referencia
+                  </span>
+                )}
               </div>
               <div className="muted small">
                 {dateTime(v.date)}
@@ -142,11 +167,12 @@ function DeleteText({ v }: { v: VersionInfo }) {
   const versions = useEditor((s) => s.versions);
   const baseVersion = useEditor((s) => s.baseVersion);
   const obrasRef = useEditor((s) => s.obrasRef);
+  const ref = useEditor(refVersion);
   const rest = versions.filter((x) => x.id !== v.id);
   const notes: string[] = [];
   if (v.id === baseVersion) notes.push('El borrador no cambia, pero dejará de partir de una versión: todo lo que tiene contará como cambios sin guardar.');
-  if (versions[0]?.id === v.id && rest.length) notes.push(`Es la primera: el estado de partida pasará a ser la versión ${rest[0].number}.`);
-  if (obrasRef === v.id && !(versions[0]?.id === v.id && rest.length)) notes.push(rest.length ? `Las obras se verán respecto a la versión ${rest[0].number}.` : 'Las obras dejarán de verse.');
+  if (ref?.id === v.id && rest.length) notes.push(`Es la versión de referencia: pasará a serlo la versión ${rest[0].number}, y las obras y el presupuesto se medirán respecto a ella.`);
+  if (obrasRef === v.id && !rest.length) notes.push('Las obras dejarán de verse.');
   return (
     <>
       Se borra del proyecto la versión {v.number} · «{v.name}». No se puede deshacer.

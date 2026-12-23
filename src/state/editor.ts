@@ -110,7 +110,7 @@ export interface EditorState {
   structureDrafts: Record<StructureKind, StructureDraft>;
   showFurniture: boolean;
   /** Ventana grande abierta desde la barra de herramientas o un atajo. */
-  dialog: 'budget' | 'export' | null;
+  dialog: 'budget' | 'export' | 'shortcuts' | null;
   /** Comprobaciones orientativas: marcas en el plano y lista de avisos. */
   showChecks: boolean;
   checkRules: CheckRules;
@@ -176,6 +176,8 @@ export interface EditorActions {
   setShowRooms(on: boolean): void;
   /** Muestra las obras respecto a una versión, o las oculta con null. */
   setObras(ref: Id | null): Promise<void>;
+  /** Cambia la versión de referencia (y, si se están viendo las obras, las muestra respecto a ella). */
+  setRefVersion(id: Id): Promise<void>;
   setMode(mode: ViewMode): void;
   setV3d(patch: Partial<View3DOptions>): void;
   request3d(kind: View3DRequest['kind']): void;
@@ -272,6 +274,13 @@ const versionPlans = new Map<Id, Plan>();
 
 /** Plano de una versión ya leída (al abrir el proyecto se leen todas). */
 export const versionPlan = (id: Id): Plan | undefined => versionPlans.get(id);
+let requestSeq = 0;
+
+/** Versión de referencia del proyecto: la elegida o, si no hay o ya no existe, la primera. */
+export function refVersion(s: Pick<EditorState, 'meta' | 'versions'>): VersionInfo | null {
+  const id = s.meta?.refVersion;
+  return (id && s.versions.find((v) => v.id === id)) || s.versions[0] || null;
+}
 let fitPending = false;
 /** Cuenta las aperturas y cierres de proyecto, para descartar una carga que llega tarde. */
 let loadSeq = 0;
@@ -877,8 +886,13 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
       ...(now.baseVersion === id ? { baseVersion: null, baseJson: planJson(emptyPlan()) } : {}),
       ...(now.v3d.source === id ? { v3d: { ...now.v3d, source: 'draft' } } : {}),
     });
-    // Las obras se miraban respecto a ella: respecto a la primera que quede, o se dejan de ver.
-    if (now.obrasRef === id) await get().setObras(versions[0]?.id ?? null);
+    // Si era la de referencia, pasa a serlo la primera que quede; las obras se ven respecto a ella o se dejan de ver.
+    const m = get().meta;
+    if (m?.refVersion === id) {
+      const { refVersion: _gone, ...rest } = m;
+      set({ meta: rest });
+    }
+    if (now.obrasRef === id) await get().setObras(refVersion(get())?.id ?? null);
   },
 
   updateMeta(patch) {
@@ -895,7 +909,8 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
   },
 
   request3d(kind) {
-    set({ v3dRequest: { kind, seq: (get().v3dRequest?.seq ?? 0) + 1 } });
+    // Un número que no se repite ni al cambiar de proyecto: la vista 3D atiende cada petición una vez.
+    set({ v3dRequest: { kind, seq: ++requestSeq } });
   },
 
   setShowDims(on) {
@@ -904,6 +919,13 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
 
   setShowRooms(on) {
     set({ showRooms: on });
+  },
+
+  async setRefVersion(id) {
+    const s = get();
+    if (!s.meta || !s.versions.some((v) => v.id === id)) return;
+    set({ meta: { ...s.meta, refVersion: id } });
+    if (s.obrasRef && s.obrasRef !== id) await get().setObras(id);
   },
 
   async setObras(ref) {

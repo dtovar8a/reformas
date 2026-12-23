@@ -77,7 +77,28 @@ try {
   await page.getByRole('button', { name: 'Crear y abrir' }).click();
   await page.getByRole('heading', { name: 'Reforma Mayor, 1 2ºB' }).waitFor();
   check(true, 'crea el proyecto y abre el editor');
+  // Proyecto vacío: las dos formas de empezar, el punto en Fondo, y Obras dice por qué no sale.
+  const start = page.getByRole('region', { name: 'Empezar el plano' });
+  await start.waitFor();
+  check(
+    (await start.getByRole('button', { name: /Importar plano/ }).isVisible()) && (await start.getByRole('button', { name: /Dibujar muros/ }).isVisible()) && (await page.getByRole('tab', { name: 'Fondo' }).locator('.badge-dot').count()) === 1,
+    'el proyecto vacío ofrece «Importar plano» y «Dibujar muros», con el punto en Fondo',
+  );
+  await page.getByRole('checkbox', { name: 'Obras' }).click();
+  await page.locator('.canvas-notice').getByText(/Guarda una versión para ver las obras/).waitFor();
+  check(!(await state(() => !!window.__reformas.useEditor.getState().obrasRef)), 'sin versiones, Obras dice que hay que guardar una');
+  await page.keyboard.press('3');
+  await page.locator('.v3d').waitFor();
+  await page.keyboard.press('o');
+  await page.locator('.v3d .canvas-notice').getByText(/Guarda una versión para ver las obras/).waitFor();
+  check(true, 'también en 3D (tecla O)');
+  await page.keyboard.press('2');
+  await page.locator('.canvas').waitFor();
+  await page.getByRole('checkbox', { name: 'Obras' }).click();
   await shot('editor-vacio');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), start.getByRole('button', { name: /Importar plano/ }).click()]);
+  check(!!chooser && (await page.getByRole('tab', { name: 'Fondo' }).getAttribute('aria-selected')) === 'true', '«Importar plano» abre el panel Fondo y el selector de fichero');
+  await page.locator('.canvas-notice').getByRole('button', { name: 'Cerrar' }).click().catch(() => {});
 
   // Plano de fondo
   const plan = planArg && existsSync(planArg) ? planArg : null;
@@ -108,7 +129,11 @@ try {
         t2: await imgToWorld(790, 1048),
       }
     : { a: { x: 0, y: 0 }, b: { x: 1070, y: 0 }, c: { x: 1070, y: 560 }, d: { x: 0, y: 560 }, t1: { x: 730, y: 0 }, t2: { x: 730, y: 560 } };
-  await page.keyboard.press('t');
+  if (plan) await page.keyboard.press('t');
+  else {
+    await start.getByRole('button', { name: /Dibujar muros/ }).click();
+    check((await state(() => window.__reformas.useEditor.getState().tool)) === 'wall' && (await start.count()) === 0, '«Dibujar muros» pasa a la herramienta Muro y la tarjeta se va');
+  }
   await page.getByRole('button', { name: 'Exterior' }).click();
   for (const k of ['a', 'b', 'c', 'd', 'a']) await clickWorld(P[k]);
   let c = await counts();
@@ -144,6 +169,20 @@ try {
   c = await counts();
   check(c.openings === 2, 'pone una puerta y una ventana');
   await page.keyboard.press('v');
+  // La barra de opciones de cada herramienta cabe en una línea: si creciera, el plano se movería.
+  {
+    const barH = () => page.locator('.options-bar').evaluate((e) => Math.round(e.getBoundingClientRect().height));
+    const base = await barH();
+    const tall = [];
+    for (const k of ['t', 'p', 'n', 'm', 'i', 's', 'r', 'h']) {
+      await page.keyboard.press(k);
+      const h = await barH();
+      if (h > base + 2) tall.push(`${k}: ${h} px`);
+    }
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('v');
+    check(tall.length === 0, `la barra de opciones de cada herramienta cabe en una línea (${base} px${tall.length ? `; más alta: ${tall.join(', ')}` : ''})`);
+  }
   await shot('puerta-y-ventana');
 
   // Mover el tabique arrastrándolo: la puerta va con él.
@@ -234,8 +273,22 @@ try {
   await page.getByRole('button', { name: 'Guardar', exact: true }).click();
   await page.waitForFunction(() => window.__reformas.useEditor.getState().versions.length === 1);
   check(true, 'guarda la versión 1');
+  check((await page.getByRole('tab', { name: 'Fondo' }).locator('.badge-dot').count()) === 0, 'con el plano dibujado, Fondo ya no lleva el punto');
   await page.getByRole('tab', { name: /Versiones/ }).click();
+  const refSel = page.locator('.version-ref').getByLabel('Comparar con');
+  check((await refSel.inputValue()) === (await state(() => window.__reformas.useEditor.getState().versions[0].id)), 'Versiones muestra la versión de referencia («Comparar con: v1»)');
+  await page.locator('.version-ref').getByRole('button', { name: 'Más ayuda' }).click();
+  check(/presupuesto/.test(await page.locator('.version-ref .help-body').innerText()), 'la ayuda de una línea se despliega con «?»');
   await shot('versiones');
+  // Atajos: todos en una ventana, con «?».
+  await page.keyboard.press('?');
+  const keysDlg = page.getByRole('dialog', { name: 'Atajos de teclado' });
+  await keysDlg.waitFor();
+  const keysText = await keysDlg.innerText();
+  check(/Ctrl\+Mayús\+L/.test(keysText) && /W A S D/.test(keysText) && /Cifras \+ Intro/.test(keysText), 'la tecla «?» abre los atajos de teclado, todos en una ventana');
+  check(await keysDlg.evaluate((d) => d.scrollHeight <= d.clientHeight + 1), 'y caben sin desplazar la ventana');
+  await shot('atajos');
+  await keysDlg.getByRole('button', { name: 'Cerrar' }).last().click();
   const before = await counts();
 
   // Recargar: el proyecto y el borrador siguen ahí.
@@ -445,9 +498,11 @@ try {
   check(!beforePick.equals(afterPick), 'y su suelo se marca');
   await shot('3d-estancia-elegida');
   const dl = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Guardar imagen' }).click();
+  await page.getByRole('button', { name: 'Exportar' }).click();
+  await shot('menu-exportar');
+  await page.getByRole('menuitem', { name: 'Imagen 3D (PNG)' }).click();
   const file = await dl;
-  check(/3D\.png$/.test(file.suggestedFilename()), `guarda la vista como imagen (${file.suggestedFilename()})`);
+  check(/3D\.png$/.test(file.suggestedFilename()), `Exportar › Imagen 3D guarda la vista como imagen (${file.suggestedFilename()})`);
   // Al volver del plano a 3D se reutiliza el motor (el mismo lienzo, ya preparado) y sigue pintando.
   await page.evaluate(() => (document.querySelector('.v3d-canvas').dataset.mark = '1'));
   await page.keyboard.press('2');
@@ -472,6 +527,17 @@ try {
   await page.keyboard.press('2');
   await page.locator('.canvas').waitFor();
   check(true, 'vuelve a 2D con la tecla 2');
+  // Desde el plano, Exportar › Imagen 3D abre la vista 3D y guarda la imagen en cuanto se dibuja.
+  {
+    await page.getByRole('button', { name: 'Exportar' }).click();
+    const [img] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), page.getByRole('menuitem', { name: 'Imagen 3D (PNG)' }).click()]);
+    const p = join(out, 'imagen-desde-plano.png');
+    await img.saveAs(p);
+    const size = (await import('node:fs')).statSync(p).size;
+    check((await state(() => window.__reformas.useEditor.getState().mode)) === '3d' && size > 20000, `desde el plano, Exportar › Imagen 3D abre la vista 3D y guarda la imagen (${Math.round(size / 1024)} KB)`);
+    await page.keyboard.press('2');
+    await page.locator('.canvas').waitFor();
+  }
 
   // Tema oscuro, con las obras a la vista, en 2D y en 3D.
   await page.keyboard.press('o');
@@ -915,7 +981,7 @@ try {
     return { x: (pos(w.a).x + pos(w.b).x) / 2, y: maxY - 3 };
   });
   await page.keyboard.press('p');
-  await page.getByRole('group', { name: 'Tipo de puerta' }).getByRole('button', { name: 'Doble', exact: true }).click();
+  await page.getByLabel('Tipo de puerta').selectOption({ label: 'Abatible doble' });
   const opsBefore = await state(() => Object.keys(window.__reformas.useEditor.getState().doc.plan.openings));
   await clickWorld(facade);
   const dbl = await page.evaluate((before) => {
@@ -1076,14 +1142,22 @@ try {
   await dlg.locator('.budget-table').waitFor();
   check((await dlg.getByTestId('budget-total').innerText()) === totalText, 'al volver a abrirlo conserva precios, partidas e IVA');
   await dlg.getByRole('button', { name: 'Cerrar' }).click();
+  await page.waitForTimeout(600);
+  {
+    await page.getByRole('button', { name: 'Exportar' }).click();
+    const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: 'Presupuesto (CSV)' }).click()]);
+    const p = join(out, 'presupuesto-menu.csv');
+    await d.saveAs(p);
+    check((await import('node:fs')).readFileSync(p, 'utf8') === csv, 'Exportar › Presupuesto descarga el mismo CSV sin abrir el presupuesto');
+  }
 
   // ---------------------------------------------------------------------------
   // Fase 6: comprobaciones. Con un mínimo de 100 cm, las puertas abatibles salen estrechas.
   await page.keyboard.press('a');
-  const card = page.getByRole('region', { name: 'Comprobaciones' });
+  const card = page.getByRole('region', { name: 'Avisos' });
   await card.waitFor();
   await card.getByRole('button', { name: 'Ajustes' }).click();
-  const rulesDlg = page.getByRole('dialog', { name: 'Ajustes de las comprobaciones' });
+  const rulesDlg = page.getByRole('dialog', { name: 'Ajustes de los avisos' });
   await rulesDlg.getByLabel('Puerta, hueco mínimo').fill('100');
   await rulesDlg.getByLabel('Puerta, hueco mínimo').press('Enter');
   await rulesDlg.getByRole('button', { name: 'Cerrar' }).click();
@@ -1106,7 +1180,7 @@ try {
   // ---------------------------------------------------------------------------
   // Fase 6: exportar el plano a escala (imprimir o PDF, y PNG).
   await page.keyboard.press('Control+p');
-  const exp = page.getByRole('dialog', { name: 'Exportar el plano' });
+  const exp = page.getByRole('dialog', { name: 'Plano a escala' });
   const prev = exp.getByTestId('sheet-preview');
   await prev.waitFor({ timeout: 15000 });
   const alt = await prev.getAttribute('alt');
@@ -1321,9 +1395,9 @@ try {
     );
     // Va dentro del tabique a propósito: no sale en los avisos.
     await page.keyboard.press('a');
-    const notes = await page.getByRole('region', { name: 'Comprobaciones' }).innerText();
+    const notes = await page.getByRole('region', { name: 'Avisos' }).innerText();
     check(!/Chimenea de doble cara/.test(notes), 'la chimenea de doble cara no sale en los avisos de muebles dentro de un muro');
-    await page.getByRole('region', { name: 'Comprobaciones' }).getByRole('button', { name: 'Cerrar' }).click();
+    await page.getByRole('region', { name: 'Avisos' }).getByRole('button', { name: 'Cerrar' }).click();
     await page.waitForTimeout(150);
     await shot('chimeneas');
     await page.getByRole('button', { name: '3D', exact: true }).click();
@@ -2201,6 +2275,7 @@ try {
     check(await page.locator('.version-list li').filter({ hasText: 'Sin un mueble' }).getByText('Nota cambiada').isVisible(), 'cambia la nota de la versión');
     await shot('versiones-editadas');
 
+
     // Eliminar, con confirmación: primero se cancela.
     await page.getByRole('button', { name: `Eliminar la versión ${mine.number}` }).click();
     await dlg.getByText(`Se borra del proyecto la versión ${mine.number} · «Sin un mueble»`).waitFor();
@@ -2215,6 +2290,51 @@ try {
       return { onDisk: (await st.repo.listVersions(st.dir)).some((v) => v.id === id), base: st.baseVersion, furn: Object.keys(st.doc.plan.furniture).length };
     }, mine.id);
     check(!gone.onDisk && gone.base === null && gone.furn === furnBefore - 1, 'elimina la versión del disco; el borrador no cambia');
+  }
+
+  // La versión de referencia: una para las obras, el presupuesto, la hoja y la comparación.
+  {
+    const vs = () => state(() => window.__reformas.useEditor.getState().versions.map((v) => ({ id: v.id, number: v.number })));
+    await page.getByRole('tab', { name: /Versiones/ }).click();
+    const refSel = page.locator('.version-ref').getByLabel('Comparar con');
+    if ((await vs()).length === 1) check(await refSel.isDisabled(), 'con una sola versión, «Comparar con» no deja elegir otra');
+    while ((await vs()).length < 2) {
+      const n = (await vs()).length;
+      await page.keyboard.press('Control+s');
+      await page.getByRole('dialog').getByLabel('Nombre', { exact: true }).fill(`Referencia ${n + 1}`);
+      await page.getByRole('button', { name: 'Guardar', exact: true }).click();
+      await page.waitForFunction((k) => window.__reformas.useEditor.getState().versions.length === k, n + 1);
+    }
+    const all = await vs();
+    const last = all.at(-1);
+    await refSel.selectOption(last.id);
+    await page.waitForFunction((id) => window.__reformas.useEditor.getState().meta.refVersion === id, last.id);
+    check(await page.locator('.version-list li').first().getByText('Referencia', { exact: true }).isVisible(), 'la versión elegida en «Comparar con» sale marcada como referencia');
+    await shot('version-referencia');
+    await page.keyboard.press('o');
+    await page.waitForFunction((id) => window.__reformas.useEditor.getState().obrasRef === id, last.id);
+    check((await page.locator('.obras-legend').getByLabel('Comparar con').inputValue()) === last.id, 'las obras se ven respecto a ella');
+    await page.keyboard.press('o');
+    await page.waitForFunction(() => window.__reformas.useEditor.getState().saveState === 'saved');
+    const metaRef = await page.evaluate(async () => {
+      const st = window.__reformas.useEditor.getState();
+      return (await st.repo.load(st.dir)).meta.refVersion;
+    });
+    check(metaRef === last.id, 'y se guarda con el proyecto');
+    await page.getByRole('tab', { name: 'Superficies' }).click();
+    await page.getByRole('button', { name: /Comparar versiones/ }).click();
+    check((await page.locator('.compare-table thead th.is-ref').innerText()).includes(`v${last.number}`), 'Comparar versiones mide las diferencias respecto a ella');
+    await page.getByRole('dialog').getByRole('button', { name: 'Cerrar' }).last().click();
+    await page.getByRole('tab', { name: /Versiones/ }).click();
+    await page.getByRole('button', { name: `Eliminar la versión ${last.number}` }).click();
+    const conf = page.getByRole('dialog');
+    check(await conf.getByText(new RegExp(`Es la versión de referencia: pasará a serlo la versión ${all[0].number}`)).isVisible(), 'al eliminarla, avisa de que era la de referencia');
+    await conf.getByRole('button', { name: 'Eliminar', exact: true }).click();
+    await page.waitForFunction((k) => window.__reformas.useEditor.getState().versions.length === k, all.length - 1);
+    check(
+      (await state(() => window.__reformas.useEditor.getState().meta.refVersion)) === undefined && (await refSel.inputValue()) === all[0].id,
+      'y al eliminarla, la referencia vuelve a ser la primera',
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -2388,12 +2508,10 @@ try {
       });
     const name = await state(() => window.__reformas.useEditor.getState().meta.name);
     const original = await canon();
-    // Desde el proyecto abierto: en el diálogo de Exportar, el proyecto entero.
-    await page.keyboard.press('Control+p');
-    const expDlg = page.locator('dialog[open]');
-    const [inside] = await Promise.all([page.waitForEvent('download'), expDlg.getByRole('button', { name: 'Descargar el proyecto (.zip)' }).click()]);
-    check(inside.suggestedFilename() === `${name}.zip`, `desde el proyecto, Exportar descarga también el proyecto entero (${inside.suggestedFilename()})`);
-    await expDlg.getByRole('button', { name: 'Cerrar' }).last().click();
+    // Desde el proyecto abierto: Exportar › Proyecto entero.
+    await page.getByRole('button', { name: 'Exportar' }).click();
+    const [inside] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: 'Proyecto entero (.zip)' }).click()]);
+    check(inside.suggestedFilename() === `${name}.zip`, `desde el proyecto, Exportar › Proyecto entero descarga el .zip (${inside.suggestedFilename()})`);
     await page.getByRole('button', { name: /Proyectos/ }).click();
     await page.getByRole('heading', { name: 'Proyectos' }).waitFor();
     const escape = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, (c) => `\\${c}`);

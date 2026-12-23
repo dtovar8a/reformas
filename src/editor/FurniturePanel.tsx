@@ -2,6 +2,7 @@
 // los muebles guardados por el usuario («mis muebles»).
 
 import { useMemo, useState } from 'react';
+import { Help } from '../ui/Help';
 import { CATALOG, CATEGORIES, catalogItem, type Category } from '../furniture/catalog';
 import { FIGURE_DEFAULTS, isFigureType } from '../model/figures';
 import type { FurnitureTemplate } from '../model/furniture';
@@ -70,8 +71,8 @@ export function FurniturePanel() {
       </div>
       {placing && (
         <p className="muted small">
-          Colocando <strong>{placing.label || catalogItem(placing.type).name}</strong>: haz clic en el plano.{' '}
-          {isFigureType(placing.type) ? 'Sale de pie; en Selección se sienta o se tumba en el mueble de al lado' : 'Se pega a las paredes'}; G lo gira; Esc termina.
+          Colocando <strong>{placing.label || catalogItem(placing.type).name}</strong> ({placing.width} × {placing.depth} cm): haz clic en el plano.
+          {isFigureType(placing.type) && ' Sale de pie; en Selección se sienta o se tumba en el mueble de al lado.'}
         </p>
       )}
       {(filter === 'todos' || filter === 'mios') && myItems.length > 0 && (
@@ -87,7 +88,7 @@ export function FurniturePanel() {
                     {m.width} × {m.depth}
                   </span>
                 </button>
-                <button type="button" className="fu-remove" title="Quitar de mis muebles" aria-label={`Quitar ${m.label || catalogItem(m.type).name} de mis muebles`} onClick={() => void remove(m.id)}>
+                <button type="button" className="fu-remove" title="Eliminar de mis muebles" aria-label={`Eliminar ${m.label || catalogItem(m.type).name} de mis muebles`} onClick={() => void remove(m.id)}>
                   ×
                 </button>
               </li>
@@ -118,12 +119,12 @@ export function FurniturePanel() {
       )}
       {filter !== 'mios' && items.length === 0 && <p className="muted">No hay ningún mueble con ese nombre.</p>}
       {filter === 'habitantes' && (
-        <p className="muted small">
-          Personas y mascotas para ver la casa vivida y a escala. Al seleccionarlas se elige su postura, el pelo y la ropa. Sentadas, se ponen en la plaza del sofá, el
-          sillón o la silla sobre la que se suelten; tumbadas, en la cama o a lo largo del sofá.
-        </p>
+        <Help summary="Personas y mascotas para ver la casa vivida y a escala.">
+          Al seleccionarlas se elige su postura, el pelo y la ropa. Sentadas, se ponen en la plaza del sofá, el sillón o la silla sobre la que se suelten; tumbadas, en la
+          cama o a lo largo del sofá.
+        </Help>
       )}
-      <p className="muted small">Las medidas (ancho × fondo, en cm) se pueden cambiar después en el panel Selección. Para guardar un mueble con tus medidas, usa «Guardar en mis muebles».</p>
+      <Help summary="Las medidas se pueden cambiar después, en Selección.">Ancho × fondo, en cm. Para guardar un mueble con tus medidas, usa «Guardar en mis muebles».</Help>
     </section>
   );
 }

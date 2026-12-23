@@ -10,6 +10,12 @@ import { DOUBLE_EXTERIOR, isSeparator, isWindowKind, OPENING_DEFAULTS, STRUCTURE
 /** Tolerancia geométrica en cm. */
 export const EPS = 0.5;
 
+/** Sin nada dibujado: ni muros, ni muebles, ni estructura, ni instalaciones. */
+export function isBlankPlan(p: Plan): boolean {
+  for (const part of [p.walls, p.furniture, p.structure, p.fixtures]) for (const _ in part) return false;
+  return true;
+}
+
 export function emptyPlan(): Plan {
   return { nodes: {}, walls: {}, openings: {}, rooms: {}, furniture: {}, fixtures: {}, structure: {}, groups: {} };
 }

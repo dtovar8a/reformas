@@ -115,6 +115,8 @@ export default function View3D() {
   const obrasPlan = useEditor((s) => s.obrasPlan);
   const selection = useEditor((s) => s.selection);
   const request = useEditor((s) => s.v3dRequest);
+  // Los avisos que salen aquí (por ejemplo, «Obras» sin versiones), como en el plano.
+  const notice = useEditor((s) => s.notice);
   const versions = useEditor((s) => s.versions);
   const showFurniture = useEditor((s) => s.showFurniture);
 
@@ -548,14 +550,21 @@ export default function View3D() {
     ctx.request();
   }, [selectedKey, model]);
 
-  // Vistas, imagen y visita, a petición de la barra de opciones. Solo las que llegan con la vista
-  // abierta: al volver a ella desde el plano no se repite la última (otra visita, otra imagen).
-  const seenSeq = useRef(request?.seq ?? 0);
+  // Vistas, imagen y visita, a petición de la barra de opciones o de «Exportar ▾». Cada una se
+  // atiende una vez: al volver a la vista no se repite la última (otra visita, otra imagen), pero
+  // la que se pide desde el plano (la imagen) se atiende al abrirse.
   useEffect(() => {
     const ctx = ctxRef.current;
-    if (!ctx || !request || request.seq === seenSeq.current) return;
-    seenSeq.current = request.seq;
-    if (request.kind === 'image') void saveImage(ctx, layerRef.current!.style.display !== 'none');
+    if (!ctx || !request || request.seq === seenSeq) return;
+    seenSeq = request.seq;
+    if (request.kind === 'image') {
+      // En el fotograma siguiente, después del que ya está pedido: al abrir la vista (desde «Exportar ▾»
+      // en el plano), es ese el que orienta la cámara hacia el plano.
+      const withLabels = layerRef.current!.style.display !== 'none';
+      requestAnimationFrame(() => {
+        if (ctxRef.current === ctx) void saveImage(ctx, withLabels);
+      });
+    }
     else if (request.kind === 'tour') startTour();
     else if (request.kind === 'walk') startWalk();
     else {
@@ -861,6 +870,14 @@ export default function View3D() {
       {obrasPlan && !firstPerson && <ObrasLegend diff={diffWallsCached(obrasPlan, plan)} />}
       {tourUi && <TourBar ui={tourUi} ctl={ctl} fillRef={fillRef} canRecord={canRecord} />}
       {walkUi && <WalkBar ui={walkUi} ctl={walkCtl} mapRef={mapRef} rootRef={walkRootRef} />}
+      {notice && (
+        <div className="canvas-notice" role="status">
+          <span>{notice}</span>
+          <button type="button" className="btn-link" onClick={() => useEditor.getState().setNotice(null)}>
+            Cerrar
+          </button>
+        </div>
+      )}
       {tourError && (
         <div className="tour tour-error" role="alert">
           <p>{tourError}</p>
@@ -873,7 +890,11 @@ export default function View3D() {
   );
 }
 
+/** La última petición atendida (de la vista entera, no de cada vez que se abre). */
+let seenSeq = 0;
+
 /** Guarda lo que se ve como PNG, con los nombres de las estancias dibujados encima. */
+
 async function saveImage(ctx: Ctx, withLabels: boolean): Promise<void> {
   ctx.render();
   const src = ctx.renderer.domElement;

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { DOOR_KINDS, isWindowKind } from '../model/types';
 import { useEditor, type DetectSource } from '../state/editor';
 import { NumberField } from '../ui/NumberField';
+import { Help } from '../ui/Help';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -44,10 +45,9 @@ export function DetectPanel() {
         {pillars > 0 && ` · ${plural(pillars, 'pilar', 'pilares')}`}
         {removed > 0 && <span className="muted"> · {plural(removed, 'quitado', 'quitados')}</span>}
       </p>
-      <p className="muted small">
-        Revisa lo encontrado sobre el plano de fondo: haz clic en un muro, una puerta o una ventana para quitarlo (queda en discontinuo) o volver a ponerlo. Después
-        se corrige todo con las herramientas de siempre.
-      </p>
+      <Help summary="Revisa lo encontrado sobre el plano de fondo antes de pasarlo.">
+        Haz clic en un muro, una puerta o una ventana para quitarlo (queda en discontinuo) o volver a ponerlo. Después se corrige todo con las herramientas de siempre.
+      </Help>
       {detecting && <p className="muted small">Detectando…</p>}
 
       {d.hasVector && (
@@ -92,12 +92,11 @@ export function DetectPanel() {
         <input type="checkbox" checked={d.params.openings} onChange={(e) => void run({ params: { openings: e.target.checked } })} />
         Buscar puertas y ventanas en los huecos
       </label>
-      <p className="muted small">
-        Lo más fino que el grosor mínimo (texto, cotas, muebles) no se toma por muro.{' '}
+      <Help summary="Lo más fino que el grosor mínimo (texto, cotas, muebles) no se toma por muro.">
         {d.source === 'imagen'
           ? 'De la imagen solo se sacan muros horizontales y verticales: los inclinados se dibujan a mano.'
           : 'Una línea de mueble o de cota muy pegada a un muro puede salir como muro: quítala con un clic.'}
-      </p>
+      </Help>
 
       {hasWalls && (
         <div className="radio-list" role="radiogroup" aria-label="Qué hacer con lo ya dibujado">
