@@ -174,8 +174,9 @@ export function Sheet({ plan, refPlan, layout, opts, info, css }: { plan: Plan; 
       className="sheet"
       data-scale={layout.scale}
     >
-      {/* En CDATA: el CSS puede llevar < o &, que romperían el XML (React no escapa el contenido de <style>). */}
-      {css && <style>{`<![CDATA[${css.replace(/\]\]>/g, ']] >')}]]>`}</style>}
+      {/* Sin CDATA: al sacar el SVG con innerHTML, el navegador ya escapa < y & del CSS (un CDATA saldría
+          escapado, «&lt;![CDATA[», y se comería la primera regla: la de los colores). */}
+      {css && <style>{css}</style>}
       <rect width={fmt(W)} height={fmt(H)} fill="#fff" />
       <Defs px={px} />
       <rect x={U(MARGIN)} y={U(MARGIN)} width={fmt(W - U(2 * MARGIN))} height={fmt(H - U(2 * MARGIN))} fill="none" stroke="#1a2129" strokeWidth={1} />

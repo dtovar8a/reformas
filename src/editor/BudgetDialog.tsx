@@ -161,7 +161,7 @@ export function BudgetDialog({ onClose }: { onClose: () => void }) {
                     </tr>
                     {c.rows.map((r) =>
                       r.extraId ? (
-                        <tr key={r.key} className="budget-extra">
+                        <tr key={r.key} className="budget-row budget-extra">
                           <th scope="row">
                             <span className="budget-extra-fields">
                               <select aria-label="Capítulo" value={r.chapter} onChange={(e) => setExtra(r.extraId!, { chapter: e.target.value as Chapter })}>
@@ -184,21 +184,21 @@ export function BudgetDialog({ onClose }: { onClose: () => void }) {
                               />
                             </span>
                           </th>
-                          <td>
+                          <td data-label="Medición">
                             <NumInput label={`Medición de ${r.label || 'la partida'}`} value={r.qty} onCommit={(v) => setExtra(r.extraId!, { qty: v })} />
                           </td>
-                          <td>
+                          <td data-label="Ud.">
                             <select aria-label="Unidad" value={r.unit} onChange={(e) => setExtra(r.extraId!, { unit: e.target.value as Unit })}>
                               {UNITS.map((u) => (
                                 <option key={u}>{u}</option>
                               ))}
                             </select>
                           </td>
-                          <td>
+                          <td data-label="Precio">
                             <NumInput label={`Precio de ${r.label || 'la partida'}`} placeholder="0" value={r.price} onCommit={(v) => setExtra(r.extraId!, { price: v })} />
                           </td>
-                          <td className="budget-amount">{eur(r.amount)}</td>
-                          <td>
+                          <td className="budget-amount" data-label="Importe">{eur(r.amount)}</td>
+                          <td className="budget-actions">
                             <button
                               type="button"
                               className="btn-link btn-danger-quiet"
@@ -210,17 +210,17 @@ export function BudgetDialog({ onClose }: { onClose: () => void }) {
                           </td>
                         </tr>
                       ) : (
-                        <tr key={r.key}>
+                        <tr key={r.key} className="budget-row">
                           <th scope="row">{r.label}</th>
-                          <td>
+                          <td data-label="Medición">
                             <NumInput label={`Medición de ${r.label}`} value={r.qty} onCommit={(v) => setQty(r.key, Math.abs(v - (r.measured ?? 0)) < 0.005 ? null : v)} />
                           </td>
-                          <td>{r.unit}</td>
-                          <td>
+                          <td data-label="Ud.">{r.unit}</td>
+                          <td data-label="Precio">
                             <NumInput label={`Precio de ${r.label}`} placeholder="0" value={r.price} onCommit={(v) => setPrice(r.key, v)} />
                           </td>
-                          <td className="budget-amount">{eur(r.amount)}</td>
-                          <td>
+                          <td className="budget-amount" data-label="Importe">{eur(r.amount)}</td>
+                          <td className="budget-actions">
                             {r.qty !== r.measured && (
                               <button type="button" className="btn-link" title={`Medido en el plano: ${num2(r.measured ?? 0)} ${r.unit}`} onClick={() => setQty(r.key, null)}>
                                 Medido

@@ -42,8 +42,9 @@ async function exportZip(): Promise<void> {
 
 const fail = (what: string) => (e: unknown) => useEditor.getState().setNotice(`No se ha podido exportar ${what}: ${e instanceof Error ? e.message : String(e)}`);
 
-export function ExportMenu() {
-  const items: MenuItem[] = [
+/** Lo que se exporta: el menú «Exportar» y el menú ⋮ de las pantallas estrechas. */
+export function exportItems(): MenuItem[] {
+  return [
     { label: 'Plano a escala (PDF o PNG)…', hint: 'Ctrl+P', title: 'Hoja A4 o A3 a escala, para imprimir o guardar en PDF', onSelect: () => useEditor.getState().setDialog('export') },
     { label: 'Imagen 3D (PNG)', title: 'Lo que se ve en la vista 3D. Desde el plano, abre la vista 3D', onSelect: exportImage3d },
     { label: 'Presupuesto (CSV)', title: 'Mediciones y precios, para abrirlo en una hoja de cálculo', onSelect: () => void exportBudgetCsv().catch(fail('el presupuesto')) },
@@ -53,5 +54,8 @@ export function ExportMenu() {
       onSelect: () => void exportZip().catch(fail('el proyecto')),
     },
   ];
-  return <Menu label="Exportar" items={items} title="Plano, imagen 3D, presupuesto o el proyecto entero" className="export-menu" />;
+}
+
+export function ExportMenu() {
+  return <Menu label="Exportar" items={exportItems()} title="Plano, imagen 3D, presupuesto o el proyecto entero" className="export-menu" />;
 }

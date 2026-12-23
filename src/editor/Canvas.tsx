@@ -45,7 +45,7 @@ import { diffWallsCached } from '../model/diff';
 import type { Furniture, Id, OpeningKind, Structure, Vec } from '../model/types';
 import { isSeparator, WALL_HEIGHT } from '../model/types';
 import { useEditor } from '../state/editor';
-import { rotLabel, screenDeltaToWorld, screenToWorld, visibleBounds, worldToScreen, type View } from '../state/viewMath';
+import { MAX_ZOOM, MIN_ZOOM, rotLabel, screenDeltaToWorld, screenToWorld, visibleBounds, worldToScreen, type View } from '../state/viewMath';
 import { IconFit, IconMinus, IconNorth, IconPlus, IconRotateLeft, IconRotateRight } from '../ui/icons';
 import {
   AddedLayer,
@@ -160,7 +160,10 @@ type Interaction =
   | { kind: 'structure'; id: Id; start: Vec; origins: Record<Id, Vec>; startClient: Vec; started: boolean }
   /** Se intenta arrastrar algo bloqueado: no se mueve; al arrastrar, avisa una vez. */
   | { kind: 'locked'; startClient: Vec; warned: boolean; notice: string }
-  | { kind: 'click'; startClient: Vec };
+  /** Con el dedo, en las herramientas de dibujo, arrastrar en vez de tocar desplaza la vista. */
+  | { kind: 'click'; startClient: Vec; touch?: boolean }
+  /** Dos dedos: acercar o alejar pellizcando y desplazar la vista. */
+  | { kind: 'pinch'; ids: [number, number]; d0: number; mid0: Vec; view: View };
 
 interface Chain {
   anchor: Target;
@@ -181,6 +184,8 @@ interface OpeningPreview {
 
 const DRAG_PX = 4;
 const HIT_PX = 7;
+/** Con el dedo se apunta peor: más margen para coger las cosas. */
+const HIT_PX_TOUCH = 14;
 
 const HINTS: Record<string, string> = {
   select: 'Clic para seleccionar · Mayús para añadir · arrastra un muro para moverlo · doble clic en un muro para partirlo · clic derecho para más acciones · Supr borra',
@@ -333,9 +338,13 @@ export function Canvas() {
   const ghostRot = useRef(0);
   const [dragInfo, setDragInfo] = useState<{ text: string; at: Vec } | null>(null);
   /** Menú del clic derecho (o de la pulsación larga): dónde sale y sus opciones. */
-  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[]; touch: boolean } | null>(null);
   /** Pulsación larga con el dedo: abre el mismo menú si no se mueve. */
   const longPress = useRef<{ timer: number; at: Vec; opened: number } | null>(null);
+  /** Dedos sobre el plano (en coordenadas del lienzo), para pellizcar con dos. */
+  const touches = useRef(new Map<number, Vec>());
+  /** Lo último fue con el dedo: más margen al coger las cosas. */
+  const touchHit = useRef(false);
   const [guides, setGuides] = useState<Guide[]>([]);
   const [panning, setPanning] = useState(false);
   const inter = useRef<Interaction>({ kind: 'none' });
@@ -453,7 +462,7 @@ export function Canvas() {
 
   const hitTest = (world: Vec, rooms = true): Hover => {
     const s = useEditor.getState();
-    const tol = HIT_PX / s.view.zoom;
+    const tol = (touchHit.current ? HIT_PX_TOUCH : HIT_PX) / s.view.zoom;
     if (s.showFurniture && s.selection.furniture.length === 1) {
       const f = s.doc.plan.furniture[s.selection.furniture[0]];
       if (f && !f.locked && dist(world, rotateHandle(f, 1 / s.view.zoom).handle) < tol * 1.3) return { kind: 'rotate', id: f.id };
@@ -666,6 +675,17 @@ export function Canvas() {
     const l = local(e);
     const world = toWorld(l);
     const s = useEditor.getState();
+    touchHit.current = e.pointerType === 'touch';
+    if (e.pointerType === 'touch') {
+      // El primer dedo empieza de cero (por si se perdió el final de un toque anterior).
+      if (e.isPrimary) touches.current.clear();
+      touches.current.set(e.pointerId, l);
+      if (touches.current.size === 2) {
+        startPinch();
+        return;
+      }
+      if (touches.current.size > 2) return;
+    }
     if (e.button === 1 || (e.button === 0 && (spaceDown.current || s.tool === 'pan'))) {
       inter.current = { kind: 'pan', startClient: l, view: s.view };
       setPanning(true);
@@ -678,10 +698,10 @@ export function Canvas() {
     if (e.pointerType === 'touch' && e.isPrimary && s.tool === 'select') {
       const timer = window.setTimeout(() => {
         // Lo que empezó con el dedo (arrastrar, el recuadro) se deja sin hacer: sale el menú.
-        if ('started' in inter.current && inter.current.started) return;
+        if (inter.current.kind === 'pan' || ('started' in inter.current && inter.current.started)) return;
         inter.current = { kind: 'none' };
         longPress.current = { timer: 0, at: l, opened: Date.now() };
-        openMenu(l);
+        openMenu(l, true);
       }, 550);
       longPress.current = { timer, at: l, opened: 0 };
     }
@@ -809,13 +829,20 @@ export function Canvas() {
         return;
       }
       default:
-        inter.current = { kind: 'click', startClient: l };
+        inter.current = { kind: 'click', startClient: l, touch: e.pointerType === 'touch' };
     }
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
     const l = local(e);
     lastLocal.current = l;
+    if (e.pointerType === 'touch') {
+      if (touches.current.has(e.pointerId)) touches.current.set(e.pointerId, l);
+    } else touchHit.current = false;
+    if (inter.current.kind === 'pinch') {
+      pinchMove(inter.current);
+      return;
+    }
     if (longPress.current?.timer && dist(l, longPress.current.at) > 8) cancelLongPress();
     const world = toWorld(l);
     coords.set(world);
@@ -1041,6 +1068,14 @@ export function Canvas() {
         setMarquee({ a: it.startClient, b: l });
         return;
       }
+      case 'click': {
+        if (it.touch && moved(it.startClient)) {
+          inter.current = { kind: 'pan', startClient: it.startClient, view: s.view };
+          setPanning(true);
+          return;
+        }
+        break;
+      }
     }
 
     // Sin arrastre: vista previa de la herramienta.
@@ -1096,6 +1131,14 @@ export function Canvas() {
 
   const onPointerUp = (e: React.PointerEvent) => {
     cancelLongPress();
+    if (e.pointerType === 'touch') {
+      touches.current.delete(e.pointerId);
+      if (inter.current.kind === 'pinch') {
+        // Al levantar un dedo se acaba el pellizco; el que queda no empieza nada hasta volver a tocar.
+        if (touches.current.size < 2) inter.current = { kind: 'none' };
+        return;
+      }
+    }
     const l = local(e);
     const world = toWorld(l);
     const s = useEditor.getState();
@@ -1228,7 +1271,7 @@ export function Canvas() {
    * ofrece lo que se le puede hacer. Las acciones que no se pueden no salen (la barra de
    * Propiedades sí las enseña, con el porqué).
    */
-  const openMenu = (l: Vec) => {
+  const openMenu = (l: Vec, touch = false) => {
     const s = useEditor.getState();
     if (s.tool !== 'select') return;
     const world = toWorld(l);
@@ -1290,7 +1333,39 @@ export function Canvas() {
       items.push({ label, hint, title: info.title, separated: first && items.length > 0, onSelect: () => runAction(key) });
       first = false;
     }
-    setMenu(items.length ? { x: l.x, y: l.y, items } : null);
+    // Con el dedo, un poco apartado para que el dedo no lo tape.
+    setMenu(items.length ? { x: l.x + (touch ? 12 : 0), y: l.y + (touch ? 12 : 0), items, touch } : null);
+  };
+
+  /** Deja sin hacer lo que estaba empezado (arrastre, recuadro…): el plano vuelve a como estaba. */
+  const abortInteraction = () => {
+    const s = useEditor.getState();
+    if (s.gestureBase) s.cancelGesture();
+    if (inter.current.kind === 'pan') setPanning(false);
+    inter.current = { kind: 'none' };
+    setMarquee(null);
+    setDragInfo(null);
+    setGuides([]);
+  };
+
+  /** Con dos dedos: lo que hacía el primero se deja y se pasa a pellizcar. */
+  const startPinch = () => {
+    cancelLongPress();
+    abortInteraction();
+    const [[ia, a], [ib, b]] = [...touches.current.entries()];
+    inter.current = { kind: 'pinch', ids: [ia, ib], d0: Math.max(1, dist(a, b)), mid0: mul(add(a, b), 0.5), view: useEditor.getState().view };
+  };
+
+  /** Pellizcar: la distancia entre los dedos da el zoom y el punto entre ellos sigue a los dedos. */
+  const pinchMove = (it: Extract<Interaction, { kind: 'pinch' }>) => {
+    const a = touches.current.get(it.ids[0]);
+    const b = touches.current.get(it.ids[1]);
+    if (!a || !b) return;
+    const s = useEditor.getState();
+    const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, (it.view.zoom * dist(a, b)) / it.d0));
+    const held = screenToWorld(it.mid0, it.view, s.viewport);
+    const off = screenToWorld(mul(add(a, b), 0.5), { x: 0, y: 0, zoom, rot: it.view.rot }, s.viewport);
+    s.setView({ ...it.view, zoom, x: held.x - off.x, y: held.y - off.y });
   };
 
   const cancelLongPress = () => {
@@ -1638,7 +1713,7 @@ export function Canvas() {
         </div>
       )}
       <EmptyStart />
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} label="Acciones" onClose={() => setMenu(null)} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} label="Acciones" touch={menu.touch} onClose={() => setMenu(null)} />}
       {obras && <ObrasLegend diff={obras} />}
       {showChecks && <ChecksCard issues={issues} below={!!obras} />}
       {roomsResult && !notice && <AreaBadge rooms={roomsResult.rooms} built={roomsResult.built} />}

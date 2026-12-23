@@ -36,8 +36,28 @@ function useDismiss(root: RefObject<HTMLElement | null>, open: boolean, close: (
 }
 
 /** La lista de un menú: enfoca la primera opción y se recorre con las flechas, Inicio y Fin. */
-function MenuList({ id, items, label, onPick, onTab, className, style }: { id?: string; items: MenuItem[]; label?: string; onPick: () => void; onTab: () => void; className: string; style?: React.CSSProperties }) {
+function MenuList({
+  id,
+  items,
+  label,
+  onPick,
+  onTab,
+  className,
+  style,
+  needsPress = false,
+}: {
+  id?: string;
+  items: MenuItem[];
+  label?: string;
+  onPick: () => void;
+  onTab: () => void;
+  className: string;
+  style?: React.CSSProperties;
+  /** Abierto con el dedo: el clic que sigue a levantarlo no cuenta; hay que volver a tocar (o usar el teclado). */
+  needsPress?: boolean;
+}) {
   const ref = useRef<HTMLDivElement>(null);
+  const armed = useRef(!needsPress);
   const entries = () => [...(ref.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
   useEffect(() => {
     entries()[0]?.focus();
@@ -56,7 +76,7 @@ function MenuList({ id, items, label, onPick, onTab, className, style }: { id?: 
     list[to]?.focus();
   };
   return (
-    <div ref={ref} role="menu" id={id} aria-label={label} className={className} style={style} onKeyDown={onKey}>
+    <div ref={ref} role="menu" id={id} aria-label={label} className={className} style={style} onKeyDown={onKey} onPointerDown={() => (armed.current = true)}>
       {items.map((it, i) => (
         <button
           key={i}
@@ -65,7 +85,9 @@ function MenuList({ id, items, label, onPick, onTab, className, style }: { id?: 
           className={it.separated ? 'menu-sep' : undefined}
           disabled={it.disabled}
           title={it.title}
-          onClick={() => {
+          onClick={(e) => {
+            // detail 0: con el teclado.
+            if (!armed.current && e.detail !== 0) return;
             onPick();
             it.onSelect();
           }}
@@ -78,7 +100,11 @@ function MenuList({ id, items, label, onPick, onTab, className, style }: { id?: 
   );
 }
 
-export function Menu({ label, items, title, className }: { label: ReactNode; items: MenuItem[]; title?: string; className?: string }) {
+/**
+ * Botón con su menú desplegable. Con ariaLabel, el botón es solo un icono (label), sin flecha: el menú
+ * ⋮ de las pantallas estrechas.
+ */
+export function Menu({ label, items, title, className, ariaLabel }: { label: ReactNode; items: MenuItem[]; title?: string; className?: string; ariaLabel?: string }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -90,11 +116,22 @@ export function Menu({ label, items, title, className }: { label: ReactNode; ite
   useDismiss(root, open, close);
   return (
     <div className={`menu${className ? ` ${className}` : ''}`} ref={root}>
-      <button type="button" className="btn menu-button" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} title={title} onClick={() => setOpen(!open)}>
+      <button
+        type="button"
+        className={`${ariaLabel ? 'icon-btn' : 'btn'} menu-button`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        aria-label={ariaLabel}
+        title={title}
+        onClick={() => setOpen(!open)}
+      >
         {label}
-        <span className="menu-caret" aria-hidden="true">
-          ▾
-        </span>
+        {!ariaLabel && (
+          <span className="menu-caret" aria-hidden="true">
+            ▾
+          </span>
+        )}
       </button>
       {open && <MenuList id={id} items={items} className="menu-list" onPick={() => setOpen(false)} onTab={() => setOpen(false)} />}
     </div>
@@ -105,7 +142,7 @@ export function Menu({ label, items, title, className }: { label: ReactNode; ite
  * Menú en un punto (x, y), relativo a su contenedor (que va con position: relative); si no cabe, se
  * mete dentro. Al cerrarse, el foco vuelve a donde estaba.
  */
-export function ContextMenu({ x, y, items, label, onClose }: { x: number; y: number; items: MenuItem[]; label: string; onClose: () => void }) {
+export function ContextMenu({ x, y, items, label, onClose, touch = false }: { x: number; y: number; items: MenuItem[]; label: string; onClose: () => void; touch?: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState({ x, y });
   const before = useRef<Element | null>(document.activeElement);
@@ -137,7 +174,7 @@ export function ContextMenu({ x, y, items, label, onClose }: { x: number; y: num
         e.stopPropagation();
       }}
     >
-      <MenuList items={items} label={label} className="menu-list menu-list-context" onPick={onClose} onTab={close} />
+      <MenuList items={items} label={label} className="menu-list menu-list-context" onPick={onClose} onTab={close} needsPress={touch} />
     </div>
   );
 }

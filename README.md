@@ -102,6 +102,14 @@ Están todos en la ventana **Atajos de teclado**, que se abre con la tecla «?»
 | Ctrl + ← → · Ctrl + ↑ ↓ | En el paseo: ir de lado · mirar arriba o abajo, sin moverse |
 | ? | Atajos de teclado |
 
+### En tableta y móvil
+
+La misma aplicación se adapta al tamaño de la pantalla:
+
+- **Tableta en vertical** (o ventana estrecha): el panel va abajo, como una hoja con un tirador. Un toque en el tirador lo agranda o lo recoge (se quedan solo las pestañas), también se puede arrastrar, y una pestaña lo vuelve a abrir. Lo que no cabe en la cabecera (**Guardar versión**, **Exportar**, **Atajos** y **Tema**) está en el menú **⋮**, que lleva un punto si hay cambios sin guardar en una versión.
+- **Móvil**: además, las herramientas van en una fila bajo la cabecera, las barras se desplazan de lado y los diálogos grandes ocupan toda la pantalla; el plano a escala pone las opciones encima de la vista previa y el presupuesto se ve partida a partida.
+- **Con el dedo**: pellizcar acerca o aleja y dos dedos mueven la vista; un toque selecciona (con más margen que el ratón), arrastrar lo seleccionado lo mueve y, en vacío, hace el recuadro de selección. Con las herramientas de dibujo, arrastrar un dedo mueve la vista. Una pulsación larga abre el menú contextual (al levantar el dedo no se elige nada: se toca la opción). Las pistas de abajo y las coordenadas, que dependen del ratón, no salen; en **Atajos** sale también lo que se hace con el dedo.
+
 ### Exportar e importar proyectos
 
 En la lista de proyectos, **Exportar** (en cada proyecto) descarga un `.zip` con el proyecto entero: datos, borrador, versiones, plano de fondo y presupuesto, y además tus muebles propios y tus precios. **Exportar todos** los mete todos en un solo `.zip`. **Importar…** lee uno o varios `.zip` exportados desde Reformas. Con un proyecto abierto, **Exportar ▾ › Proyecto entero (.zip)**.
@@ -127,7 +135,7 @@ Reforma Mayor, 1 2ºB/
     v001.json          cada versión guardada, con su nombre, nota, fecha y el plano completo
 ```
 
-Las medidas están en centímetros. Los JSON se pueden leer y copiar a mano. Las estancias no se guardan como polígonos: se calculan a partir de los muros, y en el plano solo se guarda una etiqueta por estancia (posición, nombre y uso). Cada mueble se guarda con su tipo del catálogo, posición del centro, giro, medidas, altura desde el suelo y las opciones que se hayan cambiado (`options`: la mampara del plato de ducha y sus perfiles); su dibujo en 2D y sus piezas en 3D salen del catálogo. Los acabados (y el falso techo) van en la etiqueta de cada estancia y los generales, en `general` del plano (suelo, color del suelo, color del techo y `door`); cada puerta guarda su `look` (`style`, `color`, `handle`, `handleFinish`, solo lo que cambia) y su `position` si no está abierta; las instalaciones, con su tipo, posición, giro y altura, y la estructura, con su tipo, centro, giro y medidas (en las vigas, también el canto; en las bajantes, el uso y el lado de la caja si están forradas; y `locked` si está bloqueada; los muros y las ventanas también guardan `locked`). Los valores de los avisos se guardan en el navegador.
+Las medidas están en centímetros. Los JSON se pueden leer y copiar a mano. Las estancias no se guardan como polígonos: se calculan a partir de los muros, y en el plano solo se guarda una etiqueta por estancia (posición, nombre y uso). Cada mueble se guarda con su tipo del catálogo, posición del centro, giro, medidas, altura desde el suelo y las opciones que se hayan cambiado (`options`: la mampara del plato de ducha y sus perfiles); su dibujo en 2D y sus piezas en 3D salen del catálogo. Los acabados (y el falso techo) van en la etiqueta de cada estancia y los generales, en `general` del plano (suelo, color del suelo, color del techo y `door`); cada puerta guarda su `look` (`style`, `color`, `handle`, `handleFinish`, solo lo que cambia) y su `position` si no está abierta; las instalaciones, con su tipo, posición, giro y altura, y la estructura, con su tipo, centro, giro y medidas (en las vigas, también el canto; en las bajantes, el uso y el lado de la caja si están forradas; y `locked` si está bloqueada; los muros, las puertas y ventanas, los muebles y las instalaciones también guardan `locked`). Los valores de los avisos se guardan en el navegador.
 
 ## Aplicación instalable y sin conexión
 

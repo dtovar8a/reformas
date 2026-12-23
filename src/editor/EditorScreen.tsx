@@ -1,21 +1,22 @@
 // Pantalla del editor de un proyecto.
 
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import './testHooks';
 import type { OpeningKind, WallKind, StructureKind, DownpipeUse } from '../model/types';
 import { DOWNPIPE_USES, STRUCTURES, type StructureDraft } from '../model/structure';
 import { DOOR_KINDS, OPENING_DEFAULTS, WALL_DEFAULTS, WINDOW_KINDS } from '../model/types';
 import { refVersion, useEditor, type Panel, type Tool, type ViewMode } from '../state/editor';
 import type { Repository } from '../storage/repository';
-import { IconBack, IconColumn, IconDoor, IconHand, IconMeasure, IconPlug, IconRedo, IconSelect, IconSofa, IconUndo, IconWall, IconWindow } from '../ui/icons';
+import { IconBack, IconColumn, IconDoor, IconHand, IconMeasure, IconMore, IconPlug, IconRedo, IconSelect, IconSofa, IconUndo, IconWall, IconWindow } from '../ui/icons';
 import { FIXTURES } from '../model/fixtures';
 import { BudgetDialog } from './BudgetDialog';
-import { ExportMenu } from './ExportMenu';
+import { exportItems, ExportMenu } from './ExportMenu';
+import { Menu } from '../ui/Menu';
 import { ShortcutsDialog } from './ShortcutsDialog';
 
 const ExportDialog = lazy(() => import('./ExportDialog'));
 import { NumberField } from '../ui/NumberField';
-import { ThemeToggle } from '../ui/theme';
+import { nextTheme, ThemeToggle, useThemeLabel } from '../ui/theme';
 import { BackgroundPanel } from './BackgroundPanel';
 import { CalibrateDialog } from './CalibrateDialog';
 import { CatalogPanel } from './CatalogPanel';
@@ -173,8 +174,8 @@ function Header({ onBack, onSave }: { onBack: () => void; onSave: () => void }) 
   const status = saveState === 'error' ? `Error al guardar: ${saveError}` : saveState === 'saved' ? 'Borrador guardado' : 'Guardando…';
   return (
     <header className="editor-head">
-      <button type="button" className="btn btn-ghost" onClick={onBack}>
-        <IconBack /> Proyectos
+      <button type="button" className="btn btn-ghost head-back" onClick={onBack} aria-label="Proyectos" title="Volver a los proyectos">
+        <IconBack /> <span className="head-back-label">Proyectos</span>
       </button>
       <div className="editor-title">
         <span className="eyebrow">Proyecto</span>
@@ -193,16 +194,32 @@ function Header({ onBack, onSave }: { onBack: () => void; onSave: () => void }) 
           {status}
         </span>
         <ExportMenu />
-        <button type="button" className={`btn ${dirty ? 'btn-primary' : ''}`} onClick={onSave} title="Ctrl+S">
+        <button type="button" className={`btn head-save ${dirty ? 'btn-primary' : ''}`} onClick={onSave} title="Ctrl+S">
           Guardar versión
         </button>
         <button type="button" className="icon-btn shortcuts-btn" title="Atajos de teclado (?)" aria-label="Atajos de teclado" onClick={() => useEditor.getState().setDialog('shortcuts')}>
           ?
         </button>
-        <ThemeToggle />
+        <ThemeToggle className="head-theme" />
+        <HeadMenu onSave={onSave} dirty={dirty} />
       </div>
     </header>
   );
+}
+
+/**
+ * Menú ⋮ de las pantallas estrechas (tableta en vertical y móvil): lo que no cabe en la cabecera.
+ * Guardar versión, exportar, atajos y tema. En pantallas anchas no se ve.
+ */
+function HeadMenu({ onSave, dirty }: { onSave: () => void; dirty: boolean }) {
+  const theme = useThemeLabel();
+  const items = [
+    { label: dirty ? 'Guardar versión (hay cambios)' : 'Guardar versión', hint: 'Ctrl+S', onSelect: onSave },
+    ...exportItems().map((it, i) => ({ ...it, label: <>Exportar: {it.label}</>, separated: i === 0 })),
+    { label: 'Atajos de teclado', hint: '?', separated: true, onSelect: () => useEditor.getState().setDialog('shortcuts') },
+    { label: `${theme} (cambiar)`, onSelect: nextTheme },
+  ];
+  return <Menu label={<IconMore />} ariaLabel="Más opciones" title="Guardar versión, exportar, atajos y tema" items={items} className={`head-more${dirty ? ' is-dirty' : ''}`} />;
 }
 
 /** Diálogos de la pantalla: presupuesto, plano a escala y atajos. */
@@ -511,16 +528,92 @@ const PANELS: { id: Panel; label: string }[] = [
   { id: 'background', label: 'Plano de fondo' },
 ];
 
+/**
+ * Altura del panel cuando va abajo, como una hoja (tableta en vertical y móvil): solo las pestañas,
+ * media pantalla o casi entera. Se recuerda en el navegador.
+ */
+type Sheet = 'peek' | 'half' | 'full';
+const SHEET_KEY = 'reformas.panel';
+const SHEET_NEXT: Record<Sheet, Sheet> = { peek: 'half', half: 'full', full: 'peek' };
+const SHEET_LABEL: Record<Sheet, string> = { peek: 'Abrir el panel', half: 'Agrandar el panel', full: 'Recoger el panel' };
+const storedSheet = (): Sheet => {
+  const v = localStorage.getItem(SHEET_KEY);
+  return v === 'peek' || v === 'full' ? v : 'half';
+};
+
+/** El tirador de la hoja: un toque cambia de altura; arrastrarlo la cambia a mano y se queda en la más cercana. */
+function useSheet() {
+  const [sheet, setSheetState] = useState<Sheet>(storedSheet);
+  const [dragH, setDragH] = useState<number | null>(null);
+  const ref = useRef<HTMLElement>(null);
+  const drag = useRef<{ y: number; h: number; moved: boolean } | null>(null);
+  const skipClick = useRef(false);
+  const setSheet = (s: Sheet) => {
+    setSheetState(s);
+    localStorage.setItem(SHEET_KEY, s);
+  };
+  const handle = {
+    onPointerDown: (e: React.PointerEvent) => {
+      const el = ref.current;
+      if (!el) return;
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      drag.current = { y: e.clientY, h: el.offsetHeight, moved: false };
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const d = drag.current;
+      const box = ref.current?.parentElement;
+      if (!d || !box) return;
+      const dy = d.y - e.clientY;
+      if (!d.moved && Math.abs(dy) < 6) return;
+      d.moved = true;
+      setDragH(Math.max(60, Math.min(box.clientHeight - 60, d.h + dy)));
+    },
+    onPointerUp: () => {
+      const d = drag.current;
+      const box = ref.current?.parentElement;
+      drag.current = null;
+      if (!d?.moved || !box || !ref.current) return;
+      skipClick.current = true;
+      const frac = ref.current.offsetHeight / box.clientHeight;
+      setSheet(frac < 0.28 ? 'peek' : frac < 0.68 ? 'half' : 'full');
+      setDragH(null);
+    },
+    onClick: () => {
+      if (skipClick.current) {
+        skipClick.current = false;
+        return;
+      }
+      setSheet(SHEET_NEXT[sheet]);
+    },
+  };
+  return { sheet, setSheet, dragH, ref, handle };
+}
+
 function SidePanel({ onSave }: { onSave: () => void }) {
   const panel = useEditor((s) => s.panel);
   const versions = useEditor((s) => s.versions.length);
   // Plano de fondo, solo si hay uno o se está importando (para importarlo: el proyecto vacío o Propiedades).
   const hasBg = useEditor((s) => !!s.bgImage || s.panel === 'background');
+  const { sheet, setSheet, dragH, ref, handle } = useSheet();
   return (
-    <aside className="side">
+    <aside ref={ref} className={`side sheet-${sheet}${dragH !== null ? ' is-dragging' : ''}`} style={dragH !== null ? { height: dragH } : undefined}>
+      <button type="button" className="sheet-handle" aria-label={SHEET_LABEL[sheet]} title={SHEET_LABEL[sheet]} aria-expanded={sheet !== 'peek'} {...handle}>
+        <span aria-hidden="true" />
+      </button>
       <div className="tabs" role="tablist">
         {PANELS.filter((p) => p.id !== 'background' || hasBg).map((p) => (
-          <button key={p.id} type="button" role="tab" aria-selected={panel === p.id} className="tab" onClick={() => useEditor.getState().setPanel(p.id)}>
+          <button
+            key={p.id}
+            type="button"
+            role="tab"
+            aria-selected={panel === p.id}
+            className="tab"
+            onClick={() => {
+              useEditor.getState().setPanel(p.id);
+              // Con la hoja recogida, una pestaña la abre.
+              if (sheet === 'peek') setSheet('half');
+            }}
+          >
             {p.label}
             {p.id === 'versions' && versions > 0 && <span className="badge">{versions}</span>}
           </button>

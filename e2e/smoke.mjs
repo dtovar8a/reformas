@@ -23,6 +23,8 @@ page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 
 let step = 0;
 const shot = async (name) => page.screenshot({ path: join(out, `${String(++step).padStart(2, '0')}-${name}.png`) });
+/** El .zip del proyecto, para abrirlo después en un móvil. */
+let projectZip = null;
 const state = (fn) => page.evaluate(fn);
 /** Un botón de la barra de acciones de Propiedades (Girar, Reflejar, Duplicar, Bloquear, Eliminar). */
 const act = (name) => page.locator('.action-bar').getByRole('button', { name, exact: true });
@@ -326,6 +328,7 @@ try {
   const keysText = await keysDlg.innerText();
   check(/Ctrl\+Mayús\+L/.test(keysText) && /W A S D/.test(keysText) && /Cifras \+ Intro/.test(keysText), 'la tecla «?» abre los atajos de teclado, todos en una ventana');
   check(await keysDlg.evaluate((d) => d.scrollHeight <= d.clientHeight + 1), 'y caben sin desplazar la ventana');
+  check(!/Pulsación larga/.test(keysText), 'con ratón no salen los gestos con el dedo');
   await shot('atajos');
   await keysDlg.getByRole('button', { name: 'Cerrar' }).last().click();
   const before = await counts();
@@ -1253,6 +1256,21 @@ try {
   await exp.getByLabel('Hoja').selectOption('A4');
   await page.waitForFunction(() => /A4 horizontal a 1:50$/.test(document.querySelector('[data-testid="sheet-preview"]')?.getAttribute('alt') ?? ''));
   await page.waitForTimeout(200);
+  // La vista previa lleva los colores de las capas (sin su CSS, el plano sale en negro).
+  const dark = await page.evaluate(async () => {
+    const img = document.querySelector('[data-testid="sheet-preview"]');
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = 300;
+    c.height = Math.round((300 * img.naturalHeight) / img.naturalWidth);
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0, c.width, c.height);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 120) n++;
+    return n / (d.length / 4);
+  });
+  check(dark < 0.12, `la vista previa sale con sus colores (${Math.round(dark * 100)} % de píxeles oscuros)`);
   await shot('exportar');
   const [sheetDl] = await Promise.all([page.waitForEvent('download'), exp.getByRole('button', { name: 'Descargar PNG' }).click()]);
   const sheetPath = join(out, 'plano-exportado.png');
@@ -2739,6 +2757,140 @@ try {
     await page.getByRole('heading', { name: `${name} (2)` }).waitFor();
     const copy = await canon();
     check(copy === original, `la copia importada tiene el mismo plano, versiones y fondo (${copy.length} caracteres)`);
+    projectZip = onePath;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Tableta y móvil: en un teléfono (390 × 844, táctil) se abre el mismo proyecto. Las herramientas van
+  // en una fila, el panel es una hoja con tirador, lo que no cabe en la cabecera está en el menú ⋮, se
+  // acerca pellizcando, dos dedos mueven la vista (uno en vacío hace el recuadro de selección) y la
+  // pulsación larga abre el menú contextual.
+  if (projectZip) {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const m = await ctx.newPage();
+    m.on('pageerror', (e) => errors.push(`móvil: ${e}`));
+    m.on('console', (msg) => msg.type() === 'error' && errors.push(`móvil: ${msg.text()}`));
+    const mshot = (name) => m.screenshot({ path: join(out, `${String(++step).padStart(2, '0')}-${name}.png`) });
+    const ms = (fn, arg) => m.evaluate(fn, arg);
+    await m.goto(url);
+    await m.getByRole('button', { name: /En este navegador/ }).click();
+    await m.getByTestId('import-file').setInputFiles(projectZip);
+    await m.locator('.import-report').waitFor();
+    await m.locator('.project-open').first().click();
+    await m.locator('.canvas').waitFor();
+    await m.waitForTimeout(300);
+    const tb = await m.locator('.toolbar').boundingBox();
+    const hb = await m.locator('.editor-head').boundingBox();
+    check(tb.width > tb.height && Math.abs(tb.y - (hb.y + hb.height)) < 2, `en el móvil, las herramientas van en una fila bajo la cabecera (${Math.round(tb.width)} × ${Math.round(tb.height)})`);
+    check(!(await m.getByRole('button', { name: 'Guardar versión' }).isVisible()) && (await m.getByRole('button', { name: 'Más opciones' }).isVisible()), 'la cabecera es compacta: Guardar versión pasa al menú ⋮');
+    await m.getByRole('button', { name: 'Más opciones' }).click();
+    const moreItems = await m.getByRole('menu').getByRole('menuitem').allInnerTexts();
+    check(['Guardar versión', 'Exportar: Plano a escala', 'Atajos de teclado', 'Tema'].every((t) => moreItems.some((x) => x.startsWith(t))), `el menú ⋮ lleva guardar, exportar, atajos y tema (${moreItems.length} opciones)`);
+    await mshot('movil-menu');
+    await m.getByRole('menuitem', { name: /^Atajos de teclado/ }).click();
+    const keys = m.getByRole('dialog', { name: 'Atajos de teclado' });
+    check(/Pulsación larga/.test(await keys.innerText()), 'en el móvil, los atajos dicen también lo que se hace con el dedo');
+    await keys.getByRole('button', { name: 'Cerrar' }).last().click();
+    // Pellizcar: dos dedos que se separan del doble acercan el doble.
+    const box = await m.locator('.canvas').boundingBox();
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    const cdp = await ctx.newCDPSession(m);
+    const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p, i) => ({ x: p.x, y: p.y, id: p.id ?? i + 1 })) });
+    const mview = () => ms(() => window.__reformas.useEditor.getState().view);
+    const mplan = () => ms(() => JSON.stringify(window.__reformas.useEditor.getState().doc.plan));
+    const z0 = (await mview()).zoom;
+    const plan0 = await mplan();
+    await touch('touchStart', [{ x: cx - 30, y: cy }, { x: cx + 30, y: cy }]);
+    for (let i = 1; i <= 6; i++) await touch('touchMove', [{ x: cx - 30 - i * 5, y: cy }, { x: cx + 30 + i * 5, y: cy }]);
+    await touch('touchEnd', []);
+    const z1 = (await mview()).zoom;
+    check(Math.abs(z1 / z0 - 2) < 0.05 && (await mplan()) === plan0, `pellizcar acerca la vista sin tocar el plano (×${(z1 / z0).toFixed(2)})`);
+    // Dos dedos que se mueven juntos desplazan la vista; uno en vacío hace el recuadro (no la mueve).
+    await ms(() => {
+      const s = window.__reformas.useEditor.getState();
+      s.setView({ ...s.view, x: Math.max(...Object.values(s.doc.plan.nodes).map((n) => n.x)) + 3000 });
+    });
+    const x0 = (await mview()).x;
+    await touch('touchStart', [{ x: cx - 30, y: cy }, { x: cx + 30, y: cy }]);
+    for (let i = 1; i <= 5; i++) await touch('touchMove', [{ x: cx - 30 + i * 12, y: cy }, { x: cx + 30 + i * 12, y: cy }]);
+    await touch('touchEnd', []);
+    const v2 = await mview();
+    check(v2.x < x0 - 1 && Math.abs(v2.zoom - z1) < 1e-9 && (await mplan()) === plan0, `dos dedos que se mueven juntos desplazan la vista (${Math.round(v2.x - x0)} cm)`);
+    await touch('touchStart', [{ x: cx, y: cy }]);
+    for (let i = 1; i <= 5; i++) await touch('touchMove', [{ x: cx + i * 12, y: cy + i * 8 }]);
+    const marquee = await m.locator('.marquee').count();
+    await touch('touchEnd', []);
+    check(marquee === 1 && (await mview()).x === v2.x, 'un dedo en vacío hace el recuadro de selección, como el ratón');
+    // Tocar un mueble lo selecciona; dos dedos encima pellizcan y no lo mueven.
+    // Un sofá fuera de la casa, sin nada alrededor (los muros, los huecos y las vigas se cogen antes).
+    const piece = await ms(() => {
+      const s = window.__reformas.useEditor.getState();
+      const xs = Object.values(s.doc.plan.nodes).map((n) => n.x);
+      const ys = Object.values(s.doc.plan.nodes).map((n) => n.y);
+      const f = { id: 'f-movil', type: 'sofa-3', label: '', x: Math.max(...xs) + 600, y: (Math.min(...ys) + Math.max(...ys)) / 2, rotation: 0, width: 210, depth: 90, height: 85, elevation: 0, mirror: false };
+      s.commitPlan((p) => ({ ...p, furniture: { ...p.furniture, [f.id]: f } }));
+      s.setView({ ...s.view, x: f.x, y: f.y });
+      s.select({});
+      return f;
+    });
+    await m.waitForTimeout(100);
+    await m.touchscreen.tap(cx, cy);
+    const tapped = await ms(() => window.__reformas.useEditor.getState().selection.furniture);
+    check(tapped.includes(piece.id), `tocar un mueble lo selecciona (${piece.type})`);
+    await touch('touchStart', [{ x: cx, y: cy, id: 1 }]);
+    await touch('touchMove', [{ x: cx + 6, y: cy, id: 1 }]);
+    await touch('touchStart', [{ x: cx + 6, y: cy, id: 1 }, { x: cx + 70, y: cy + 30, id: 2 }]);
+    for (let i = 1; i <= 4; i++) await touch('touchMove', [{ x: cx + 6 - i * 5, y: cy, id: 1 }, { x: cx + 70 + i * 5, y: cy + 30, id: 2 }]);
+    await touch('touchEnd', []);
+    const moved = await ms((id) => window.__reformas.useEditor.getState().doc.plan.furniture[id], piece.id);
+    check(moved.x === piece.x && moved.y === piece.y, 'con dos dedos sobre el mueble se pellizca: el mueble no se mueve');
+    // Pulsación larga: el menú contextual; al levantar el dedo no se elige nada.
+    await ms((f) => {
+      const s = window.__reformas.useEditor.getState();
+      s.setView({ ...s.view, x: f.x, y: f.y });
+    }, piece);
+    await m.waitForTimeout(100);
+    const nFurn = await ms(() => Object.keys(window.__reformas.useEditor.getState().doc.plan.furniture).length);
+    await touch('touchStart', [{ x: cx, y: cy }]);
+    await m.waitForTimeout(700);
+    await touch('touchEnd', []);
+    await m.waitForTimeout(100);
+    const cm = m.getByRole('menu', { name: 'Acciones' });
+    check((await cm.isVisible()) && (await ms(() => Object.keys(window.__reformas.useEditor.getState().doc.plan.furniture).length)) === nFurn, 'la pulsación larga abre el menú contextual, y al levantar el dedo no elige nada');
+    await mshot('movil-menu-contextual');
+    await m.keyboard.press('Escape');
+    // La hoja: un toque la agranda, otro la recoge (solo las pestañas) y una pestaña la vuelve a abrir.
+    const side = m.locator('.side');
+    const h0 = (await side.boundingBox()).height;
+    await m.locator('.sheet-handle').click();
+    await m.waitForTimeout(300);
+    const h1 = (await side.boundingBox()).height;
+    await m.locator('.sheet-handle').click();
+    await m.waitForTimeout(300);
+    const h2 = (await side.boundingBox()).height;
+    check(h1 > h0 && h2 < 140, `el tirador agranda y recoge el panel (${Math.round(h0)} → ${Math.round(h1)} → ${Math.round(h2)} px)`);
+    await mshot('movil-panel-recogido');
+    await m.getByRole('tab', { name: 'Catálogo' }).click();
+    await m.waitForTimeout(300);
+    check(Math.abs((await side.boundingBox()).height - h0) < 4, 'una pestaña abre el panel recogido');
+    await mshot('movil-catalogo');
+    // Los diálogos caben a lo ancho: el plano a escala y el presupuesto, a una columna.
+    await m.getByRole('button', { name: 'Más opciones' }).click();
+    await m.getByRole('menuitem', { name: /Plano a escala/ }).click();
+    await m.locator('dialog[open]').waitFor();
+    await m.waitForTimeout(500);
+    const overExport = await ms(() => document.querySelector('dialog[open]').scrollWidth - document.querySelector('dialog[open]').clientWidth);
+    check(overExport <= 1, 'el plano a escala cabe a lo ancho del móvil');
+    await mshot('movil-exportar');
+    await m.keyboard.press('Escape');
+    await ms(() => window.__reformas.useEditor.getState().setDialog('budget'));
+    await m.locator('dialog[open] .budget-row').first().waitFor();
+    const overBudget = await ms(() => document.querySelector('dialog[open]').scrollWidth - document.querySelector('dialog[open]').clientWidth);
+    const rowBox = await m.locator('dialog[open] .budget-row').first().boundingBox();
+    check(overBudget <= 1 && rowBox.height > 40, `el presupuesto, a una columna: cada partida en una ficha (${Math.round(rowBox.height)} px de alto)`);
+    await mshot('movil-presupuesto');
+    await ctx.close();
   }
 
   check(errors.length === 0, `sin errores en la consola${errors.length ? ': ' + errors.join(' | ') : ''}`);

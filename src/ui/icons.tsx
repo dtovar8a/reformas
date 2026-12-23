@@ -96,6 +96,14 @@ export const IconBack = () => (
     <path d="M15 5l-7 7 7 7" />
   </Icon>
 );
+/** Tres puntos en vertical: el menú ⋮. */
+export const IconMore = () => (
+  <Icon>
+    <circle cx="12" cy="5.5" r="1.6" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="18.5" r="1.6" fill="currentColor" stroke="none" />
+  </Icon>
+);
 export const IconTheme = () => (
   <Icon>
     <circle cx="12" cy="12" r="8" />

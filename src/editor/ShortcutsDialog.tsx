@@ -4,7 +4,8 @@ import { Dialog } from '../ui/Dialog';
 
 type Row = [keys: string, what: string];
 
-const GROUPS: { title: string; rows: Row[] }[] = [
+/** touch: solo con pantalla táctil (con ratón no sirve y alargaría la ventana). */
+const GROUPS: { title: string; rows: Row[]; touch?: boolean }[] = [
   {
     title: 'Herramientas',
     rows: [
@@ -68,6 +69,15 @@ const GROUPS: { title: string; rows: Row[] }[] = [
     ],
   },
   {
+    title: 'Con el dedo (tableta y móvil)',
+    touch: true,
+    rows: [
+      ['Pellizcar · dos dedos', 'Acercar o alejar · mover la vista'],
+      ['Tocar · arrastrar', 'Seleccionar · mover lo seleccionado (en vacío, el recuadro)'],
+      ['Pulsación larga', 'Menú con lo que se puede hacer'],
+    ],
+  },
+  {
     title: 'Visita virtual (3D)',
     rows: [
       ['Espacio', 'Pausa'],
@@ -88,6 +98,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
 ];
 
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
+  const touch = typeof matchMedia === 'function' && matchMedia('(any-pointer: coarse)').matches;
   return (
     <Dialog
       title="Atajos de teclado"
@@ -100,7 +111,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
       }
     >
       <div className="shortcut-groups">
-        {GROUPS.map((g) => (
+        {GROUPS.filter((g) => !g.touch || touch).map((g) => (
           <section key={g.title} className="shortcut-group">
             <h3 className="panel-sub">{g.title}</h3>
             <dl className="shortcuts">
