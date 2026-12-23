@@ -4,6 +4,7 @@
 import { DirFileStore, IdbFileStore, type FileStore } from './fileStore';
 import { GitHubApi, type FetchFn, type GitHubConnection } from './github';
 import { GitHubFileStore, type SyncOptions } from './githubStore';
+import { flushSave } from '../state/pendingSave';
 import { idbDelete, idbGet, idbSet } from './idb';
 import { cacheName, deleteCache, IdbSyncCache } from './syncCache';
 
@@ -58,7 +59,13 @@ export async function chooseFolder(): Promise<FileStore | null> {
   }
 }
 
+/** Pide al navegador que no borre lo guardado en él aunque le falte espacio (o tras días sin usar la aplicación). */
+function keepStorage(): void {
+  void navigator.storage?.persist?.().catch(() => false);
+}
+
 export async function chooseBrowser(): Promise<FileStore> {
+  keepStorage();
   await idbSet('config', 'storage', 'navegador');
   await idbDelete('config', 'dirHandle');
   stopGitHub();
@@ -86,6 +93,8 @@ function githubStore(conn: GitHubConnection): GitHubFileStore {
   if (same) return current!;
   stopGitHub();
   current = new GitHubFileStore(conn, new IdbSyncCache(cacheName(conn)), syncOptions());
+  // Si otra pestaña pide usar la aplicación, antes se guarda lo pendiente del editor.
+  current.beforeRelease = flushSave;
   // Acceso para las pruebas automáticas (e2e/smoke.mjs).
   const hooks = window as unknown as { __reformas?: Record<string, unknown> };
   hooks.__reformas = { ...hooks.__reformas, github: current };
@@ -148,6 +157,7 @@ export async function checkConnection(input: GitHubConnection, fetchFn?: FetchFn
 /** Comprueba la conexión y la recuerda en este navegador. */
 export async function connectGitHub(input: GitHubConnection): Promise<GitHubFileStore> {
   const conn = await checkConnection(input);
+  keepStorage();
   await idbSet('config', 'github', conn);
   await idbSet('config', 'storage', 'github');
   return githubStore(conn);

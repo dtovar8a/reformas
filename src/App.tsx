@@ -1,9 +1,12 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { FileStore } from './storage/fileStore';
+import { GitHubFileStore } from './storage/githubStore';
 import { Repository } from './storage/repository';
 import { loadStorage, type StorageStatus } from './storage/settings';
+import { BlockedScreen } from './ui/BlockedScreen';
 import { ProjectsScreen } from './ui/ProjectsScreen';
 import { StorageScreen } from './ui/StorageScreen';
+import { useSyncStatus } from './ui/SyncBadge';
 import { UpdateBanner } from './ui/UpdateBanner';
 
 // El editor (plano, 3D, presupuesto…) se carga al abrir un proyecto: la lista sale antes.
@@ -26,7 +29,8 @@ const go = (project: string | null) => {
 
 export function App() {
   const [status, setStatus] = useState<StorageStatus | null>(null);
-  const [changing, setChanging] = useState(false);
+  // Cambiando dónde se guarda: desde la elección, o directamente la conexión con GitHub.
+  const [changing, setChanging] = useState<false | 'any' | 'github'>(false);
   const [route, setRoute] = useState(parseHash);
 
   useEffect(() => {
@@ -38,6 +42,7 @@ export function App() {
 
   const store = status?.state === 'ready' ? status.store : null;
   const repo = useMemo(() => (store ? new Repository(store) : null), [store]);
+  const sync = useSyncStatus(store);
 
   const ready = (s: FileStore) => {
     setStatus({ state: 'ready', store: s });
@@ -52,10 +57,13 @@ export function App() {
       <StorageScreen
         pending={status.state === 'needs-permission' && !changing ? status.handle : null}
         current={changing ? store : null}
+        startGithub={changing === 'github'}
         onReady={ready}
         onCancel={changing ? () => setChanging(false) : undefined}
       />
     );
+  } else if (sync?.blocked && store instanceof GitHubFileStore) {
+    screen = <BlockedScreen store={store} />;
   } else if (route.project) {
     screen = (
       <Suspense fallback={<div className="screen-message muted">Cargando…</div>}>
@@ -63,7 +71,7 @@ export function App() {
       </Suspense>
     );
   }
-  else screen = <ProjectsScreen repo={repo} onOpen={(dir) => go(dir)} onChangeStorage={() => setChanging(true)} />;
+  else screen = <ProjectsScreen repo={repo} onOpen={(dir) => go(dir)} onChangeStorage={(github) => setChanging(github ? 'github' : 'any')} />;
   return (
     <>
       {screen}

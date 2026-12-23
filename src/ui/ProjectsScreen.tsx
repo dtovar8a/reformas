@@ -1,5 +1,6 @@
 // Lista de proyectos: crear, abrir, editar datos, exportar e importar (en .zip) y eliminar. Con los
-// proyectos en GitHub, también el estado de la sincronización y los conflictos con otro dispositivo.
+// proyectos en GitHub, también el estado de la sincronización, los avisos de los cambios hechos a la vez en
+// otro dispositivo (se arreglan solos) y lo que falle (con Reintentar y Revisar la conexión).
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { date } from '../model/format';
@@ -16,7 +17,8 @@ import { ThemeToggle } from './theme';
 interface Props {
   repo: Repository;
   onOpen: (dir: string) => void;
-  onChangeStorage: () => void;
+  /** Cambiar dónde se guardan los proyectos (con github, directamente la conexión con GitHub). */
+  onChangeStorage: (github?: boolean) => void;
 }
 
 export function ProjectsScreen({ repo, onOpen, onChangeStorage }: Props) {
@@ -52,7 +54,8 @@ export function ProjectsScreen({ repo, onOpen, onChangeStorage }: Props) {
   }, [repo]);
 
   const where = repo.fs.kind === 'carpeta' ? `en la carpeta «${repo.fs.label}»` : repo.fs.kind === 'github' ? `en GitHub («${repo.fs.label}»)` : 'en este navegador';
-  const conflicts = sync?.conflicts ?? [];
+  // Los conflictos se arreglan solos; aquí, solo los que no se han podido (algo dañado).
+  const conflicts = sync?.stuck ?? [];
   const nameOf = (dir: string) => (dir === '' ? 'Tus muebles y precios propios' : `«${projects?.find((p) => p.dir === dir)?.meta.name ?? dir}»`);
 
   const doExport = async (list: ProjectSummary[], file: string) => {
@@ -100,7 +103,7 @@ export function ProjectsScreen({ repo, onOpen, onChangeStorage }: Props) {
         <div className="head-actions">
           <span className="muted small">Proyectos guardados {where}</span>
           <SyncBadge fs={repo.fs} />
-          <button type="button" className="btn btn-ghost" onClick={onChangeStorage}>
+          <button type="button" className="btn btn-ghost" onClick={() => onChangeStorage()}>
             Cambiar
           </button>
           <ThemeToggle />
@@ -154,11 +157,37 @@ export function ProjectsScreen({ repo, onOpen, onChangeStorage }: Props) {
             </button>
           </div>
         )}
+        {sync?.state === 'error' && (
+          <div className="warn-box sync-error-box" role="alert">
+            <p>
+              <strong>No se puede sincronizar con GitHub.</strong> {sync.message} Lo de este dispositivo sigue guardado aquí
+              {sync.pending ? ' y se subirá cuando se pueda' : ''}.
+            </p>
+            <div className="btn-row">
+              <button type="button" className="btn btn-small" onClick={() => repo.fs instanceof GitHubFileStore && void repo.fs.sync()}>
+                Reintentar
+              </button>
+              <button type="button" className="btn btn-small" onClick={() => onChangeStorage(true)}>
+                Revisar la conexión
+              </button>
+            </div>
+          </div>
+        )}
+        {!!sync?.notices.length && (
+          <div className="import-report sync-notices" role="status">
+            {sync.notices.map((n, i) => (
+              <p key={i}>{n}</p>
+            ))}
+            <button type="button" className="btn-link" onClick={() => repo.fs instanceof GitHubFileStore && void repo.fs.dismissNotices()}>
+              Entendido
+            </button>
+          </div>
+        )}
         {conflicts.length > 0 && (
           <div className="warn-box conflict-box" role="alert">
             <p>
-              <strong>Ha cambiado aquí y en otro dispositivo.</strong> No se ha perdido nada, pero no se sincroniza hasta que elijas con qué quedarte. Si dudas,
-              exporta antes el proyecto.
+              <strong>Ha cambiado aquí y en otro dispositivo, y no se ha podido juntar solo</strong> (algo está dañado). No se ha perdido nada, pero no se
+              sincroniza hasta que elijas con qué quedarte. Si dudas, exporta antes el proyecto.
             </p>
             <ul className="conflict-list">
               {conflicts.map((dir) => (

@@ -15,6 +15,8 @@ interface Props {
   pending: FileSystemDirectoryHandle | null;
   /** Dónde se guarda ahora (al cambiar): sus proyectos se pueden copiar a GitHub. */
   current?: FileStore | null;
+  /** Abrir directamente la conexión con GitHub (para revisarla). */
+  startGithub?: boolean;
   onReady: (store: FileStore) => void;
   onCancel?: () => void;
 }
@@ -22,9 +24,9 @@ interface Props {
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
 const NEW_REPO_URL = 'https://github.com/new?name=reformas-datos&visibility=private';
 
-export function StorageScreen({ pending, current, onReady, onCancel }: Props) {
+export function StorageScreen({ pending, current, startGithub, onReady, onCancel }: Props) {
   const [error, setError] = useState<string | null>(null);
-  const [github, setGithub] = useState(false);
+  const [github, setGithub] = useState(!!startGithub);
   const run = async (fn: () => Promise<FileStore | null>) => {
     setError(null);
     try {
@@ -45,7 +47,7 @@ export function StorageScreen({ pending, current, onReady, onCancel }: Props) {
         <p className="eyebrow">Diseño de viviendas</p>
         <h1>Reformas</h1>
         {github ? (
-          <GitHubForm current={current ?? null} onReady={onReady} onBack={() => setGithub(false)} />
+          <GitHubForm current={current ?? null} onReady={onReady} onBack={() => (startGithub && onCancel ? onCancel() : setGithub(false))} />
         ) : pending ? (
           <>
             <p className="lead">
@@ -103,6 +105,8 @@ const whereOf = (fs: FileStore) => (fs.kind === 'carpeta' ? `la carpeta «${fs.l
 function GitHubForm({ current, onReady, onBack }: { current: FileStore | null; onReady: (store: FileStore) => void; onBack: () => void }) {
   const [form, setForm] = useState<GitHubConnection>({ owner: '', repo: 'reformas-datos', branch: 'main', token: '', device: guessDevice() });
   const [saved, setSaved] = useState(false);
+  /** Hasta leer la conexión guardada no se enseña el formulario: así no se rellena mientras se escribe. */
+  const [loaded, setLoaded] = useState(false);
   const [toCopy, setToCopy] = useState(0);
   const [copy, setCopy] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -112,11 +116,16 @@ function GitHubForm({ current, onReady, onBack }: { current: FileStore | null; o
 
   useEffect(() => {
     let alive = true;
-    void savedConnection().then((c) => {
-      if (!alive || !c) return;
-      setForm(c);
-      setSaved(true);
-    });
+    void savedConnection()
+      .catch(() => null)
+      .then((c) => {
+        if (!alive) return;
+        if (c) {
+          setForm(c);
+          setSaved(true);
+        }
+        setLoaded(true);
+      });
     if (source) void new Repository(source).list().then((l) => alive && setToCopy(l.length), () => undefined);
     return () => {
       alive = false;
@@ -145,6 +154,8 @@ function GitHubForm({ current, onReady, onBack }: { current: FileStore | null; o
       setBusy(null);
     }
   };
+
+  if (!loaded) return null;
 
   return (
     <form

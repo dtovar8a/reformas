@@ -16,7 +16,7 @@ import { ShortcutsDialog } from './ShortcutsDialog';
 
 const ExportDialog = lazy(() => import('./ExportDialog'));
 import { NumberField } from '../ui/NumberField';
-import { SyncBadge } from '../ui/SyncBadge';
+import { SyncBadge, syncNow } from '../ui/SyncBadge';
 import { nextTheme, ThemeToggle, useThemeLabel } from '../ui/theme';
 import { BackgroundPanel } from './BackgroundPanel';
 import { CalibrateDialog } from './CalibrateDialog';
@@ -201,7 +201,7 @@ function Header({ repo, onBack, onSave }: { repo: Repository; onBack: () => void
         <span className={`save-state ${saveState === 'error' ? 'error' : ''}`} role="status">
           {status}
         </span>
-        <SyncBadge fs={repo.fs} className="head-sync" />
+        <SyncBadge fs={repo.fs} className="head-sync" inEditor />
         <ExportMenu />
         <button type="button" className={`btn head-save ${dirty ? 'btn-primary' : ''}`} onClick={onSave} title="Ctrl+S">
           Guardar versión
@@ -210,7 +210,7 @@ function Header({ repo, onBack, onSave }: { repo: Repository; onBack: () => void
           ?
         </button>
         <ThemeToggle className="head-theme" />
-        <HeadMenu onSave={onSave} dirty={dirty} />
+        <HeadMenu repo={repo} onSave={onSave} dirty={dirty} />
       </div>
     </header>
   );
@@ -220,10 +220,11 @@ function Header({ repo, onBack, onSave }: { repo: Repository; onBack: () => void
  * Menú ⋮ de las pantallas estrechas (tableta en vertical y móvil): lo que no cabe en la cabecera.
  * Guardar versión, exportar, atajos y tema. En pantallas anchas no se ve.
  */
-function HeadMenu({ onSave, dirty }: { onSave: () => void; dirty: boolean }) {
+function HeadMenu({ repo, onSave, dirty }: { repo: Repository; onSave: () => void; dirty: boolean }) {
   const theme = useThemeLabel();
   const items = [
     { label: dirty ? 'Guardar versión (hay cambios)' : 'Guardar versión', hint: 'Ctrl+S', onSelect: onSave },
+    ...(repo.fs.kind === 'github' ? [{ label: 'Sincronizar ahora con GitHub', onSelect: () => syncNow(repo.fs) }] : []),
     ...exportItems().map((it, i) => ({ ...it, label: <>Exportar: {it.label}</>, separated: i === 0 })),
     { label: 'Atajos de teclado', hint: '?', separated: true, onSelect: () => useEditor.getState().setDialog('shortcuts') },
     { label: `${theme} (cambiar)`, onSelect: nextTheme },

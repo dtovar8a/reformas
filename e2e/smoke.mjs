@@ -17,7 +17,8 @@ const planArg = process.argv[2];
 const server = await preview({ root, logLevel: 'silent', preview: { port: 4317, strictPort: false } });
 const url = server.resolvedUrls.local[0];
 const browser = await chromium.launch({ channel: process.env.E2E_CHANNEL ?? 'msedge', headless: true });
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+// Con su contexto: así se le puede abrir otra pestaña (la prueba de «una pestaña a la vez»).
+const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true })).newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
 /** Los 404, 409 y 401 de GitHub (simulado) son respuestas que la aplicación espera y trata: no son errores de la página. */
@@ -2916,7 +2917,6 @@ try {
       for (const end = Date.now() + ms; !fn() && Date.now() < end; ) await page.waitForTimeout(100);
       return fn();
     };
-    const notes = () => JSON.parse(gh.files()['Desde el móvil/proyecto.json'] ?? '{}').notes;
     const waitBadge = (p, s) => p.locator(`.sync-badge[data-state="${s}"]`).first().waitFor({ timeout: 15000 });
     const connect = async (p, { token, device }) => {
       await p.getByLabel('Tu usuario de GitHub').fill('usuaria');
@@ -2986,34 +2986,80 @@ try {
     await page.locator('.canvas').waitFor();
     check(await page.locator('.head-sync').isVisible(), 'en el editor, la cabecera dice el estado de la sincronización');
     await state(() => window.__reformas.useEditor.getState().rotateView(90));
-    check(await until(() => JSON.parse(gh.files()['Desde el móvil/proyecto.json'] ?? '{}').viewRotation === 90), 'lo cambiado en el editor sube solo a GitHub');
-    await page.getByRole('button', { name: 'Proyectos' }).click();
+    const meta = () => JSON.parse(gh.files()['Desde el móvil/proyecto.json'] ?? '{}');
+    check(await until(() => meta().viewRotation === 90), 'lo cambiado en el editor sube solo a GitHub');
 
-    // Sin conexión, el PC sigue y avisa; el móvil cambia lo mismo; al volver la conexión, conflicto.
+    // Sin conexión, el PC sigue (dibuja un muro) y avisa; el móvil cambia el mismo proyecto y lo sube.
     offline.add('pc');
-    await card(page, 'Desde el móvil').getByRole('button', { name: 'Editar datos' }).click();
-    await page.getByLabel('Notas').fill('Notas del PC');
-    await page.getByRole('button', { name: 'Guardar', exact: true }).click();
-    await page.locator('.sync-badge[data-state="offline"]', { hasText: 'pendiente de subir' }).waitFor({ timeout: 15000 });
-    check(/Sin conexión · pendiente de subir/.test(await badge(page).innerText()), 'sin conexión, avisa de que hay cambios por subir');
-    // El móvil se pone al día (lo de antes del PC) y cambia lo mismo.
+    await page.getByRole('button', { name: /Dibujar muros/ }).click();
+    // Alrededor del centro de la vista: con la vista girada, el (0, 0) del plano queda fuera de la pantalla.
+    const mid = await state(() => window.__reformas.useEditor.getState().view);
+    await clickWorld({ x: mid.x - 150, y: mid.y });
+    await clickWorld({ x: mid.x + 150, y: mid.y });
+    await page.keyboard.press('Escape');
+    check((await counts()).walls === 1, 'sin conexión, el PC sigue dibujando (1 muro)');
+    await page.locator('.head-sync[data-state="offline"]', { hasText: 'pendiente de subir' }).waitFor({ timeout: 15000 });
+    check(true, 'sin conexión, la cabecera avisa de que hay cambios por subir');
     await m.evaluate(() => window.__reformas.github.sync());
-    await card(m, 'Desde el móvil').getByRole('button', { name: 'Editar datos' }).click();
-    await m.getByLabel('Notas').fill('Notas del móvil');
-    await m.getByRole('button', { name: 'Guardar', exact: true }).click();
-    await m.getByText('Notas del móvil').waitFor();
-    check(await until(() => notes() === 'Notas del móvil'), 'mientras, el móvil cambia lo mismo y lo sube');
+    await card(m, 'Desde el móvil').locator('.project-open').click();
+    await m.locator('.canvas').waitFor();
+    await m.evaluate(() => window.__reformas.useEditor.getState().rotateView(90));
+    check(await until(() => meta().viewRotation === 180), 'mientras, el móvil cambia el mismo proyecto y lo sube');
+    await m.getByRole('button', { name: 'Proyectos' }).click();
+
+    // Vuelve la conexión: con el proyecto abierto, se espera; al cerrarlo, se queda lo de GitHub y lo del PC, como versión.
     offline.delete('pc');
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
-    await page.locator('.conflict-box').waitFor({ timeout: 15000 });
-    check(/«Desde el móvil»/.test(await page.locator('.conflict-box').innerText()) && (await page.locator('.project-card.has-conflict').count()) === 1, 'cambiado en los dos a la vez: lo dice y no pisa nada');
-    check(notes() === 'Notas del móvil' && (await card(page, 'Desde el móvil').innerText()).includes('Notas del PC'), 'GitHub sigue con lo del móvil y el PC con lo suyo');
-    await shot('github-conflicto');
-    await page.locator('.conflict-box').getByRole('button', { name: 'Quedarme con lo de GitHub' }).click();
-    await page.getByRole('button', { name: 'Traer lo de GitHub' }).click();
-    await page.locator('.conflict-box').waitFor({ state: 'detached' });
+    await page.locator('.head-sync[data-state="conflict"]').waitFor({ timeout: 15000 });
+    check(/Cambiado también en otro dispositivo/.test(await page.locator('.head-sync').innerText()) && Object.keys(gh.files()).every((f) => !f.startsWith('Desde el móvil/versiones/')), 'con el proyecto abierto, avisa y no toca nada hasta cerrarlo');
+    await shot('github-conflicto-abierto');
+    await page.getByRole('button', { name: 'Proyectos' }).click();
+    await page.locator('.sync-notices').waitFor({ timeout: 15000 });
+    const notice = await page.locator('.sync-notices').innerText();
+    check(/«Desde el móvil» había cambiado aquí y en otro dispositivo a la vez\. Se ha quedado lo de GitHub, y lo de este dispositivo está en la versión «Cambios desde PC» \(v1\)/.test(notice), 'al cerrarlo, se arregla solo y lo dice');
+    check(await until(() => JSON.parse(gh.files()['Desde el móvil/versiones/v001.json'] ?? '{}').name === 'Cambios desde PC'), 'lo del PC (el muro) queda en una versión, también en GitHub');
+    const v1 = JSON.parse(gh.files()['Desde el móvil/versiones/v001.json']);
+    const remoteDraft = JSON.parse(gh.files()['Desde el móvil/borrador.json']);
+    check(Object.keys(v1.plan.walls).length === 1 && Object.keys(remoteDraft.plan.walls).length === 0 && meta().viewRotation === 180, 'el borrador es el del móvil y el muro del PC está en la versión: no se pierde nada');
+    check((await card(page, 'Desde el móvil').innerText()).includes('1 versión') && (await page.locator('.conflict-box').count()) === 0, 'la lista enseña la versión nueva, sin nada que resolver a mano');
+    await shot('github-aviso');
+    await page.locator('.sync-notices').getByRole('button', { name: 'Entendido' }).click();
+    await page.locator('.sync-notices').waitFor({ state: 'detached' });
+    await m.evaluate(() => window.__reformas.github.sync());
+    await card(m, 'Desde el móvil').getByText('1 versión').waitFor();
+    check(true, 'el móvil también tiene la versión nueva');
+
+    // El código de acceso deja de valer: lo dice, y se cambia sin perder nada.
+    gh.token = 'github_pat_nuevo';
+    await badge(page).click();
+    await page.locator('.sync-error-box').waitFor({ timeout: 15000 });
+    check(/no es válido o ha caducado/.test(await page.locator('.sync-error-box').innerText()), 'si el código de acceso deja de valer, la lista lo dice (con Reintentar y Revisar la conexión)');
+    await shot('github-error');
+    await page.locator('.sync-error-box').getByRole('button', { name: 'Revisar la conexión' }).click();
+    check((await page.getByLabel('Tu usuario de GitHub').inputValue()) === 'usuaria', 'Revisar la conexión abre la de GitHub, ya rellena');
+    await page.getByLabel('Código de acceso').fill('github_pat_nuevo');
+    await page.getByRole('button', { name: 'Conectar' }).click();
+    await page.getByRole('heading', { name: 'Proyectos' }).waitFor({ timeout: 20000 });
     await waitBadge(page, 'idle');
-    check((await card(page, 'Desde el móvil').innerText()).includes('Notas del móvil'), 'al quedarse con lo de GitHub, el PC tiene lo del móvil');
+    check((await page.locator('.project-card').count()) === before + 1, 'con el código nuevo, sigue igual y sincronizado');
+
+    // Una pestaña a la vez: la segunda espera, y «Usar aquí» le deja paso.
+    const p2 = await page.context().newPage();
+    p2.on('pageerror', (e) => errors.push(`pestaña 2: ${e}`));
+    p2.on('console', (msg) => msg.type() === 'error' && !githubNoise(msg) && errors.push(`pestaña 2: ${msg.text()}`));
+    await p2.goto(url);
+    await p2.getByText('Reformas está abierta en otra pestaña o ventana.').waitFor();
+    check(true, 'en una segunda pestaña, dice que está abierta en otra');
+    await p2.screenshot({ path: join(out, `${String(++step).padStart(2, '0')}-github-otra-pestana.png`) });
+    await p2.getByRole('button', { name: 'Usar aquí' }).click();
+    await p2.getByRole('heading', { name: 'Proyectos' }).waitFor({ timeout: 15000 });
+    await page.getByText('Reformas está abierta en otra pestaña o ventana.').waitFor();
+    check(true, '«Usar aquí» la pasa a esta pestaña, y la otra espera');
+    await p2.close();
+    await page.getByRole('button', { name: 'Usar aquí' }).click();
+    await page.getByRole('heading', { name: 'Proyectos' }).waitFor({ timeout: 15000 });
+    await waitBadge(page, 'idle');
+    check(true, 'cerrada la otra, se vuelve a usar en la primera');
     check(gh.history().some((h) => h.startsWith('Reformas (PC)')) && gh.history().some((h) => h.startsWith('Reformas (Móvil)')), `el historial de GitHub dice desde dónde se guardó cada cambio (${gh.history().length} commits)`);
     await ctx.close();
   }

@@ -54,6 +54,8 @@ export class FakeGitHub {
   offline = false;
   /** Responde con este estado a la próxima llamada (401, 403, 500…). */
   failNext: number | null = null;
+  /** Mueve la rama pero no llega la respuesta (se corta la conexión justo después de subir). */
+  loseRefResponse = false;
   /** Se llama justo antes de mover la rama (para simular otro dispositivo que sube a la vez). */
   beforeUpdateRef: (() => Promise<void>) | null = null;
   blobs = new Map<string, Uint8Array>();
@@ -148,6 +150,10 @@ export class FakeGitHub {
     for (const [k, v] of Object.entries((init.headers ?? {}) as Record<string, string>)) headers[k.toLowerCase()] = v;
     if (this.offline) throw new TypeError('Failed to fetch');
     const r = await this.handle(init.method ?? 'GET', input, headers, typeof init.body === 'string' ? init.body : null);
+    if (this.loseRefResponse && init.method === 'PATCH' && r.status === 200) {
+      this.loseRefResponse = false;
+      throw new TypeError('Failed to fetch');
+    }
     return new Response(r.status === 204 ? null : r.body, { status: r.status, headers: r.headers });
   };
 

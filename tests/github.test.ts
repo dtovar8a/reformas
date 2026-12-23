@@ -188,7 +188,7 @@ describe('sincronizar con GitHub', () => {
     expect(pc.store.getStatus().conflicts).toEqual([]);
   });
 
-  it('cambios aquí y en otro dispositivo: conflicto, sin perder nada; se elige con qué quedarse', async () => {
+  it('cambios aquí y en otro dispositivo a la vez: se queda lo de GitHub y lo de aquí, como versión', async () => {
     const gh = new FakeGitHub();
     const pc = device(gh);
     await pc.repo.create({ name: 'Casa', address: '', notes: '' });
@@ -202,35 +202,134 @@ describe('sincronizar con GitHub', () => {
     await pc.repo.saveDraft('Casa', draft(walls(7)));
     await pc.repo.saveDraft('Piso', draft(walls(1)));
     await pc.store.sync();
-    // Piso sube; Casa no, y no se pisa ni lo de GitHub ni lo de aquí.
-    expect(pc.store.getStatus()).toMatchObject({ state: 'conflict', conflicts: ['Casa'] });
+    expect(pc.store.getStatus()).toMatchObject({ state: 'idle', conflicts: [], pending: 0 });
+    const casa = await pc.repo.load('Casa');
+    expect(Object.keys(casa.draft.plan.walls)).toHaveLength(2);
+    expect(casa.versions.map((v) => [v.number, v.name, Object.keys(v.plan.walls).length])).toEqual([[1, 'Cambios desde PC', 7]]);
+    expect(Object.keys(JSON.parse(gh.files()['Casa/versiones/v001.json']).plan.walls)).toHaveLength(7);
     expect(Object.keys(JSON.parse(gh.files()['Piso/borrador.json']).plan.walls)).toHaveLength(1);
-    expect(Object.keys(JSON.parse(gh.files()['Casa/borrador.json']).plan.walls)).toHaveLength(2);
-    expect(Object.keys((await pc.repo.load('Casa')).draft.plan.walls)).toHaveLength(7);
-    // Sigue en conflicto al volver a abrir la aplicación (está en la copia local).
+    expect(pc.store.getStatus().notices).toEqual([
+      '«Casa» había cambiado aquí y en otro dispositivo a la vez. Se ha quedado lo de GitHub, y lo de este dispositivo está en la versión «Cambios desde PC» (v1).',
+    ]);
+    // El aviso sigue al volver a abrir la aplicación, hasta que se lee.
     const again = device(gh, 'PC', pc.cache);
     await again.store.sync();
-    expect(again.store.getStatus().conflicts).toEqual(['Casa']);
+    expect(again.store.getStatus().notices).toHaveLength(1);
+    await again.store.dismissNotices();
+    expect(again.store.getStatus().notices).toEqual([]);
 
-    // Quedarse con lo de este dispositivo: se sube encima.
-    await again.store.resolve('Casa', 'mine');
-    expect(Object.keys(JSON.parse(gh.files()['Casa/borrador.json']).plan.walls)).toHaveLength(7);
-    expect(again.store.getStatus()).toMatchObject({ state: 'idle', conflicts: [], pending: 0 });
-
-    // Y al revés: quedarse con lo de GitHub.
+    // La misma versión nueva (v002) en los dos: la de aquí pasa a la siguiente.
     await movil.store.sync();
-    await movil.repo.saveDraft('Casa', draft(walls(3)));
+    const version = (name: string, n: number) => ({ format: FORMAT, id: `v-${name}`, number: 2, name, note: '', date: new Date().toISOString(), parent: null, plan: walls(n) });
+    await movil.repo.saveVersion('Casa', version('Del móvil', 3));
     await movil.store.sync();
-    await again.repo.saveDraft('Casa', draft(walls(9)));
+    await again.repo.saveVersion('Casa', version('Del PC', 4));
     await again.store.sync();
-    expect(again.store.getStatus().conflicts).toEqual(['Casa']);
-    await again.store.resolve('Casa', 'theirs');
-    expect(Object.keys((await again.repo.load('Casa')).draft.plan.walls)).toHaveLength(3);
-    expect(Object.keys(JSON.parse(gh.files()['Casa/borrador.json']).plan.walls)).toHaveLength(3);
-    expect(again.store.getStatus()).toMatchObject({ state: 'idle', conflicts: [], pending: 0 });
+    const vs = (await again.repo.load('Casa')).versions.map((v) => [v.number, v.name]);
+    expect(vs).toEqual([
+      [1, 'Cambios desde PC'],
+      [2, 'Del móvil'],
+      [3, 'Del PC (PC)'],
+    ]);
+    expect(JSON.parse(gh.files()['Casa/versiones/v003.json']).name).toBe('Del PC (PC)');
   });
 
-  it('sola: sube tras los cambios, sin commits a medias al copiar, y con un conflicto no insiste', async () => {
+  it('el conflicto del proyecto abierto espera a que se cierre; los muebles propios se juntan', async () => {
+    const gh = new FakeGitHub();
+    const pc = device(gh);
+    await pc.repo.create({ name: 'Casa', address: '', notes: '' });
+    await pc.repo.saveMyFurniture([{ id: 'mf-1', type: 'mesa', label: 'Mesa', width: 120, depth: 80, height: 75, elevation: 0, mirror: false }]);
+    await pc.store.sync();
+    const movil = device(gh, 'Móvil');
+    await movil.store.sync();
+
+    pc.store.setActive('Casa');
+    await movil.repo.saveDraft('Casa', draft(walls(2)));
+    await movil.repo.saveMyFurniture([...(await movil.repo.loadMyFurniture()), { id: 'mf-2', type: 'silla', label: 'Silla', width: 45, depth: 50, height: 90, elevation: 0, mirror: false }]);
+    await movil.store.sync();
+    await pc.repo.saveDraft('Casa', draft(walls(5)));
+    await pc.repo.saveMyFurniture([...(await pc.repo.loadMyFurniture()), { id: 'mf-3', type: 'sofa', label: 'Sofá', width: 200, depth: 90, height: 85, elevation: 0, mirror: false }]);
+    await pc.store.sync();
+    // Abierto: no se toca; los muebles, sí (son de todos los proyectos).
+    expect(pc.store.getStatus()).toMatchObject({ state: 'conflict', conflicts: ['Casa'] });
+    expect(Object.keys((await pc.repo.load('Casa')).draft.plan.walls)).toHaveLength(5);
+    expect((await pc.repo.loadMyFurniture()).map((m) => m.id)).toEqual(['mf-1', 'mf-2', 'mf-3']);
+    expect(JSON.parse(gh.files()['mis-muebles.json']).map((m: { id: string }) => m.id)).toEqual(['mf-1', 'mf-2', 'mf-3']);
+    expect(Object.keys(JSON.parse(gh.files()['Casa/borrador.json']).plan.walls)).toHaveLength(2);
+    // Al cerrarlo, se arregla.
+    pc.store.setActive(null);
+    await pc.store.sync();
+    expect(pc.store.getStatus()).toMatchObject({ state: 'idle', conflicts: [], pending: 0 });
+    const casa = await pc.repo.load('Casa');
+    expect(Object.keys(casa.draft.plan.walls)).toHaveLength(2);
+    expect(Object.keys(casa.versions[0].plan.walls)).toHaveLength(5);
+    expect(pc.store.getStatus().notices.map((n) => n.slice(0, 30))).toEqual(['Tus muebles y precios propios ', '«Casa» había cambiado aquí y e']);
+  });
+
+  it('borrado en un sitio y cambiado en el otro: se queda, cambiado', async () => {
+    const gh = new FakeGitHub();
+    const pc = device(gh);
+    await pc.repo.create({ name: 'Casa', address: '', notes: '' });
+    await pc.repo.create({ name: 'Piso', address: '', notes: '' });
+    await pc.repo.saveVersion('Piso', { format: FORMAT, id: 'v-1', number: 1, name: 'Estado actual', note: '', date: new Date().toISOString(), parent: null, plan: walls(1) });
+    await pc.store.sync();
+    const movil = device(gh, 'Móvil');
+    await movil.store.sync();
+
+    // Casa: el móvil la cambia y el PC la borra. Piso: al revés.
+    await movil.repo.saveDraft('Casa', draft(walls(3)));
+    await movil.repo.remove('Piso');
+    await movil.store.sync();
+    await pc.repo.remove('Casa');
+    await pc.repo.saveDraft('Piso', draft(walls(4)));
+    await pc.store.sync();
+    expect((await pc.repo.list()).map((p) => p.dir).sort()).toEqual(['Casa', 'Piso']);
+    expect(Object.keys((await pc.repo.load('Casa')).draft.plan.walls)).toHaveLength(3);
+    const piso = await pc.repo.load('Piso');
+    expect(Object.keys(piso.draft.plan.walls)).toHaveLength(4);
+    expect(piso.versions).toHaveLength(1);
+    expect(Object.keys(gh.files()).filter((f) => f.startsWith('Piso/')).sort()).toEqual(['Piso/borrador.json', 'Piso/proyecto.json', 'Piso/versiones/v001.json']);
+    expect(pc.store.getStatus().notices).toHaveLength(2);
+    await movil.store.sync();
+    expect((await movil.repo.list()).map((p) => p.dir).sort()).toEqual(['Casa', 'Piso']);
+  });
+
+  it('si algo está dañado no se arregla solo: se elige con qué quedarse', async () => {
+    const gh = new FakeGitHub();
+    const pc = device(gh);
+    await pc.repo.create({ name: 'Casa', address: '', notes: '' });
+    await pc.store.sync();
+    await gh.commitFiles({ 'Casa/borrador.json': JSON.stringify(draft(walls(2))) });
+    await pc.store.write('Casa/borrador.json', '{ dañado');
+    await pc.store.sync();
+    expect(pc.store.getStatus()).toMatchObject({ state: 'conflict', conflicts: ['Casa'] });
+    await pc.store.resolve('Casa', 'theirs');
+    expect(Object.keys((await pc.repo.load('Casa')).draft.plan.walls)).toHaveLength(2);
+    expect(pc.store.getStatus()).toMatchObject({ state: 'idle', conflicts: [], pending: 0 });
+
+    await gh.commitFiles({ 'Casa/borrador.json': JSON.stringify(draft(walls(3))) });
+    await pc.store.write('Casa/borrador.json', '{ dañado otra vez');
+    await pc.store.sync();
+    await pc.store.resolve('Casa', 'mine');
+    expect(gh.files()['Casa/borrador.json']).toBe('{ dañado otra vez');
+  });
+
+  it('si se pierde la respuesta tras subir, al volver no sube otra vez ni da conflicto', async () => {
+    const gh = new FakeGitHub();
+    const pc = device(gh);
+    await pc.repo.create({ name: 'Casa', address: '', notes: '' });
+    await pc.store.sync();
+    await pc.repo.saveDraft('Casa', draft(walls(2)));
+    gh.loseRefResponse = true;
+    await pc.store.sync();
+    expect(pc.store.getStatus()).toMatchObject({ state: 'offline', pending: 1 });
+    const before = commits(gh);
+    await pc.store.sync();
+    expect(commits(gh)).toBe(before);
+    expect(pc.store.getStatus()).toMatchObject({ state: 'idle', pending: 0, conflicts: [], notices: [] });
+  });
+
+  it('sola: sube tras los cambios, sin commits a medias al copiar, y con un conflicto pendiente no insiste', async () => {
     const gh = new FakeGitHub();
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const opts = { fetch: gh.fetch, auto: true, delay: 40, quickDelay: 10, maxWait: 200, retry: 50 };
@@ -249,14 +348,19 @@ describe('sincronizar con GitHub', () => {
       }
     });
     expect(commits(gh)).toBe(before + 1);
-    // Conflicto: deja de llamar a GitHub hasta que algo cambie.
-    await gh.commitFiles({ 'Casa/borrador.json': '{"otro":true}' });
+    // Conflicto en el proyecto abierto: deja de llamar a GitHub hasta que algo cambie.
+    pc.setActive('Casa');
+    await gh.commitFiles({ 'Casa/borrador.json': JSON.stringify(draft(walls(1))) });
     await repo.saveDraft('Casa', draft(walls(2)));
     for (let i = 0; i < 40 && pc.getStatus().state !== 'conflict'; i++) await wait(10);
     expect(pc.getStatus().state).toBe('conflict');
     const calls = gh.log.length;
     await wait(150);
     expect(gh.log.length).toBe(calls);
+    // Al cerrarlo, se arregla solo.
+    pc.setActive(null);
+    for (let i = 0; i < 40 && pc.getStatus().state !== 'idle'; i++) await wait(10);
+    expect(pc.getStatus()).toMatchObject({ state: 'idle', conflicts: [] });
     pc.dispose();
   });
 
