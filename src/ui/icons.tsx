@@ -204,3 +204,18 @@ export const IconNext = () => (
     <path d="M6 5.5v13l9.5-6.5z" fill="currentColor" stroke="none" />
   </Icon>
 );
+export const IconClose = () => (
+  <Icon size={22}>
+    <path d="M6 6l12 12M18 6L6 18" strokeWidth={2} />
+  </Icon>
+);
+export const IconChevronDown = () => (
+  <Icon>
+    <path d="M6 9.5l6 6 6-6" />
+  </Icon>
+);
+export const IconChevronUp = () => (
+  <Icon>
+    <path d="M6 14.5l6-6 6 6" />
+  </Icon>
+);

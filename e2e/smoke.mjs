@@ -2894,6 +2894,37 @@ try {
     const rowBox = await m.locator('dialog[open] .budget-row').first().boundingBox();
     check(overBudget <= 1 && rowBox.height > 40, `el presupuesto, a una columna: cada partida en una ficha (${Math.round(rowBox.height)} px de alto)`);
     await mshot('movil-presupuesto');
+    await ms(() => window.__reformas.useEditor.getState().setDialog(null));
+
+    // La visita y el paseo ocupan la pantalla entera (sin cabecera, panel ni plano pequeño); la barra se
+    // minimiza y se sale con el aspa.
+    const mbox = async (sel) => {
+      const b = await m.locator(sel).first().boundingBox();
+      return b ? [b.x, b.y, b.width, b.height].map(Math.round) : null;
+    };
+    await m.getByRole('button', { name: '3D' }).click();
+    await m.locator('.v3d-canvas').waitFor();
+    await m.getByRole('button', { name: 'Visita virtual' }).click();
+    const mtour = m.getByRole('region', { name: 'Visita virtual' });
+    await mtour.waitFor();
+    await m.waitForTimeout(800);
+    check(JSON.stringify(await mbox('.v3d')) === '[0,0,390,844]' && (await m.getByRole('button', { name: 'Salir de la visita' }).isVisible()) && !(await mtour.getByRole('button', { name: 'Salir', exact: true }).isVisible()), 'en el móvil, la visita ocupa la pantalla entera y se sale con el aspa');
+    await mshot('movil-visita');
+    await mtour.getByRole('button', { name: 'Minimizar los controles' }).click();
+    const pill = await mbox('.tour');
+    check(pill[3] < 60 && (await mtour.getByRole('button', { name: 'Pausa' }).isVisible()) && (await mtour.getByTestId('tour-room').isVisible()), `la barra de la visita se minimiza: queda la pausa y la estancia (${pill[2]} × ${pill[3]} px)`);
+    await mshot('movil-visita-minimizada');
+    await m.getByRole('button', { name: 'Salir de la visita' }).click();
+    await mtour.waitFor({ state: 'detached' });
+    check((await mbox('.v3d'))[1] > 0, 'el aspa vuelve a la vista 3D de siempre');
+    await m.getByRole('button', { name: 'Paseo libre' }).click();
+    const mwalk = m.getByRole('region', { name: 'Paseo' });
+    await mwalk.waitFor();
+    check(JSON.stringify(await mbox('.v3d')) === '[0,0,390,844]' && !(await m.locator('.walk-map').isVisible()) && (await m.locator('.walk-stick').isVisible()), 'el paseo también, sin el plano pequeño y con el mando para andar');
+    check(await mwalk.evaluate((e) => e.classList.contains('is-min')), 'la barra sigue minimizada al pasar al paseo');
+    await mshot('movil-paseo');
+    await m.getByRole('button', { name: 'Salir del paseo' }).click();
+    await mwalk.waitFor({ state: 'detached' });
     await ctx.close();
   }
 

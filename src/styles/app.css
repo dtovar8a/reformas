@@ -3265,6 +3265,94 @@ p {
 .tour-error p {
   margin: 0;
 }
+/* Minimizar la barra de la visita o del paseo: queda una píldora con la pausa (en la visita), la estancia
+   y el botón para volver a enseñarla. */
+.tour-head .tour-min-btn {
+  align-self: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  margin: -6px -8px -6px auto;
+}
+.tour-rec ~ .tour-min-btn,
+.tour-flash ~ .tour-min-btn {
+  margin-left: 2px;
+}
+.tour.is-min {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  max-width: calc(100% - 20px);
+  padding: 4px 8px 4px 4px;
+  border-radius: 999px;
+}
+.tour.is-min .tour-track,
+.tour.is-min .tour-note,
+.tour.is-min .tour-count,
+.tour.is-min .tour-buttons > :not(.tour-play),
+.tour.walk.is-min .tour-buttons {
+  display: none;
+}
+.tour.is-min .tour-buttons {
+  order: -1;
+}
+.tour.is-min .tour-name {
+  font-size: 17px;
+  max-width: min(52vw, 340px);
+}
+.tour.is-min .tour-head .tour-min-btn {
+  margin: 0 -2px 0 2px;
+}
+.tour.walk.is-min {
+  padding-left: 16px;
+}
+.v3d.bars-min .walk-stick {
+  bottom: 80px;
+}
+/* El aspa para salir: solo en el móvil (abajo). */
+.v3d-close {
+  display: none;
+}
+/* En el móvil, la visita y el paseo ocupan la ventana entera: sin cabecera, herramientas, panel ni plano
+   pequeño. Se sale con el aspa de arriba a la derecha. */
+@media (max-width: 640px), (pointer: coarse) and (max-height: 520px) {
+  .v3d.is-touring,
+  .v3d.is-walking {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+  }
+  .v3d-close {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    top: calc(10px + env(safe-area-inset-top));
+    right: calc(10px + env(safe-area-inset-right));
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid var(--hair);
+    background: color-mix(in srgb, var(--paper) 88%, transparent);
+    color: var(--ink);
+    box-shadow: var(--shadow);
+    cursor: pointer;
+    z-index: 4;
+  }
+  .walk-map,
+  .tour-exit {
+    display: none;
+  }
+  .tour {
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    width: calc(100% - 20px);
+    padding: 8px 10px;
+  }
+  .v3d.bars-min .walk-stick {
+    bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .tour-rec::before {
     animation: none;

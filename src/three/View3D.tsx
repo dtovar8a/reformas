@@ -126,6 +126,12 @@ export default function View3D() {
   const touring = !!tourUi;
   const [walkUi, setWalkUi] = useState<WalkUi | null>(null);
   const walking = !!walkUi;
+  // La barra de la visita y la del paseo, minimizadas o no (se recuerda mientras la aplicación está abierta).
+  const [barsMin, setBarsMinState] = useState(barsMinimized);
+  const setBarsMin = useCallback((min: boolean) => {
+    barsMinimized = min;
+    setBarsMinState(min);
+  }, []);
   const mapRef = useRef<HTMLCanvasElement>(null);
   const walkRootRef = useRef<HTMLDivElement>(null);
 
@@ -865,11 +871,11 @@ export default function View3D() {
 
   if (failed) return <div className="v3d v3d-failed muted">{failed}</div>;
   return (
-    <div ref={hostRef} className={`v3d ${touring ? 'is-touring' : ''} ${walking ? 'is-walking' : ''}`}>
+    <div ref={hostRef} className={`v3d ${touring ? 'is-touring' : ''} ${walking ? 'is-walking' : ''} ${firstPerson && barsMin ? 'bars-min' : ''}`}>
       <div ref={layerRef} className="l3d-layer" style={{ display: v3d.labels && !firstPerson ? '' : 'none' }} aria-hidden="true" />
       {obrasPlan && !firstPerson && <ObrasLegend diff={diffWallsCached(obrasPlan, plan)} />}
-      {tourUi && <TourBar ui={tourUi} ctl={ctl} fillRef={fillRef} canRecord={canRecord} />}
-      {walkUi && <WalkBar ui={walkUi} ctl={walkCtl} mapRef={mapRef} rootRef={walkRootRef} />}
+      {tourUi && <TourBar ui={tourUi} ctl={ctl} fillRef={fillRef} canRecord={canRecord} minimized={barsMin} onMinimize={setBarsMin} />}
+      {walkUi && <WalkBar ui={walkUi} ctl={walkCtl} mapRef={mapRef} rootRef={walkRootRef} minimized={barsMin} onMinimize={setBarsMin} />}
       {notice && (
         <div className="canvas-notice" role="status">
           <span>{notice}</span>
@@ -892,6 +898,8 @@ export default function View3D() {
 
 /** La última petición atendida (de la vista entera, no de cada vez que se abre). */
 let seenSeq = 0;
+/** Barras de la visita y del paseo minimizadas: se recuerda al volver a entrar. */
+let barsMinimized = false;
 
 /** Guarda lo que se ve como PNG, con los nombres de las estancias dibujados encima. */
 

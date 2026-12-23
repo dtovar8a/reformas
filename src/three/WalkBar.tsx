@@ -1,11 +1,13 @@
 // Paseo libre, encima de la vista 3D: la estancia en la que está, «Ir a» otra estancia, un plano
 // pequeño con dónde está y hacia dónde mira (un clic en él lleva allí), el mando para andar en las
-// pantallas táctiles y Salir. Teclas: W A S D o flechas para andar (← → giran), Mayús para correr y
+// pantallas táctiles y Salir. Se puede minimizar; en el móvil la vista ocupa la pantalla entera, sin el
+// plano pequeño, y se sale con el aspa de arriba a la derecha. Teclas: W A S D o flechas para andar (← → giran), Mayús para correr y
 // Esc para salir. Con Ctrl, las flechas ← → van de lado y ↑ ↓ suben o bajan la mirada sin moverse.
 
 import { useEffect, useRef, type RefObject } from 'react';
 import { isTyping } from '../ui/keys';
 import type { Vec } from '../model/types';
+import { CloseButton, MinimizeButton } from './TourBar';
 
 export interface WalkUi {
   names: string[];
@@ -33,7 +35,21 @@ const MOVE_KEYS = new Set(['w', 'a', 's', 'd', 'shift', ...ARROWS]);
 /** Lo que se mueve el mando antes de empezar a andar, en partes de su radio. */
 const DEAD = 0.12;
 
-export function WalkBar({ ui, ctl, mapRef, rootRef }: { ui: WalkUi; ctl: WalkControls; mapRef: RefObject<HTMLCanvasElement | null>; rootRef: RefObject<HTMLDivElement | null> }) {
+export function WalkBar({
+  ui,
+  ctl,
+  mapRef,
+  rootRef,
+  minimized,
+  onMinimize,
+}: {
+  ui: WalkUi;
+  ctl: WalkControls;
+  mapRef: RefObject<HTMLCanvasElement | null>;
+  rootRef: RefObject<HTMLDivElement | null>;
+  minimized: boolean;
+  onMinimize(min: boolean): void;
+}) {
   useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
       if (document.querySelector('dialog[open]') || isTyping(e.target) || e.metaKey || e.altKey) return;
@@ -102,6 +118,7 @@ export function WalkBar({ ui, ctl, mapRef, rootRef }: { ui: WalkUi; ctl: WalkCon
 
   return (
     <>
+      <CloseButton label="Salir del paseo" onClick={ctl.exit} />
       <canvas
         ref={mapRef}
         className="walk-map"
@@ -128,12 +145,13 @@ export function WalkBar({ ui, ctl, mapRef, rootRef }: { ui: WalkUi; ctl: WalkCon
       >
         <span ref={knobRef} className="walk-knob" />
       </div>
-      <div ref={rootRef} className="tour walk" role="region" aria-label="Paseo" onPointerDown={(e) => e.stopPropagation()}>
+      <div ref={rootRef} className={`tour walk ${minimized ? 'is-min' : ''}`} role="region" aria-label="Paseo" onPointerDown={(e) => e.stopPropagation()}>
         <div className="tour-head">
           <span className="tour-count">Paseo</span>
           <strong className="tour-name" data-testid="walk-room">
             {ui.names[ui.current] ?? '—'}
           </strong>
+          <MinimizeButton minimized={minimized} onMinimize={onMinimize} />
         </div>
         <div className="tour-buttons">
           <label className="field-inline">
@@ -155,7 +173,7 @@ export function WalkBar({ ui, ctl, mapRef, rootRef }: { ui: WalkUi; ctl: WalkCon
             </select>
           </label>
           <span className="tour-gap" />
-          <button type="button" className="btn btn-small" onClick={ctl.exit} title="Salir del paseo (Esc)">
+          <button type="button" className="btn btn-small tour-exit" onClick={ctl.exit} title="Salir del paseo (Esc)">
             Salir
           </button>
         </div>
