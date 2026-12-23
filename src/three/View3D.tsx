@@ -8,15 +8,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { downloadBlob } from '../ui/download';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { diffWallsCached } from '../model/diff';
 import { num2 } from '../model/format';
 import { ObrasLegend } from '../editor/ObrasLegend';
 import { roomAt } from '../model/rooms';
 import type { Bounds } from '../model/plan';
 import { useEditor, versionPlan } from '../state/editor';
-import { buildModel, CUT_HEIGHT, type Model3D } from './model3d';
-import { buildGroup, disposeGroup, Materials, readPalette, selectFloor, type FloorInfo } from './scene';
+import { CUT_HEIGHT, type Model3D } from './model3d';
+import { selectFloor, type FloorInfo, type Materials } from './scene';
+import { applyPalette, getEngine, groupFor, modelFor, type Engine } from './engine';
 import { buildTimeline, planTour, samplePose, type Timeline, type Tour } from '../model/tour';
 import { TourRecorder, videoMime } from './recorder';
 import { TourBar, type TourControls, type TourUi } from './TourBar';
@@ -132,7 +132,7 @@ export default function View3D() {
   const firstPerson = touring || walking;
   const cut = v3d.cut && !firstPerson;
   const model: Model3D = useMemo(
-    () => buildModel(plan, { cut: cut ? CUT_HEIGHT : null, ref: obrasPlan, furniture: showFurniture, finishes: v3d.finishes }),
+    () => modelFor({ plan, cut: cut ? CUT_HEIGHT : null, ref: obrasPlan, furniture: showFurniture, finishes: v3d.finishes }),
     [plan, cut, obrasPlan, showFurniture, v3d.finishes],
   );
   const selectedKey = v3d.source === 'draft' && selection.room ? (roomAt(draft, selection.room)?.key ?? null) : null;
@@ -143,19 +143,15 @@ export default function View3D() {
   useEffect(() => {
     const host = hostRef.current!;
     const layer = layerRef.current!;
-    let renderer: THREE.WebGLRenderer;
+    // El renderizador, los materiales y los reflejos se reutilizan de una vez a otra (ver engine.ts).
+    let engine: Engine;
     try {
-      // Conserva el último fotograma para poder guardarlo como imagen en cualquier momento.
-      renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+      engine = getEngine();
     } catch {
       setFailed('Este navegador no puede mostrar la vista 3D.');
       return;
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
-    renderer.shadowMap.autoUpdate = false;
-    renderer.domElement.className = 'v3d-canvas';
+    const { renderer, mats } = engine;
     host.prepend(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -180,12 +176,6 @@ export default function View3D() {
     sun.shadow.normalBias = 2;
     scene.add(sun, sun.target);
 
-    const mats = new Materials();
-    // Un entorno de estudio para que los metales, la cerámica y los espejos tengan qué reflejar.
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envScene = new RoomEnvironment();
-    const env = pmrem.fromScene(envScene, 0.04).texture;
-    mats.setEnv(env);
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mats.ground);
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -4;
@@ -193,8 +183,7 @@ export default function View3D() {
     scene.add(ground);
 
     const applyTheme = () => {
-      const p = readPalette();
-      mats.apply(p);
+      const p = applyPalette(mats);
       scene.background = new THREE.Color(p.paper);
       if (ctx.walk) ctx.walk.mapBase = null;
       ctx.request();
@@ -476,15 +465,14 @@ export default function View3D() {
       mo.disconnect();
       mq.removeEventListener('change', applyTheme);
       controls.dispose();
-      if (ctx.model) disposeGroup(ctx.model);
+      // El lienzo se reutiliza: fuera sus escuchadores. El modelo se queda guardado (engine.ts).
+      renderer.domElement.removeEventListener('pointerdown', onDown);
+      renderer.domElement.removeEventListener('pointermove', onMove);
+      renderer.domElement.removeEventListener('pointerup', onUp);
+      renderer.domElement.removeEventListener('pointercancel', onCancel);
+      ctx.model?.removeFromParent();
       ground.geometry.dispose();
-      mats.dispose();
-      env.dispose();
-      envScene.traverse((o) => {
-        if (o instanceof THREE.Mesh) o.geometry.dispose();
-      });
-      pmrem.dispose();
-      renderer.dispose();
+      sun.dispose();
       renderer.domElement.remove();
       layer.replaceChildren();
       ctxRef.current = null;
@@ -496,11 +484,9 @@ export default function View3D() {
     const ctx = ctxRef.current;
     const layer = layerRef.current;
     if (!ctx || !layer) return;
-    if (ctx.model) {
-      ctx.scene.remove(ctx.model);
-      disposeGroup(ctx.model);
-    }
-    ctx.model = buildGroup(model, ctx.mats, selectedRef.current);
+    ctx.model?.removeFromParent();
+    // Si se vuelve del plano sin cambios, el modelo ya está montado.
+    ctx.model = groupFor(model, ctx.mats, selectedRef.current);
     ctx.scene.add(ctx.model);
     const ceil = ctx.model.getObjectByName('techos');
     if (ceil) ceil.visible = !!(ctx.tour || ctx.walk);

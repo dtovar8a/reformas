@@ -647,12 +647,15 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
   },
 
   setNotice(notice) {
+    clearTimeout(noticeTimer);
     set({ notice });
   },
 
   flashNotice(notice, ms = 4500) {
+    // Un aviso nuevo anula el plazo del anterior: si no, el de antes (con el mismo texto) lo quitaría antes de tiempo.
+    clearTimeout(noticeTimer);
     set({ notice });
-    setTimeout(() => {
+    noticeTimer = setTimeout(() => {
       if (get().notice === notice) set({ notice: null });
     }, ms);
   },
@@ -915,6 +918,9 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
   },
 }));
 
+/** Plazo del último aviso pasajero (flashNotice). */
+let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+
 // ---------------------------------------------------------------------------
 // Guardado automático del borrador y de los datos del proyecto
 
@@ -957,6 +963,11 @@ useEditor.subscribe((s, prev) => {
 });
 
 /** ¿Hay cambios respecto a la versión de la que parte el borrador? */
+/** Texto de cada plano, para comparar con la versión de partida sin convertirlo varias veces. */
+const jsonOf = new WeakMap<Plan, string>();
+
 export function isDirty(s: Pick<EditorState, 'doc' | 'baseJson'>): boolean {
-  return planJson(s.doc.plan) !== s.baseJson;
+  let json = jsonOf.get(s.doc.plan);
+  if (json === undefined) jsonOf.set(s.doc.plan, (json = planJson(s.doc.plan)));
+  return json !== s.baseJson;
 }

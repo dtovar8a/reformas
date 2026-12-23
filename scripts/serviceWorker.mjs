@@ -1,5 +1,6 @@
 // Plugin de Vite: al compilar, escribe dist/sw.js a partir de scripts/sw.template.js con todos los
-// ficheros de la compilación y de public/, y una versión que es la huella de esa lista.
+// ficheros de la compilación y de public/, y una versión que es la huella de esa lista. pdf.js (1,7 MB)
+// no se descarga al instalar: se guarda la primera vez que se importa un PDF.
 
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -37,13 +38,16 @@ export function serviceWorker() {
       // De las fuentes, solo woff2 en latín: el navegador no pide los otros alfabetos ni el woff antiguo.
       const unused = (f) => /\.woff$/.test(f) || (/\.woff2$/.test(f) && /cyrillic|greek|vietnamese|hebrew|math|symbols/.test(f));
       const built = Object.keys(bundle).filter((f) => !f.endsWith('.map') && f !== 'index.html' && !unused(f));
-      const files = ['index.html', ...[...new Set([...built, ...publicFiles])].sort()];
+      const onDemand = (f) => /^assets\/pdf[.-]/.test(f);
+      const files = ['index.html', ...[...new Set([...built.filter((f) => !onDemand(f)), ...publicFiles])].sort()];
+      const lazy = built.filter(onDemand).sort();
       const hash = createHash('sha256');
-      for (const f of files) hash.update(f);
+      for (const f of [...files, ...lazy]) hash.update(f);
       for (const f of publicFiles) hash.update(readFileSync(join(pub, f)));
       const source = readFileSync(join(root, 'scripts', 'sw.template.js'), 'utf8')
         .replace('__VERSION__', hash.digest('hex').slice(0, 12))
-        .replace('__FILES__', JSON.stringify(files.map((f) => `./${f}`)));
+        .replace('__FILES__', JSON.stringify(files.map((f) => `./${f}`)))
+        .replace('__LAZY__', JSON.stringify(lazy.map((f) => `./${f}`)));
       this.emitFile({ type: 'asset', fileName: 'sw.js', source });
     },
   };

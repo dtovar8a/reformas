@@ -270,9 +270,17 @@ function straight(room: Room, p: Vec, q: Vec): boolean {
  * Recorrido de la visita. Entra por la puerta de entrada (la marcada como tal o, si no hay, una puerta
  * que dé afuera) y va de estancia en estancia, primero la más cercana y las terrazas al final de cada
  * tramo; al acabar una rama vuelve por donde vino. En cada estancia se para cerca de la puerta, donde
- * más se ve de ella.
+ * más se ve de ella. Se guarda por plano: la visita y el paseo lo piden cada vez que empiezan.
  */
 export function planTour(plan: Plan): Tour {
+  let tour = tours.get(plan);
+  if (!tour) tours.set(plan, (tour = computeTour(plan)));
+  return tour;
+}
+
+const tours = new WeakMap<Plan, Tour>();
+
+function computeTour(plan: Plan): Tour {
   const { rooms } = detectRooms(plan);
   if (!rooms.length) return { path: [], stops: [], unreached: [], note: 'No hay estancias: dibuja los muros que las cierran.' };
   const byKey = new Map(rooms.map((r) => [r.key, r]));

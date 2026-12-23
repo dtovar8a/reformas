@@ -6,8 +6,8 @@
 // (0,2646 mm), como la pantalla: así los textos y los grosores de línea de las capas salen igual que
 // en el lienzo. Se carga aparte (import dinámico) con el renderizador de React a texto.
 
-import { renderToStaticMarkup } from 'react-dom/server';
-import type { CSSProperties } from 'react';
+import { useLayoutEffect, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { diffWalls } from '../model/diff';
 import { furnitureCorners } from '../model/furniture';
 import { date, num2 } from '../model/format';
@@ -134,7 +134,7 @@ function scaleBarSteps(scale: number): { step: number; n: number } {
 const U = (mm: number) => mm / MM;
 const fmt = (v: number) => Math.round(v * 100) / 100;
 
-function Sheet({ plan, refPlan, layout, opts, info, css }: { plan: Plan; refPlan: Plan | null; layout: SheetLayout; opts: SheetOptions; info: SheetInfo; css?: string }) {
+export function Sheet({ plan, refPlan, layout, opts, info, css }: { plan: Plan; refPlan: Plan | null; layout: SheetLayout; opts: SheetOptions; info: SheetInfo; css?: string }) {
   const W = U(layout.w);
   const H = U(layout.h);
   const area = drawArea(layout.w, layout.h, opts.dims);
@@ -272,12 +272,14 @@ export interface SheetInput {
   info: SheetInfo;
 }
 
-/** SVG de la hoja, con su CSS dentro. null si el plano está vacío. */
-export function sheetSvg(input: SheetInput, css: string): { svg: string; layout: SheetLayout } | null {
-  const layout = layoutSheet(input.plan, input.opts);
-  if (!layout) return null;
-  const svg = renderToStaticMarkup(<Sheet plan={input.plan} refPlan={input.refPlan} layout={layout} opts={input.opts} info={input.info} css={css} />);
-  return { svg, layout };
+/**
+ * Dibuja la hoja en un nodo suelto, fuera de la página (su CSS no toca el resto), y pasa su SVG, con
+ * el CSS dentro, a onSvg cada vez que cambia. Así no hace falta el renderizador de servidor de React.
+ */
+export function SheetMarkup({ input, layout, css, onSvg }: { input: SheetInput; layout: SheetLayout; css: string; onSvg: (svg: string) => void }) {
+  const [host] = useState(() => document.createElement('div'));
+  useLayoutEffect(() => onSvg(host.innerHTML), [host, input, layout, css, onSvg]);
+  return createPortal(<Sheet plan={input.plan} refPlan={input.refPlan} layout={layout} opts={input.opts} info={input.info} css={css} />, host);
 }
 
 /** Imprime la hoja desde un marco oculto: el diálogo del navegador deja guardarla en PDF. */

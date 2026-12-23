@@ -7,6 +7,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { FIN, type Fin } from '../furniture/parts';
 import type { RoomUse } from '../model/types';
 import type { Box, FurniturePart, Model3D } from './model3d';
+import { compactGroup } from './batch';
 
 export type ZoneKey = RoomUse | 'none';
 
@@ -214,7 +215,8 @@ const shared = <T extends THREE.BufferGeometry>(g: T): T => {
 };
 const UNIT_BOX = shared(new THREE.BoxGeometry(1, 1, 1));
 const UNIT_EDGES = shared(new THREE.EdgesGeometry(UNIT_BOX));
-const UNIT_BALL = shared(new THREE.SphereGeometry(1, 24, 16));
+// 18 × 12: casi la mitad de triángulos que 24 × 16 y, a la escala de una maceta o una lámpara, igual de redonda.
+const UNIT_BALL = shared(new THREE.SphereGeometry(1, 18, 12));
 const UNIT_DISC = shared(new THREE.CylinderGeometry(1, 1, 1, 48).rotateX(Math.PI / 2));
 const UNIT_CYL = new Map<number, THREE.CylinderGeometry>();
 const unitCyl = (taper: number) => {
@@ -364,7 +366,7 @@ export function buildGroup(m: Model3D, mats: Materials, selectedKey: string | nu
     mesh.receiveShadow = true;
     walls.add(mesh);
   }
-  root.add(walls);
+  root.add(compactGroup(walls));
 
   if (m.structure.length) {
     // Pilares, vigas y patinillos como los muros; la bajante vista, un tubo gris.
@@ -385,7 +387,7 @@ export function buildGroup(m: Model3D, mats: Materials, selectedKey: string | nu
       mesh.userData = { structureId: e.structureId };
       struct.add(mesh);
     }
-    root.add(struct);
+    root.add(compactGroup(struct));
   }
 
   if (m.furniture.length) {
@@ -401,7 +403,7 @@ export function buildGroup(m: Model3D, mats: Materials, selectedKey: string | nu
       mesh.receiveShadow = part.m !== 'glass' && !lit;
       furn.add(mesh);
     }
-    root.add(furn);
+    root.add(compactGroup(furn));
   }
 
   if (m.demolished.length || m.added.length) {
@@ -410,7 +412,7 @@ export function buildGroup(m: Model3D, mats: Materials, selectedKey: string | nu
     // Lo nuevo, en rojo y un pelo más grande para que tape el muro; lo derribado, como un fantasma amarillo.
     for (const b of m.added) obras.add(boxMesh(b, mats.addedFaces, 0.8));
     for (const b of m.demolished) obras.add(boxMesh(b, mats.demo));
-    root.add(obras);
+    root.add(compactGroup(obras));
   }
   return root;
 }
@@ -439,6 +441,8 @@ function partMesh(part: FurniturePart, mats: Materials): THREE.Mesh {
 
 export function disposeGroup(g: THREE.Object3D): void {
   g.traverse((o) => {
+    // Las instancias llevan sus matrices en la tarjeta gráfica aunque la geometría sea compartida.
+    if (o instanceof THREE.InstancedMesh) o.dispose();
     if ((o instanceof THREE.Mesh || o instanceof THREE.LineSegments) && !o.geometry.userData.shared) o.geometry.dispose();
   });
 }

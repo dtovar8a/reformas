@@ -9,7 +9,7 @@ import { exportProjects } from '../storage/transfer';
 import { rotLabel } from '../state/viewMath';
 import { Dialog } from '../ui/Dialog';
 import { downloadBlob } from '../ui/download';
-import { PAPERS, printSheet, SCALES, sheetCss, sheetPng, sheetSvg, type Orientation, type Paper, type SheetOptions } from './exportSheet';
+import { layoutSheet, PAPERS, printSheet, SCALES, sheetCss, sheetPng, SheetMarkup, type Orientation, type Paper, type SheetInput, type SheetOptions } from './exportSheet';
 
 export default function ExportDialog({ onClose }: { onClose: () => void }) {
   const draft = useEditor((s) => s.doc.plan);
@@ -35,12 +35,15 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
   const sourceLabel = version ? `v${version.number} · ${version.name}` : 'Borrador';
   const name = meta?.name ?? 'Reforma';
   const css = useMemo(() => sheetCss(), []);
-  const sheet = useMemo(
-    () => sheetSvg({ plan, refPlan, opts, info: { project: name, address: meta?.address ?? '', source: sourceLabel, date: today } }, css),
-    [plan, refPlan, opts, name, meta?.address, sourceLabel, today, css],
+  const input: SheetInput = useMemo(
+    () => ({ plan, refPlan, opts, info: { project: name, address: meta?.address ?? '', source: sourceLabel, date: today } }),
+    [plan, refPlan, opts, name, meta?.address, sourceLabel, today],
   );
+  const layout = useMemo(() => layoutSheet(input.plan, input.opts), [input]);
+  // El SVG de la hoja lo da SheetMarkup (más abajo) al dibujarla fuera de la página.
+  const [svg, setSvg] = useState<string | null>(null);
+  const sheet = layout && svg ? { svg, layout } : null;
   const preview = useMemo(() => (sheet ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sheet.svg)}` : null), [sheet]);
-  const layout = sheet?.layout;
   const file = `${name} - ${sourceLabel.replace(' · ', ' ')} - 1-${layout?.scale ?? ''}`;
 
   const run = async (fn: () => Promise<void>) => {
@@ -182,6 +185,7 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
           ) : (
             <p className="muted">El plano está vacío.</p>
           )}
+          {layout && <SheetMarkup input={input} layout={layout} css={css} onSvg={setSvg} />}
         </div>
       </div>
     </Dialog>

@@ -19,7 +19,12 @@ import {
   worldToScreen,
   type View,
 } from '../src/state/viewMath';
-import { layoutSheet, sheetSvg, type SheetOptions } from '../src/editor/exportSheet';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { layoutSheet, Sheet, type SheetInput, type SheetOptions } from '../src/editor/exportSheet';
+
+/** SVG de la hoja (en la app lo da SheetMarkup, que necesita el navegador). */
+const sheetSvg = (input: SheetInput) => renderToStaticMarkup(createElement(Sheet, { ...input, layout: layoutSheet(input.plan, input.opts)!, css: '' }));
 import { MemoryStore } from './memoryStore';
 
 const vp = { w: 800, h: 600 };
@@ -214,8 +219,8 @@ describe('girar la vista (hoja impresa)', () => {
   it('el plano va girado en la hoja y los textos, derechos', () => {
     const plan = st().doc.plan;
     const info = { project: 'Piso', address: '', source: 'Borrador', date: '2026-12-21T10:00:00Z' };
-    const straight = sheetSvg({ plan, refPlan: null, opts, info }, '')!.svg;
-    const turned = sheetSvg({ plan, refPlan: null, opts: { ...opts, rotation: 90 }, info }, '')!.svg;
+    const straight = sheetSvg({ plan, refPlan: null, opts, info });
+    const turned = sheetSvg({ plan, refPlan: null, opts: { ...opts, rotation: 90 }, info });
     expect(straight).not.toMatch(/scale\([\d.]+\) rotate\(90\)/);
     expect(turned).toMatch(/class="sheet-plan" transform="translate\([^)]*\) scale\([\d.]+\) rotate\(90\)"/);
     // La superficie de la estancia, derecha: su grupo gira al revés que el plano.

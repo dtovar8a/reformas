@@ -448,6 +448,27 @@ try {
   await page.getByRole('button', { name: 'Guardar imagen' }).click();
   const file = await dl;
   check(/3D\.png$/.test(file.suggestedFilename()), `guarda la vista como imagen (${file.suggestedFilename()})`);
+  // Al volver del plano a 3D se reutiliza el motor (el mismo lienzo, ya preparado) y sigue pintando.
+  await page.evaluate(() => (document.querySelector('.v3d-canvas').dataset.mark = '1'));
+  await page.keyboard.press('2');
+  await page.locator('.canvas').waitFor();
+  check((await page.locator('.v3d-canvas').count()) === 0, 'en el plano no queda el lienzo 3D');
+  await page.getByRole('button', { name: '3D', exact: true }).click();
+  await page.locator('.l3d-layer[data-ready="1"]').waitFor({ timeout: 20000 });
+  await page.waitForTimeout(400);
+  const again = await page.evaluate(() => {
+    const c = document.querySelector('.v3d-canvas');
+    const t = document.createElement('canvas');
+    t.width = 64;
+    t.height = 64;
+    const g = t.getContext('2d');
+    g.drawImage(c, 0, 0, 64, 64);
+    const d = g.getImageData(0, 0, 64, 64).data;
+    const colours = new Set();
+    for (let i = 0; i < d.length; i += 4) colours.add(`${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`);
+    return { reused: c.dataset.mark === '1', colours: colours.size, labels: document.querySelectorAll('.l3d-name').length };
+  });
+  check(again.reused && again.colours > 8 && again.labels >= 2, `al volver a 3D reutiliza el motor y pinta la escena (${again.colours} tonos, ${again.labels} nombres)`);
   await page.keyboard.press('2');
   await page.locator('.canvas').waitFor();
   check(true, 'vuelve a 2D con la tecla 2');
@@ -2330,6 +2351,18 @@ try {
     return key ? (await (await caches.open(key)).keys()).length : 0;
   });
   check(cachedFiles >= 20, `el service worker guarda la aplicación (${cachedFiles} ficheros)`);
+  // pdf.js (1,7 MB) no se descarga al instalar: se guarda la primera vez que se pide.
+  const lazyPdf = await page.evaluate(async () => {
+    const sw = await (await fetch('./sw.js')).text();
+    const files = JSON.parse(sw.match(/const FILES = (.*);/)[1]);
+    const lazy = JSON.parse(sw.match(/const LAZY = (.*);/)[1]);
+    const url = lazy.find((f) => f.endsWith('.js'));
+    if (url) await (await fetch(url)).blob();
+    const key = (await caches.keys()).find((k) => k.startsWith('reformas-'));
+    const kept = url && key ? !!(await (await caches.open(key)).match(url, { ignoreVary: true })) : false;
+    return { installed: files.filter((f) => /pdf/.test(f)).length, lazy: lazy.length, kept };
+  });
+  check(lazyPdf.installed === 0 && lazyPdf.lazy >= 2 && lazyPdf.kept, `pdf.js no se instala de entrada y se guarda al usarlo (${JSON.stringify(lazyPdf)})`);
   await page.getByText('Borrador guardado').waitFor();
   await page.context().setOffline(true);
   await page.reload();

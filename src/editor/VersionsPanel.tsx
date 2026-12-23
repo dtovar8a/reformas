@@ -1,6 +1,6 @@
 // Panel de versiones: estado del borrador, guardar versión, abrir una anterior, editarla y borrarla.
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { dateTime } from '../model/format';
 import type { Id, VersionInfo } from '../model/types';
 import { isDirty, useEditor, versionPlan } from '../state/editor';
@@ -10,7 +10,12 @@ import { Confirm, Dialog } from '../ui/Dialog';
 export function useDirty(): boolean {
   const plan = useEditor((s) => s.doc.plan);
   const baseJson = useEditor((s) => s.baseJson);
-  return useMemo(() => isDirty({ doc: { plan, bg: null }, baseJson }), [plan, baseJson]);
+  // Mientras se arrastra algo no se compara en cada movimiento: se mira al soltar.
+  const dragging = useEditor((s) => s.gestureBase !== null);
+  const checked = useRef(plan);
+  if (!dragging) checked.current = plan;
+  const p = checked.current;
+  return useMemo(() => isDirty({ doc: { plan: p, bg: null }, baseJson }), [p, baseJson]);
 }
 
 export function VersionsPanel({ onSave }: { onSave: () => void }) {

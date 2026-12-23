@@ -121,7 +121,7 @@ Las medidas están en centímetros. Los JSON se pueden leer y copiar a mano. Las
 
 ## Aplicación instalable y sin conexión
 
-Desde Chrome o Edge, el icono de instalar de la barra de direcciones (o el menú → **Instalar Reformas**) la deja como una aplicación más, con su ventana e icono. La primera visita guarda la aplicación en el navegador y después funciona sin conexión (los proyectos ya están en tu equipo). Cuando se publica una versión nueva, sale un aviso **Actualizar**: la aplicación guarda lo pendiente y se recarga.
+Desde Chrome o Edge, el icono de instalar de la barra de direcciones (o el menú → **Instalar Reformas**) la deja como una aplicación más, con su ventana e icono. La primera visita guarda la aplicación en el navegador y después funciona sin conexión (los proyectos ya están en tu equipo). Lo único que no se guarda de entrada es el lector de PDF (pesa 1,7 MB): se guarda la primera vez que importas un PDF y a partir de ahí también funciona sin conexión. Cuando se publica una versión nueva, sale un aviso **Actualizar**: la aplicación guarda lo pendiente y se recarga.
 
 ## Desarrollo
 
