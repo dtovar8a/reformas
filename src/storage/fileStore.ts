@@ -1,13 +1,17 @@
-// Un "sistema de ficheros" mínimo con dos implementaciones: una carpeta del disco (API de acceso
-// al sistema de archivos, Chrome y Edge) o el propio navegador (IndexedDB). Las rutas usan "/" y
-// la raíz es "".
+// Un "sistema de ficheros" mínimo con dos implementaciones aquí: una carpeta del disco (API de acceso
+// al sistema de archivos, Chrome y Edge) o el propio navegador (IndexedDB). La tercera, un repositorio
+// privado de GitHub, está en githubStore.ts. Las rutas usan "/" y la raíz es "".
 
 import { idbDelete, idbGet, idbKeys, idbSet, prefixRange } from './idb';
 
 export interface FileStore {
-  readonly kind: 'carpeta' | 'navegador';
+  readonly kind: 'carpeta' | 'navegador' | 'github';
   /** Nombre que se enseña al usuario. */
   readonly label: string;
+  /** Trae lo cambiado en otro sitio (GitHub), sin esperar más de lo indicado. */
+  refresh?(timeoutMs?: number): Promise<void>;
+  /** El proyecto abierto en el editor: sus ficheros no se cambian por debajo mientras está abierto. */
+  setActive?(dir: string | null): void;
   listDirs(path: string): Promise<string[]>;
   listFiles(path: string): Promise<string[]>;
   readText(path: string): Promise<string | null>;

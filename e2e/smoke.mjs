@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
+import { FakeGitHub } from '../tests/fakeGitHub.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'e2e', 'out');
@@ -19,7 +20,9 @@ const browser = await chromium.launch({ channel: process.env.E2E_CHANNEL ?? 'mse
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
-page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+/** Los 404, 409 y 401 de GitHub (simulado) son respuestas que la aplicación espera y trata: no son errores de la página. */
+const githubNoise = (m) => /^Failed to load resource/.test(m.text()) && (m.location()?.url ?? '').startsWith('https://api.github.com/');
+page.on('console', (m) => m.type() === 'error' && !githubNoise(m) && errors.push(m.text()));
 
 let step = 0;
 const shot = async (name) => page.screenshot({ path: join(out, `${String(++step).padStart(2, '0')}-${name}.png`) });
@@ -2890,6 +2893,128 @@ try {
     const rowBox = await m.locator('dialog[open] .budget-row').first().boundingBox();
     check(overBudget <= 1 && rowBox.height > 40, `el presupuesto, a una columna: cada partida en una ficha (${Math.round(rowBox.height)} px de alto)`);
     await mshot('movil-presupuesto');
+    await ctx.close();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Guardar en GitHub (simulado, sin red ni código de acceso): el PC conecta con un repositorio privado
+  // vacío y copia los proyectos que tenía en el navegador; el móvil conecta y los ve; lo que cambia uno le
+  // llega al otro; sin conexión se espera; y un cambio a la vez en los dos se resuelve sin perder nada.
+  {
+    const gh = new FakeGitHub({ owner: 'usuaria', repo: 'reformas-datos', token: 'github_pat_prueba' });
+    const offline = new Set();
+    const routeGitHub = (ctx, who) =>
+      ctx.route('https://api.github.com/**', async (route) => {
+        if (offline.has(who)) return route.abort('internetdisconnected');
+        const req = route.request();
+        const r = await gh.handle(req.method(), req.url(), req.headers(), req.postData());
+        await route.fulfill({ status: r.status, headers: r.headers, body: r.body });
+      });
+    const badge = (p) => p.locator('.sync-badge').first();
+    /** Espera a que se cumpla algo de GitHub (simulado): lo sube la aplicación cuando le toca. */
+    const until = async (fn, ms = 15000) => {
+      for (const end = Date.now() + ms; !fn() && Date.now() < end; ) await page.waitForTimeout(100);
+      return fn();
+    };
+    const notes = () => JSON.parse(gh.files()['Desde el móvil/proyecto.json'] ?? '{}').notes;
+    const waitBadge = (p, s) => p.locator(`.sync-badge[data-state="${s}"]`).first().waitFor({ timeout: 15000 });
+    const connect = async (p, { token, device }) => {
+      await p.getByLabel('Tu usuario de GitHub').fill('usuaria');
+      await p.getByLabel('Código de acceso').fill(token);
+      if (device) await p.getByLabel('Este dispositivo').fill(device);
+      await p.getByRole('button', { name: 'Conectar' }).click();
+    };
+
+    await routeGitHub(page.context(), 'pc');
+    await page.evaluate(() => localStorage.setItem('reformas.syncDelay', '300'));
+    await page.goto(`${url}#/`);
+    await page.locator('.project-card').first().waitFor();
+    const before = await page.locator('.project-card').count();
+    await page.getByRole('button', { name: 'Cambiar' }).click();
+    check((await page.locator('.choice').count()) === 3, 'se puede guardar en una carpeta, en el navegador o en GitHub');
+    await page.getByRole('button', { name: /En GitHub/ }).click();
+    await connect(page, { token: 'github_pat_otro', device: 'PC' });
+    await page.locator('.github-form .error').waitFor();
+    check(/no es válido o ha caducado/.test(await page.locator('.github-form .error').innerText()), 'con un código de acceso que no vale, lo dice');
+    gh.isPrivate = false;
+    await connect(page, { token: gh.token, device: 'PC' });
+    await page.getByText(/es público/).waitFor();
+    check(true, 'no conecta con un repositorio público');
+    gh.isPrivate = true;
+    check(await page.getByLabel(/Copiar a GitHub/).isChecked(), `ofrece copiar a GitHub los ${before} proyectos del navegador`);
+    await shot('github-conectar');
+    await page.getByRole('button', { name: 'Conectar' }).click();
+    await page.getByRole('heading', { name: 'Proyectos' }).waitFor({ timeout: 20000 });
+    await waitBadge(page, 'idle');
+    check(/en GitHub \(«usuaria\/reformas-datos»\)/.test(await page.locator('.projects-head').innerText()), 'la lista dice que los proyectos están en GitHub, y que está sincronizado');
+    const files = Object.keys(gh.files());
+    const copied = files.filter((f) => f.endsWith('/proyecto.json')).length;
+    check(copied === before && (await page.locator('.project-card').count()) === before, `los ${before} proyectos están en GitHub (${files.length} ficheros)`);
+    check(gh.history().length === 2 && gh.history()[1].startsWith('Reformas (PC): '), `todo en un commit tras preparar el repositorio vacío: «${gh.history()[1].slice(0, 60)}…»`);
+    await shot('github-proyectos');
+
+    // El móvil conecta y ve lo mismo.
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    await routeGitHub(ctx, 'movil');
+    const m = await ctx.newPage();
+    m.on('pageerror', (e) => errors.push(`móvil GitHub: ${e}`));
+    m.on('console', (msg) => msg.type() === 'error' && !githubNoise(msg) && errors.push(`móvil GitHub: ${msg.text()}`));
+    await m.goto(url);
+    await m.evaluate(() => localStorage.setItem('reformas.syncDelay', '300'));
+    await m.getByRole('button', { name: /En GitHub/ }).click();
+    await connect(m, { token: gh.token, device: 'Móvil' });
+    await m.getByRole('heading', { name: 'Proyectos' }).waitFor({ timeout: 20000 });
+    await m.locator('.project-card').nth(before - 1).waitFor();
+    const names = async (p) => (await p.locator('.project-name').allInnerTexts()).sort();
+    check(JSON.stringify(await names(m)) === JSON.stringify(await names(page)), `el móvil ve los mismos proyectos (${before})`);
+    await m.screenshot({ path: join(out, `${String(++step).padStart(2, '0')}-github-movil.png`) });
+
+    // Un proyecto nuevo en el móvil le llega al PC al volver a la aplicación.
+    await m.getByRole('button', { name: /Nuevo proyecto/ }).click();
+    await m.getByLabel('Nombre').fill('Desde el móvil');
+    await m.getByRole('button', { name: 'Crear y abrir' }).click();
+    await m.locator('.canvas').waitFor();
+    await m.getByRole('button', { name: 'Proyectos' }).click();
+    check(await until(() => gh.history().includes('Reformas (Móvil): Desde el móvil')), 'el móvil sube el proyecto nuevo');
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.getByText('Desde el móvil').waitFor({ timeout: 15000 });
+    check(true, 'al volver a la aplicación, el PC ve el proyecto creado en el móvil');
+
+    // Abierto en el PC: la cabecera dice si está subido; un cambio sube solo.
+    const card = (p, name) => p.locator('.project-card').filter({ has: p.getByText(name, { exact: true }) });
+    await card(page, 'Desde el móvil').locator('.project-open').click();
+    await page.locator('.canvas').waitFor();
+    check(await page.locator('.head-sync').isVisible(), 'en el editor, la cabecera dice el estado de la sincronización');
+    await state(() => window.__reformas.useEditor.getState().rotateView(90));
+    check(await until(() => JSON.parse(gh.files()['Desde el móvil/proyecto.json'] ?? '{}').viewRotation === 90), 'lo cambiado en el editor sube solo a GitHub');
+    await page.getByRole('button', { name: 'Proyectos' }).click();
+
+    // Sin conexión, el PC sigue y avisa; el móvil cambia lo mismo; al volver la conexión, conflicto.
+    offline.add('pc');
+    await card(page, 'Desde el móvil').getByRole('button', { name: 'Editar datos' }).click();
+    await page.getByLabel('Notas').fill('Notas del PC');
+    await page.getByRole('button', { name: 'Guardar', exact: true }).click();
+    await page.locator('.sync-badge[data-state="offline"]', { hasText: 'pendiente de subir' }).waitFor({ timeout: 15000 });
+    check(/Sin conexión · pendiente de subir/.test(await badge(page).innerText()), 'sin conexión, avisa de que hay cambios por subir');
+    // El móvil se pone al día (lo de antes del PC) y cambia lo mismo.
+    await m.evaluate(() => window.__reformas.github.sync());
+    await card(m, 'Desde el móvil').getByRole('button', { name: 'Editar datos' }).click();
+    await m.getByLabel('Notas').fill('Notas del móvil');
+    await m.getByRole('button', { name: 'Guardar', exact: true }).click();
+    await m.getByText('Notas del móvil').waitFor();
+    check(await until(() => notes() === 'Notas del móvil'), 'mientras, el móvil cambia lo mismo y lo sube');
+    offline.delete('pc');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.locator('.conflict-box').waitFor({ timeout: 15000 });
+    check(/«Desde el móvil»/.test(await page.locator('.conflict-box').innerText()) && (await page.locator('.project-card.has-conflict').count()) === 1, 'cambiado en los dos a la vez: lo dice y no pisa nada');
+    check(notes() === 'Notas del móvil' && (await card(page, 'Desde el móvil').innerText()).includes('Notas del PC'), 'GitHub sigue con lo del móvil y el PC con lo suyo');
+    await shot('github-conflicto');
+    await page.locator('.conflict-box').getByRole('button', { name: 'Quedarme con lo de GitHub' }).click();
+    await page.getByRole('button', { name: 'Traer lo de GitHub' }).click();
+    await page.locator('.conflict-box').waitFor({ state: 'detached' });
+    await waitBadge(page, 'idle');
+    check((await card(page, 'Desde el móvil').innerText()).includes('Notas del móvil'), 'al quedarse con lo de GitHub, el PC tiene lo del móvil');
+    check(gh.history().some((h) => h.startsWith('Reformas (PC)')) && gh.history().some((h) => h.startsWith('Reformas (Móvil)')), `el historial de GitHub dice desde dónde se guardó cada cambio (${gh.history().length} commits)`);
     await ctx.close();
   }
 

@@ -49,7 +49,12 @@ export function App() {
   if (!status) screen = <div className="screen-message muted">Cargando…</div>;
   else if (!repo || changing) {
     screen = (
-      <StorageScreen pending={status.state === 'needs-permission' && !changing ? status.handle : null} onReady={ready} onCancel={changing ? () => setChanging(false) : undefined} />
+      <StorageScreen
+        pending={status.state === 'needs-permission' && !changing ? status.handle : null}
+        current={changing ? store : null}
+        onReady={ready}
+        onCancel={changing ? () => setChanging(false) : undefined}
+      />
     );
   } else if (route.project) {
     screen = (

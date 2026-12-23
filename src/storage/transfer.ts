@@ -54,7 +54,7 @@ export interface ImportResult {
   errors: string[];
 }
 
-const TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp', svg: 'image/svg+xml' };
+export const MIME_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp', svg: 'image/svg+xml' };
 
 /** Ruta segura dentro del .zip: sin «..», sin unidades ni rutas absolutas, y sin lo que añade macOS. */
 function safePath(path: string): string | null {
@@ -119,7 +119,7 @@ export async function importProjects(repo: Repository, files: { name: string; da
           if (!p.startsWith(pre) || p === `${pre}${PROJECT}`) continue;
           const rel = p.slice(pre.length);
           const ext = rel.split('.').pop()?.toLowerCase() ?? '';
-          await repo.fs.write(`${dir}/${rel}`, ext === 'json' ? dec.decode(data) : new Blob([data as BlobPart], { type: TYPES[ext] ?? 'application/octet-stream' }));
+          await repo.fs.write(`${dir}/${rel}`, ext === 'json' ? dec.decode(data) : new Blob([data as BlobPart], { type: MIME_TYPES[ext] ?? 'application/octet-stream' }));
         }
         // El proyecto.json, el último: hasta tenerlo, la carpeta no sale en la lista.
         await repo.fs.write(`${dir}/${PROJECT}`, stableJson({ ...raw, name }, 2));
@@ -151,6 +151,32 @@ export async function importProjects(repo: Repository, files: { name: string; da
         result.prices += add.length;
       }
     }
+  }
+  return result;
+}
+
+/**
+ * Copia a otro sitio de guardado (de la carpeta o el navegador a GitHub) los proyectos que no tiene ya
+ * (por su id, para no duplicarlos si se copia dos veces), con los muebles propios y los precios.
+ */
+export async function copyProjects(from: Repository, to: Repository): Promise<ImportResult> {
+  const have = new Set((await to.list()).map((p) => p.meta.id));
+  const dirs = (await from.list()).filter((p) => !have.has(p.meta.id)).map((p) => p.dir);
+  if (dirs.length) return importProjects(to, [{ name: from.fs.label, data: await exportProjects(from, dirs) }]);
+  // Sin proyectos que copiar: solo los comunes que falten.
+  const result: ImportResult = { projects: [], furniture: 0, prices: 0, errors: [] };
+  const mine = await to.loadMyFurniture();
+  const ids = new Set(mine.map((m) => m.id));
+  const furniture = (await from.loadMyFurniture()).filter((m) => !ids.has(m.id));
+  if (furniture.length) {
+    await to.saveMyFurniture([...mine, ...furniture]);
+    result.furniture = furniture.length;
+  }
+  const prices = await to.loadPrices();
+  const add = Object.entries(await from.loadPrices()).filter(([k]) => !(k in prices));
+  if (add.length) {
+    await to.savePrices({ ...prices, ...Object.fromEntries(add) });
+    result.prices = add.length;
   }
   return result;
 }

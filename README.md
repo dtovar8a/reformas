@@ -2,13 +2,14 @@
 
 Aplicación web personal para diseñar reformas de viviendas: se importa el plano, se calca en 2D (o se detectan solos sus muros, puertas y ventanas), se reestructura (muros, puertas y ventanas), se ven las estancias con su superficie, se comparan versiones (obras y m²), se amuebla con un catálogo de muebles, se guardan versiones y se ve todo en 3D.
 
-Es una web estática (se publica en GitHub Pages) y no usa servidor ni IA: todo se hace en el navegador y los proyectos se guardan en una carpeta de tu disco o en el propio navegador.
+Es una web estática (se publica en GitHub Pages) y no usa servidor ni IA: todo se hace en el navegador y los proyectos se guardan en una carpeta de tu disco, en el propio navegador o en un repositorio privado tuyo de GitHub (para tener los mismos en el ordenador y en el móvil).
 
 ## Uso
 
 1. Al abrirla por primera vez, elige dónde guardar los proyectos:
    - **En una carpeta de tu disco** (Chrome o Edge en un ordenador). Recomendado: si la carpeta está en OneDrive, tienes copia de seguridad y los proyectos en cualquier equipo.
    - **En este navegador** (cualquier navegador). Los proyectos se pierden si se borran los datos de navegación.
+   - **En GitHub** (cualquier navegador, también en el móvil). Los mismos proyectos en todos tus dispositivos, en un repositorio privado tuyo. Ver [Guardar en GitHub](#guardar-en-github).
 2. Crea un proyecto, por ejemplo «Reforma Mayor, 1 2ºB». Vacío, el plano ofrece las dos formas de empezar: **Importar plano** (para calcarlo) o **Dibujar muros** desde cero.
 3. Importa el plano (imagen, PDF o DXF) con **Importar plano**, en el proyecto vacío, o con **Importar plano de fondo…**, en **Propiedades** sin nada seleccionado (la pestaña **Plano de fondo** sale cuando hay uno), y **fija la escala**: haz clic en los dos extremos de una medida que conozcas y escribe cuánto mide. Un DXF ya trae la escala: al importarlo eliges las unidades (si el fichero no las dice, se deducen por el tamaño) y las capas que se ven y las que tienen muros; las de cotas, textos, muebles y tramas salen apagadas. Los DWG hay que guardarlos antes como DXF (desde el programa de CAD o con un conversor gratuito como ODA File Converter).
 4. Con la escala fijada, **Detectar muros, puertas y ventanas** busca en el plano de fondo los muros (con su grosor: exterior desde 20 cm, tabique por debajo), las puertas (por el arco de la hoja), las ventanas (por las líneas de la carpintería) y los pasos. Si el plano es un PDF de CAD o un DXF, usa sus líneas, que son más precisas que la imagen. Lo encontrado se ve en azul sobre el fondo: un clic en un muro, una puerta o una ventana lo quita o lo vuelve a poner, y los ajustes (grosor mínimo y máximo, umbral de oscuro en imágenes) vuelven a buscar. **Pasar al plano** lo añade a lo dibujado o lo sustituye, en un solo paso que se deshace con Ctrl+Z. No usa IA: busca bandas oscuras de grosor de muro, pares de líneas paralelas y arcos. En un DXF, las capas de pilares (con «pilar», «column» o «soporte» en el nombre) no forman muros: cada contorno cerrado y pequeño (rectángulo o círculo) pasa al plano como pilar.
@@ -118,6 +119,26 @@ En la lista de proyectos, **Exportar** (en cada proyecto) descarga un `.zip` con
 - Cada proyecto importado va a una carpeta nueva; si ya hay uno con ese nombre, la copia se llama igual con « (2)». Los muebles propios y los precios se añaden a los que ya hay, sin cambiar ninguno.
 - El `.zip` es una carpeta de proyectos como la de guardar en el disco (se abre con el Explorador de Windows), e Importar también lee un `.zip` hecho a mano de una carpeta de proyecto.
 
+### Guardar en GitHub
+
+Para tener los mismos proyectos en el ordenador, la tableta y el móvil, sin servidor: la aplicación los guarda en un repositorio **privado** de tu cuenta de GitHub, con la misma estructura de carpetas que en el disco, y llama a la API de GitHub desde el navegador.
+
+1. Crea en GitHub un repositorio privado, por ejemplo `reformas-datos`. Puede estar vacío: la aplicación lo prepara con un `README.md`.
+2. Crea un código de acceso **Fine-grained** (GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens): en *Repository access*, solo ese repositorio; en *Permissions → Contents*, **Read and write**. Elige cuándo caduca.
+3. En la aplicación, **En GitHub** (al empezar, o **Cambiar** en la lista de proyectos): tu usuario, el repositorio, el código y el nombre del dispositivo (sale en el historial). Si ya tenías proyectos en una carpeta o en el navegador, se ofrece copiarlos a GitHub (los que ya están no se duplican).
+4. En cada dispositivo, lo mismo. Puedes usar un código distinto en cada uno, para anularlo por separado si pierdes el móvil.
+
+El código de acceso se guarda solo en ese navegador; la conexión no se hace si el repositorio es público. **Olvidar la conexión en este navegador** borra el código y la copia local.
+
+Cómo sincroniza:
+
+- La aplicación trabaja con una **copia local** en el navegador: va igual de rápida y funciona sin conexión.
+- **Sube por tandas**, todo lo cambiado en un solo commit: el borrador del proyecto abierto, tras un rato sin cambios (20 s, o como mucho cada 3 minutos); lo demás (versiones, presupuesto, proyectos nuevos o borrados, datos del proyecto), enseguida; y lo pendiente, al dejar la aplicación (cambiar de app en el móvil, otra pestaña).
+- **Baja lo nuevo** al abrir la aplicación, al entrar en la lista de proyectos, al abrir un proyecto y al volver a la aplicación. Lo que llegue para el proyecto abierto espera a que se cierre.
+- El estado se ve en la lista de proyectos y en la cabecera del editor: **Sincronizado**, **Pendiente de subir**, **Sincronizando…**, **Sin conexión** (se reintenta solo) o el error (código de acceso caducado o sin permiso de escritura).
+- Si un proyecto ha cambiado **aquí y en otro dispositivo** a la vez (por ejemplo, con el móvil sin conexión), no se pisa nada: ese proyecto deja de sincronizarse y la lista de proyectos lo avisa, con **Quedarme con lo de este dispositivo** (se sube encima; lo otro queda en el historial de GitHub) o **Quedarme con lo de GitHub** (se descarta lo de aquí que no se había subido).
+- Cada subida es un commit: el historial de GitHub guarda todos los estados anteriores.
+
 ## Cómo se guardan los proyectos
 
 Cada proyecto es una carpeta, y junto a ellas está el catálogo de muebles propios:
@@ -163,7 +184,7 @@ La compilación genera también `dist/sw.js` (el service worker, con la lista de
 | Carpeta | Contenido |
 |---|---|
 | `src/model` | Modelo del plano y operaciones puras: muros, nudos, huecos, partir, unir, mover, escalar; estancias (`rooms.ts`), obras entre dos planos (`diff.ts`), muebles con su imán (`furniture.ts`), grupos de muebles (`groups.ts`), aspecto de los habitantes (`figures.ts`), acabados con sus medidas (`finishes.ts`), aspecto y posición de las puertas (`doors.ts`), apertura, hojas y persiana de las ventanas (`windows.ts`), instalaciones (`fixtures.ts`), estructura (`structure.ts`), bloqueo de lo que no se debe mover (`locks.ts`), mediciones y presupuesto (`budget.ts`), comprobaciones (`checks.ts`), recorrido de la visita virtual (`tour.ts`) y choques del paseo libre (`walk.ts`) |
-| `src/storage` | Guardado: carpeta del disco o IndexedDB, proyectos, borrador y versiones; exportar e importar en `.zip` (`transfer.ts`, con el ZIP propio de `zip.ts`, sin librerías) |
+| `src/storage` | Guardado: carpeta del disco o IndexedDB, proyectos, borrador y versiones; exportar e importar en `.zip` (`transfer.ts`, con el ZIP propio de `zip.ts`, sin librerías); repositorio privado de GitHub con la API de datos de Git (`github.ts`), copia local (`syncCache.ts`) y sincronización por tandas con conflictos (`githubStore.ts`) |
 | `src/state` | Estado del editor (Zustand): deshacer y rehacer, selección, vista, guardado automático |
 | `src/editor` | Lienzo SVG, imán, capas de dibujo (la estructura en `StructureLayer.tsx`), paneles, presupuesto, avisos y hoja para imprimir (`exportSheet.tsx`) |
 | `src/three` | Vista 3D: del plano a piezas (`model3d.ts`, sin Three.js; las puertas con su diseño, tapajuntas y manillas en `doors3d.ts`; las ventanas con su marco, hojas y persiana en `windows3d.ts`), escena con Three.js, visor, visita virtual y grabación en vídeo, y paseo libre con su plano pequeño (`minimap.ts`) |
@@ -171,7 +192,7 @@ La compilación genera también `dist/sw.js` (el service worker, con la lista de
 | `src/import` | Importación del plano: imagen, PDF con pdf.js (y sus líneas, `pdfVector.ts`) y DXF (`dxf.ts`) |
 | `src/import/detect` | Detección sin IA de muros, puertas y ventanas: en la imagen (`raster.ts`), en las líneas (`vector.ts`), montaje de muros y huecos (`assemble.ts`), pilares de las capas de pilares de un DXF (`pillars.ts`) y paso al plano (`apply.ts`) |
 | `src/ui` | Pantallas de proyectos y de elección de guardado, diálogos |
-| `tests` | Pruebas unitarias del modelo |
+| `tests` | Pruebas unitarias del modelo y del guardado, con un GitHub simulado (`fakeGitHub.ts`, que usa también la prueba de extremo a extremo) |
 | `e2e` | Prueba de extremo a extremo con Playwright y el navegador instalado |
 | `scripts` | Service worker (plantilla y plugin de Vite), iconos |
 
@@ -181,7 +202,7 @@ La compilación genera también `dist/sw.js` (el service worker, con la lista de
 2. En el repositorio: **Settings → Pages → Source: GitHub Actions**.
 3. Cada `push` a `main` ejecuta `.github/workflows/pages.yml`, que pasa las pruebas, compila y publica. La web queda en `https://<usuario>.github.io/<repositorio>/`.
 
-La web es pública, pero tus proyectos no: se quedan en tu equipo.
+La web es pública, pero tus proyectos no: se quedan en tu equipo o, si eliges guardarlos en GitHub, en tu repositorio privado de datos (aparte del de la aplicación).
 
 ## Plan por fases
 

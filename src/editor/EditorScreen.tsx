@@ -16,6 +16,7 @@ import { ShortcutsDialog } from './ShortcutsDialog';
 
 const ExportDialog = lazy(() => import('./ExportDialog'));
 import { NumberField } from '../ui/NumberField';
+import { SyncBadge } from '../ui/SyncBadge';
 import { nextTheme, ThemeToggle, useThemeLabel } from '../ui/theme';
 import { BackgroundPanel } from './BackgroundPanel';
 import { CalibrateDialog } from './CalibrateDialog';
@@ -68,13 +69,20 @@ export function EditorScreen({ repo, dir, onBack }: { repo: Repository; dir: str
   useEffect(() => {
     let alive = true;
     setError(null);
-    useEditor
-      .getState()
-      .openProject(repo, dir)
-      .catch((e) => alive && setError(e instanceof Error ? e.message : String(e)));
+    void (async () => {
+      // Con GitHub: antes, lo último de otro dispositivo (sin esperar mucho si no hay conexión). Mientras
+      // está abierto, lo que llegue para este proyecto espera a que se cierre.
+      await repo.fs.refresh?.(4000);
+      if (!alive) return;
+      repo.fs.setActive?.(dir);
+      await useEditor.getState().openProject(repo, dir);
+    })().catch((e) => alive && setError(e instanceof Error ? e.message : String(e)));
     return () => {
       alive = false;
-      void useEditor.getState().closeProject();
+      void useEditor
+        .getState()
+        .closeProject()
+        .finally(() => repo.fs.setActive?.(null));
     };
   }, [repo, dir]);
 
@@ -138,7 +146,7 @@ export function EditorScreen({ repo, dir, onBack }: { repo: Repository; dir: str
 
   return (
     <div className="editor">
-      <Header onBack={onBack} onSave={() => setSaving(true)} />
+      <Header repo={repo} onBack={onBack} onSave={() => setSaving(true)} />
       <div className="editor-body">
         <Toolbar />
         <main className="editor-main">
@@ -164,7 +172,7 @@ function Stage() {
   );
 }
 
-function Header({ onBack, onSave }: { onBack: () => void; onSave: () => void }) {
+function Header({ repo, onBack, onSave }: { repo: Repository; onBack: () => void; onSave: () => void }) {
   const meta = useEditor((s) => s.meta)!;
   const canUndo = useEditor((s) => s.past.length > 0);
   const canRedo = useEditor((s) => s.future.length > 0);
@@ -193,6 +201,7 @@ function Header({ onBack, onSave }: { onBack: () => void; onSave: () => void }) 
         <span className={`save-state ${saveState === 'error' ? 'error' : ''}`} role="status">
           {status}
         </span>
+        <SyncBadge fs={repo.fs} className="head-sync" />
         <ExportMenu />
         <button type="button" className={`btn head-save ${dirty ? 'btn-primary' : ''}`} onClick={onSave} title="Ctrl+S">
           Guardar versión

@@ -1,13 +1,16 @@
-// Lista de proyectos: crear, abrir, editar datos, exportar e importar (en .zip) y eliminar.
+// Lista de proyectos: crear, abrir, editar datos, exportar e importar (en .zip) y eliminar. Con los
+// proyectos en GitHub, también el estado de la sincronización y los conflictos con otro dispositivo.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { date } from '../model/format';
 import { flushSave } from '../state/pendingSave';
+import { GitHubFileStore } from '../storage/githubStore';
 import type { ProjectInput, ProjectSummary, Repository } from '../storage/repository';
 import { exportProjects, importProjects, importSummary } from '../storage/transfer';
 import { Confirm, Dialog } from './Dialog';
 import { downloadBlob } from './download';
 import { IconPlus } from './icons';
+import { SyncBadge, useSyncStatus } from './SyncBadge';
 import { ThemeToggle } from './theme';
 
 interface Props {
@@ -24,7 +27,10 @@ export function ProjectsScreen({ repo, onOpen, onChangeStorage }: Props) {
   // Exportando o importando (texto del botón) y lo que ha pasado al importar.
   const [busy, setBusy] = useState<string | null>(null);
   const [report, setReport] = useState<{ text: string; errors: string[] } | null>(null);
+  const [resolving, setResolving] = useState<{ dir: string; keep: 'mine' | 'theirs' } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const sync = useSyncStatus(repo.fs);
+  const revision = sync?.revision ?? 0;
 
   const reload = useCallback(async () => {
     try {
@@ -35,11 +41,19 @@ export function ProjectsScreen({ repo, onOpen, onChangeStorage }: Props) {
     }
   }, [repo]);
 
+  // Lo que llega de GitHub (revision) vuelve a leer la lista.
   useEffect(() => {
     void reload();
-  }, [reload]);
+  }, [reload, revision]);
 
-  const where = repo.fs.kind === 'carpeta' ? `en la carpeta «${repo.fs.label}»` : 'en este navegador';
+  // Al entrar en la lista, se baja lo nuevo de GitHub (y se sube lo pendiente del proyecto que se acaba de cerrar).
+  useEffect(() => {
+    void repo.fs.refresh?.();
+  }, [repo]);
+
+  const where = repo.fs.kind === 'carpeta' ? `en la carpeta «${repo.fs.label}»` : repo.fs.kind === 'github' ? `en GitHub («${repo.fs.label}»)` : 'en este navegador';
+  const conflicts = sync?.conflicts ?? [];
+  const nameOf = (dir: string) => (dir === '' ? 'Tus muebles y precios propios' : `«${projects?.find((p) => p.dir === dir)?.meta.name ?? dir}»`);
 
   const doExport = async (list: ProjectSummary[], file: string) => {
     setBusy('export');
@@ -60,10 +74,13 @@ export function ProjectsScreen({ repo, onOpen, onChangeStorage }: Props) {
     setBusy('import');
     setReport(null);
     try {
-      const r = await importProjects(
-        repo,
-        files.map((f) => ({ name: f.name, data: f })),
-      );
+      const run = () =>
+        importProjects(
+          repo,
+          files.map((f) => ({ name: f.name, data: f })),
+        );
+      // En GitHub, todo lo importado sube junto, en un commit.
+      const r = repo.fs instanceof GitHubFileStore ? await repo.fs.batch(run) : await run();
       setReport({ text: importSummary(r), errors: r.errors });
       await reload();
     } catch (e) {
@@ -82,6 +99,7 @@ export function ProjectsScreen({ repo, onOpen, onChangeStorage }: Props) {
         </div>
         <div className="head-actions">
           <span className="muted small">Proyectos guardados {where}</span>
+          <SyncBadge fs={repo.fs} />
           <button type="button" className="btn btn-ghost" onClick={onChangeStorage}>
             Cambiar
           </button>
@@ -136,6 +154,27 @@ export function ProjectsScreen({ repo, onOpen, onChangeStorage }: Props) {
             </button>
           </div>
         )}
+        {conflicts.length > 0 && (
+          <div className="warn-box conflict-box" role="alert">
+            <p>
+              <strong>Ha cambiado aquí y en otro dispositivo.</strong> No se ha perdido nada, pero no se sincroniza hasta que elijas con qué quedarte. Si dudas,
+              exporta antes el proyecto.
+            </p>
+            <ul className="conflict-list">
+              {conflicts.map((dir) => (
+                <li key={dir}>
+                  <span className="conflict-name">{nameOf(dir)}</span>
+                  <button type="button" className="btn btn-small" onClick={() => setResolving({ dir, keep: 'mine' })}>
+                    Quedarme con lo de este dispositivo
+                  </button>
+                  <button type="button" className="btn btn-small" onClick={() => setResolving({ dir, keep: 'theirs' })}>
+                    Quedarme con lo de GitHub
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {error && <p className="error">{error}</p>}
         {projects === null && !error && <p className="muted">Cargando…</p>}
         {projects?.length === 0 && (
@@ -146,7 +185,7 @@ export function ProjectsScreen({ repo, onOpen, onChangeStorage }: Props) {
         )}
         <ul className="project-grid">
           {projects?.map((p) => (
-            <li key={p.dir} className="project-card">
+            <li key={p.dir} className={`project-card${conflicts.includes(p.dir) ? ' has-conflict' : ''}`}>
               <button type="button" className="project-open" onClick={() => onOpen(p.dir)}>
                 <span className="project-name">{p.meta.name}</span>
                 {p.meta.address && <span className="project-address">{p.meta.address}</span>}
@@ -154,6 +193,7 @@ export function ProjectsScreen({ repo, onOpen, onChangeStorage }: Props) {
                   {p.versions === 0 ? 'Sin versiones' : p.versions === 1 ? '1 versión' : `${p.versions} versiones`} · modificado el {date(p.meta.modified)}
                 </span>
                 {p.meta.notes && <span className="project-notes">{p.meta.notes}</span>}
+                {conflicts.includes(p.dir) && <span className="project-conflict">Conflicto con otro dispositivo</span>}
               </button>
               <div className="project-actions">
                 <button type="button" className="btn btn-small" onClick={() => setEditing(p)}>
@@ -185,6 +225,31 @@ export function ProjectsScreen({ repo, onOpen, onChangeStorage }: Props) {
               setEditing(null);
               await reload();
             }
+          }}
+        />
+      )}
+      {resolving && (
+        <Confirm
+          title={resolving.keep === 'mine' ? 'Quedarme con lo de este dispositivo' : 'Quedarme con lo de GitHub'}
+          text={
+            resolving.keep === 'mine' ? (
+              <>Lo de este dispositivo en {nameOf(resolving.dir)} se sube a GitHub y sustituye a lo que guardó el otro dispositivo (queda en el historial de GitHub).</>
+            ) : (
+              <>Se trae lo de GitHub para {nameOf(resolving.dir)} y se descartan los cambios de este dispositivo que no se habían subido. Si quieres guardarlos, exporta antes el proyecto.</>
+            )
+          }
+          confirm={resolving.keep === 'mine' ? 'Subir lo de aquí' : 'Traer lo de GitHub'}
+          danger={resolving.keep === 'theirs'}
+          onCancel={() => setResolving(null)}
+          onConfirm={async () => {
+            const { dir, keep } = resolving;
+            setResolving(null);
+            try {
+              if (repo.fs instanceof GitHubFileStore) await repo.fs.resolve(dir, keep);
+            } catch (e) {
+              setError(e instanceof Error ? e.message : String(e));
+            }
+            await reload();
           }}
         />
       )}
