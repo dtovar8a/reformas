@@ -1,5 +1,5 @@
-// Panel del catálogo de muebles: buscar, filtrar por estancia, elegir un mueble para colocarlo y
-// los muebles guardados por el usuario («mis muebles»).
+// Catálogo de muebles (pestaña Catálogo): buscar, filtrar por estancia, elegir un mueble para
+// colocarlo y los muebles guardados por el usuario («mis muebles»).
 
 import { useMemo, useState } from 'react';
 import { Help } from '../ui/Help';
@@ -30,7 +30,7 @@ function Preview({ t }: { t: FurnitureTemplate }) {
   );
 }
 
-export function FurniturePanel() {
+export function FurnitureCatalog() {
   const placing = useEditor((s) => s.placing);
   const mine = useEditor((s) => s.myFurniture);
   const [filter, setFilter] = useState<Filter>('todos');
@@ -59,8 +59,7 @@ export function FurniturePanel() {
   const chips: { id: Filter; label: string }[] = [{ id: 'todos', label: 'Todos' }, ...CATEGORIES, ...(mine.length ? [{ id: 'mios' as Filter, label: 'Mis muebles' }] : [])];
 
   return (
-    <section className="panel-section">
-      <h3 className="panel-title">Muebles</h3>
+    <>
       <input type="search" className="input" placeholder="Buscar: cama, sofá, ducha…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Buscar muebles" />
       <div className="chips" role="group" aria-label="Estancia">
         {chips.map((c) => (
@@ -72,7 +71,7 @@ export function FurniturePanel() {
       {placing && (
         <p className="muted small">
           Colocando <strong>{placing.label || catalogItem(placing.type).name}</strong> ({placing.width} × {placing.depth} cm): haz clic en el plano.
-          {isFigureType(placing.type) && ' Sale de pie; en Selección se sienta o se tumba en el mueble de al lado.'}
+          {isFigureType(placing.type) && ' Sale de pie; en Propiedades se sienta o se tumba en el mueble de al lado.'}
         </p>
       )}
       {(filter === 'todos' || filter === 'mios') && myItems.length > 0 && (
@@ -124,7 +123,7 @@ export function FurniturePanel() {
           cama o a lo largo del sofá.
         </Help>
       )}
-      <Help summary="Las medidas se pueden cambiar después, en Selección.">Ancho × fondo, en cm. Para guardar un mueble con tus medidas, usa «Guardar en mis muebles».</Help>
-    </section>
+      <Help summary="Las medidas se pueden cambiar después, en Propiedades.">Ancho × fondo, en cm. Para guardar un mueble con tus medidas, usa «Guardar en mis muebles».</Help>
+    </>
   );
 }

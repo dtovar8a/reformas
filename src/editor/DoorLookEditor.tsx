@@ -1,5 +1,5 @@
 // Aspecto de una puerta: diseño y color de la hoja, manilla y su acabado. En cada puerta, lo que no se
-// elige es «Como en General»; en Superficies › General, lo que no se elige es lo de serie.
+// elige es «Como en Acabados»; en la pestaña Acabados, lo que no se elige es lo de serie.
 
 import { DOOR_COLORS, DOOR_HANDLES, DOOR_STYLES, HANDLE_FINISHES, compactLook, type DoorLookFull } from '../model/doors';
 import type { DoorLook } from '../model/types';
@@ -17,7 +17,7 @@ export function DoorLookEditor({
   look: DoorLook | undefined;
   /** Lo que vale si aquí no se elige nada. */
   inherited: DoorLookFull;
-  /** En una puerta, true: lo no elegido viene de General; en General, false: es lo de serie. */
+  /** En una puerta, true: lo no elegido viene de Acabados; en Acabados, false: es lo de serie. */
   general: boolean;
   onChange: (look: DoorLook | undefined) => void;
   /** La doble exterior acristalada no tiene diseño que elegir. */
@@ -27,7 +27,7 @@ export function DoorLookEditor({
 }) {
   const own = look ?? {};
   const set = (patch: Partial<DoorLook>) => onChange(compactLook({ ...own, ...patch }));
-  const from = general ? 'Como en General' : 'De serie';
+  const from = general ? 'Como en Acabados' : 'De serie';
   const label = <T extends { id: string; label: string }>(list: T[], id: string) => list.find((x) => x.id === id)?.label ?? id;
   const style = own.style ?? inherited.style;
   const color = own.color ?? inherited.color;
@@ -55,7 +55,7 @@ export function DoorLookEditor({
           <Swatches label="Color de la puerta" colors={DOOR_COLORS} value={color} onPick={(c) => set({ color: c })} />
           {own.color && (
             <button type="button" className="btn-link small" onClick={() => set({ color: undefined })}>
-              {general ? 'Como en General' : 'El del tema'}
+              {general ? 'Como en Acabados' : 'El del tema'}
             </button>
           )}
         </div>

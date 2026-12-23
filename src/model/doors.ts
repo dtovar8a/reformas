@@ -1,6 +1,6 @@
 // Aspecto de las puertas: diseño y color de la hoja, manilla y su acabado, y si está abierta,
-// entreabierta o cerrada. Cada puerta toma lo que no tenga de los acabados generales (Superficies ›
-// General) y, si tampoco está allí, lo de serie.
+// entreabierta o cerrada. Cada puerta toma lo que no tenga de los acabados generales (pestaña
+// Acabados) y, si tampoco está allí, lo de serie.
 
 import type { DoorHandle, DoorLook, DoorStyle, HandleFinish, Opening, OpeningKind, Plan } from './types';
 

@@ -2,13 +2,13 @@
 
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import './testHooks';
-import type { OpeningKind, WallKind, FixtureKind, StructureKind, DownpipeUse } from '../model/types';
+import type { OpeningKind, WallKind, StructureKind, DownpipeUse } from '../model/types';
 import { DOWNPIPE_USES, STRUCTURES, type StructureDraft } from '../model/structure';
-import { DOOR_KINDS, OPENING_DEFAULTS, STRUCTURE_KINDS, WALL_DEFAULTS, WINDOW_KINDS } from '../model/types';
+import { DOOR_KINDS, OPENING_DEFAULTS, WALL_DEFAULTS, WINDOW_KINDS } from '../model/types';
 import { refVersion, useEditor, type Panel, type Tool, type ViewMode } from '../state/editor';
 import type { Repository } from '../storage/repository';
-import { IconAlert, IconBack, IconBudget, IconColumn, IconDoor, IconFit, IconHand, IconMeasure, IconPlug, IconRedo, IconSelect, IconSofa, IconUndo, IconWall, IconWindow } from '../ui/icons';
-import { FIXTURE_GROUPS, FIXTURE_ORDER, FIXTURES } from '../model/fixtures';
+import { IconBack, IconColumn, IconDoor, IconHand, IconMeasure, IconPlug, IconRedo, IconSelect, IconSofa, IconUndo, IconWall, IconWindow } from '../ui/icons';
+import { FIXTURES } from '../model/fixtures';
 import { BudgetDialog } from './BudgetDialog';
 import { ExportMenu } from './ExportMenu';
 import { ShortcutsDialog } from './ShortcutsDialog';
@@ -18,10 +18,10 @@ import { NumberField } from '../ui/NumberField';
 import { ThemeToggle } from '../ui/theme';
 import { BackgroundPanel } from './BackgroundPanel';
 import { CalibrateDialog } from './CalibrateDialog';
-import { FurniturePanel } from './FurniturePanel';
+import { CatalogPanel } from './CatalogPanel';
+import { FinishesPanel } from './FinishesPanel';
 import { isTyping } from '../ui/keys';
 import { lockableOf, lockCount } from '../model/locks';
-import { isBlankPlan } from '../model/plan';
 import { Canvas } from './Canvas';
 import { PropertiesPanel } from './PropertiesPanel';
 import { SurfacesPanel } from './SurfacesPanel';
@@ -103,8 +103,11 @@ export function EditorScreen({ repo, dir, onBack }: { repo: Repository; dir: str
         return;
       }
       if (e.altKey) return;
-      if (KEY_TOOL[k]) s.setTool(KEY_TOOL[k]);
-      else if (k === 'c') s.setShowDims(!s.showDims);
+      if (KEY_TOOL[k]) {
+        // En 3D, una letra no cambia de vista por sorpresa (S, de estructura, o M al mirar): lo dice.
+        if (s.mode === '3d') s.flashNotice(`«${TOOLS.find((t) => t.tool === KEY_TOOL[k])!.label}» dibuja en el plano: pulsa 2, o su botón de la izquierda, para volver a 2D.`);
+        else s.setTool(KEY_TOOL[k]);
+      } else if (k === 'c') s.setShowDims(!s.showDims);
       else if (k === 'e') s.setShowRooms(!s.showRooms);
       else if (k === 'o') toggleObras();
       else if (k === 'a' && s.mode === '2d') s.setShowChecks(!s.showChecks);
@@ -142,6 +145,7 @@ export function EditorScreen({ repo, dir, onBack }: { repo: Repository; dir: str
         </main>
         <SidePanel onSave={() => setSaving(true)} />
       </div>
+      <Dialogs />
       {saving && <SaveVersionDialog onClose={() => setSaving(false)} />}
       {calibrating && <CalibrateDialog />}
     </div>
@@ -200,11 +204,27 @@ function Header({ onBack, onSave }: { onBack: () => void; onSave: () => void }) 
   );
 }
 
+/** Diálogos de la pantalla: presupuesto, plano a escala y atajos. */
+function Dialogs() {
+  const dialog = useEditor((s) => s.dialog);
+  const close = () => useEditor.getState().setDialog(null);
+  return (
+    <>
+      {dialog === 'budget' && <BudgetDialog onClose={close} />}
+      {dialog === 'export' && (
+        <Suspense fallback={null}>
+          <ExportDialog onClose={close} />
+        </Suspense>
+      )}
+      {dialog === 'shortcuts' && <ShortcutsDialog onClose={close} />}
+    </>
+  );
+}
+
+/** Solo las herramientas de dibujo. Desde 3D, elegir una vuelve al plano (lo dice su título). */
 function Toolbar() {
   const tool = useEditor((s) => s.tool);
   const is3d = useEditor((s) => s.mode === '3d');
-  const showChecks = useEditor((s) => s.showChecks);
-  const dialog = useEditor((s) => s.dialog);
   return (
     <nav className="toolbar" aria-label="Herramientas">
       {TOOLS.map((t) => (
@@ -220,34 +240,6 @@ function Toolbar() {
           <span>{t.label}</span>
         </button>
       ))}
-      <span className="toolbar-gap" />
-      <button
-        type="button"
-        className={`tool tool-toggle ${showChecks && !is3d ? 'is-on' : ''}`}
-        aria-pressed={showChecks && !is3d}
-        title="Avisos orientativos: puertas, pasillos, superficies, luz y muebles (A)"
-        onClick={() => {
-          const s = useEditor.getState();
-          if (is3d) {
-            s.setMode('2d');
-            s.setShowChecks(true);
-          } else s.setShowChecks(!showChecks);
-        }}
-      >
-        <IconAlert />
-        <span>Avisos</span>
-      </button>
-      <button type="button" className="tool" title="Mediciones y presupuesto" onClick={() => useEditor.getState().setDialog('budget')}>
-        <IconBudget />
-        <span>Presupuesto</span>
-      </button>
-      {dialog === 'budget' && <BudgetDialog onClose={() => useEditor.getState().setDialog(null)} />}
-      {dialog === 'export' && (
-        <Suspense fallback={null}>
-          <ExportDialog onClose={() => useEditor.getState().setDialog(null)} />
-        </Suspense>
-      )}
-      {dialog === 'shortcuts' && <ShortcutsDialog onClose={() => useEditor.getState().setDialog(null)} />}
     </nav>
   );
 }
@@ -264,20 +256,13 @@ function Seg<T extends string>({ options, value, onChange, label }: { options: {
   );
 }
 
-/** Tipo de elemento de estructura y sus medidas. */
-function StructureOptions({ kind, draft, onKind, onDraft }: { kind: StructureKind; draft: StructureDraft; onKind: (k: StructureKind) => void; onDraft: (d: Partial<StructureDraft>) => void }) {
+/** Medidas del elemento de estructura elegido en el Catálogo. */
+function StructureOptions({ kind, draft, onDraft }: { kind: StructureKind; draft: StructureDraft; onDraft: (d: Partial<StructureDraft>) => void }) {
   return (
     <>
-      <label className="field-inline">
-        <span>Tipo</span>
-        <select aria-label="Tipo de elemento" value={kind} onChange={(e) => onKind(e.target.value as StructureKind)}>
-          {STRUCTURE_KINDS.map((k) => (
-            <option key={k} value={k}>
-              {STRUCTURES[k].label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <span className="options-kind" title="Se elige en el Catálogo">
+        {STRUCTURES[kind].label}
+      </span>
       {(kind === 'pilar' || kind === 'patinillo') && (
         <>
           <NumberField label="Ancho" unit="cm" min={5} max={300} value={draft.width} onCommit={(v) => onDraft({ width: v })} />
@@ -329,6 +314,7 @@ function OptionsBar() {
   const showDims = useEditor((s) => s.showDims);
   const showRooms = useEditor((s) => s.showRooms);
   const showFurniture = useEditor((s) => s.showFurniture);
+  const showChecks = useEditor((s) => s.showChecks);
   const obrasOn = useEditor((s) => !!s.obrasRef);
   const hasVersions = useEditor((s) => s.versions.length > 0);
   const mode = useEditor((s) => s.mode);
@@ -357,7 +343,7 @@ function OptionsBar() {
         )}
         {(tool === 'door' || tool === 'window') && (
           <>
-            {/* Un desplegable, como en Selección: los mismos nombres y siempre en una línea. */}
+            {/* Un desplegable, como en Propiedades: los mismos nombres y siempre en una línea. */}
             <label className="field-inline">
               <span>Tipo</span>
               <select
@@ -380,20 +366,9 @@ function OptionsBar() {
         )}
         {tool === 'fixture' && (
           <>
-            <label className="field-inline">
-              <span>Tipo</span>
-              <select aria-label="Tipo de instalación" value={fixtureKind} onChange={(e) => set({ fixtureKind: e.target.value as FixtureKind })}>
-                {FIXTURE_GROUPS.map((g) => (
-                  <optgroup key={g} label={g}>
-                    {FIXTURE_ORDER.filter((k) => FIXTURES[k].group === g).map((k) => (
-                      <option key={k} value={k}>
-                        {FIXTURES[k].label}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
-            </label>
+            <span className="options-kind" title="Se elige en el Catálogo">
+              {FIXTURES[fixtureKind].label}
+            </span>
             {FIXTURES[fixtureKind].mount !== 'suelo' && (
               <NumberField
                 label="Altura"
@@ -410,7 +385,6 @@ function OptionsBar() {
           <StructureOptions
             kind={structureKind}
             draft={structureDrafts[structureKind]}
-            onKind={(k) => set({ structureKind: k })}
             onDraft={(d) => set({ structureDrafts: { ...structureDrafts, [structureKind]: { ...structureDrafts[structureKind], ...d } } })}
           />
         )}
@@ -434,9 +408,10 @@ function OptionsBar() {
           <input type="checkbox" checked={obrasOn} onChange={toggleObras} />
           Obras
         </label>
-        <button type="button" className="icon-btn" title="Encajar el plano (F)" aria-label="Encajar el plano en la pantalla" onClick={() => useEditor.getState().fitView()}>
-          <IconFit />
-        </button>
+        <label className="check" title="Avisos orientativos: puertas, pasillos, superficies, luz, muebles y estructura (A)">
+          <input type="checkbox" checked={showChecks} onChange={(e) => useEditor.getState().setShowChecks(e.target.checked)} />
+          Avisos
+        </label>
       </div>
     </div>
   );
@@ -466,7 +441,7 @@ function Options3D() {
       <div className="options-left">
         <label className="field-inline">
           <span>Ver</span>
-          <select value={v3d.source} onChange={(e) => st.setV3d({ source: e.target.value })}>
+          <select className="v3d-source" aria-label="Ver" value={v3d.source} onChange={(e) => st.setV3d({ source: e.target.value })}>
             <option value="draft">Borrador</option>
             {versions.map((v) => (
               <option key={v.id} value={v.id}>
@@ -527,32 +502,33 @@ function Options3D() {
 }
 
 const PANELS: { id: Panel; label: string }[] = [
-  { id: 'selection', label: 'Selección' },
-  { id: 'furniture', label: 'Muebles' },
-  { id: 'surfaces', label: 'Superficies' },
-  { id: 'background', label: 'Fondo' },
+  { id: 'selection', label: 'Propiedades' },
+  { id: 'furniture', label: 'Catálogo' },
+  { id: 'finishes', label: 'Acabados' },
+  { id: 'surfaces', label: 'Medidas' },
   { id: 'versions', label: 'Versiones' },
+  { id: 'background', label: 'Plano de fondo' },
 ];
 
 function SidePanel({ onSave }: { onSave: () => void }) {
   const panel = useEditor((s) => s.panel);
   const versions = useEditor((s) => s.versions.length);
-  // El punto en Fondo, solo mientras el proyecto está vacío: si se dibuja sin plano, sobra.
-  const noBg = useEditor((s) => !s.bgImage && isBlankPlan(s.doc.plan));
+  // Plano de fondo, solo si hay uno o se está importando (para importarlo: el proyecto vacío o Propiedades).
+  const hasBg = useEditor((s) => !!s.bgImage || s.panel === 'background');
   return (
     <aside className="side">
       <div className="tabs" role="tablist">
-        {PANELS.map((p) => (
+        {PANELS.filter((p) => p.id !== 'background' || hasBg).map((p) => (
           <button key={p.id} type="button" role="tab" aria-selected={panel === p.id} className="tab" onClick={() => useEditor.getState().setPanel(p.id)}>
             {p.label}
             {p.id === 'versions' && versions > 0 && <span className="badge">{versions}</span>}
-            {p.id === 'background' && noBg && <span className="badge badge-dot" aria-label="sin plano" />}
           </button>
         ))}
       </div>
       <div className="side-body" role="tabpanel">
         {panel === 'selection' && <PropertiesPanel />}
-        {panel === 'furniture' && <FurniturePanel />}
+        {panel === 'furniture' && <CatalogPanel />}
+        {panel === 'finishes' && <FinishesPanel />}
         {panel === 'surfaces' && <SurfacesPanel />}
         {panel === 'background' && <BackgroundPanel />}
         {panel === 'versions' && <VersionsPanel onSave={onSave} />}

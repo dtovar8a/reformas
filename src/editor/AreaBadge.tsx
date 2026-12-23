@@ -1,4 +1,4 @@
-// Rótulo del plano con la superficie útil y la construida; un clic abre el detalle en Superficies.
+// Rótulo del plano con la superficie útil y la construida; un clic abre el detalle en Medidas.
 
 import { sqm } from '../model/format';
 import { summarize, type Room } from '../model/rooms';
@@ -12,7 +12,7 @@ export function AreaBadge({ rooms, built }: { rooms: Room[]; built: number }) {
       type="button"
       className="area-badge"
       data-testid="area-badge"
-      title="Ver el detalle en Superficies"
+      title="Ver el detalle en Medidas"
       onPointerDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onClick={() => useEditor.getState().setPanel('surfaces')}

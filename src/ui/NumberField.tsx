@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { num2, parseNum } from '../model/format';
 
 interface Props {
@@ -17,10 +17,13 @@ export function NumberField({ label, value, unit, min, max, disabled, onCommit }
   const id = useId();
   const [text, setText] = useState(num2(value));
   const [bad, setBad] = useState(false);
-  useEffect(() => {
+  // Si el valor cambia desde fuera, el texto lo sigue en el mismo dibujo (sin un instante con el anterior).
+  const [shown, setShown] = useState(value);
+  if (!Object.is(value, shown)) {
+    setShown(value);
     setText(num2(value));
     setBad(false);
-  }, [value]);
+  }
   const commit = () => {
     const v = parseNum(text);
     if (v === null || (min !== undefined && v < min) || (max !== undefined && v > max)) {

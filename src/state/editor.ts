@@ -42,7 +42,8 @@ export interface DetectionState {
   /** Umbral de oscuro usado con la imagen (el automático si no se ha tocado). */
   threshold: number | null;
 }
-export type Panel = 'selection' | 'furniture' | 'surfaces' | 'background' | 'versions';
+/** Pestañas: selection = Propiedades, furniture = Catálogo, finishes = Acabados, surfaces = Medidas. */
+export type Panel = 'selection' | 'furniture' | 'finishes' | 'surfaces' | 'background' | 'versions';
 export type ViewMode = '2d' | '3d';
 
 export interface View3DOptions {
@@ -282,6 +283,8 @@ export function refVersion(s: Pick<EditorState, 'meta' | 'versions'>): VersionIn
   return (id && s.versions.find((v) => v.id === id)) || s.versions[0] || null;
 }
 let fitPending = false;
+/** Al encajar, lo que se deja libre abajo para los controles de la vista (además del margen). */
+const FIT_BOTTOM = 40;
 /** Cuenta las aperturas y cierres de proyecto, para descartar una carga que llega tarde. */
 let loadSeq = 0;
 
@@ -468,13 +471,15 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
 
   setTool(tool) {
     // Las herramientas dibujan en el plano: si se elige una desde la vista 3D, se vuelve a 2D.
-    // La de muebles enseña el catálogo.
+    // Las de muebles, instalaciones y estructura enseñan el catálogo.
+    const catalog = tool === 'furniture' || tool === 'fixture' || tool === 'structure';
     set({
       tool,
       notice: tool === 'calibrate' ? CALIBRATE_NOTICE : null,
       calibration: null,
       mode: '2d',
-      ...(tool === 'furniture' ? { panel: 'furniture' as Panel } : { placing: null }),
+      ...(catalog ? { panel: 'furniture' as Panel } : {}),
+      ...(tool === 'furniture' ? {} : { placing: null }),
     });
     // Al dejar de colocar muebles, el panel pasa a la selección (el último mueble colocado).
     const s = get();
@@ -699,7 +704,8 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
     if (b) pts.push({ x: b.minX, y: b.minY }, { x: b.maxX, y: b.minY }, { x: b.maxX, y: b.maxY }, { x: b.minX, y: b.maxY });
     if (bgImage && doc.bg && bgImage.visible) pts.push(...bgCorners(bgImage, doc.bg));
     if (!pts.length) pts.push({ x: 0, y: 0 }, { x: 1200, y: 0 }, { x: 1200, y: 900 }, { x: 0, y: 900 });
-    set({ view: fitPoints(pts, viewport, get().view.rot) });
+    // Abajo quedan libres los controles de la vista, la escala y la ayuda.
+    set({ view: fitPoints(pts, viewport, get().view.rot, 48, FIT_BOTTOM) });
   },
 
   rotateView(deg) {

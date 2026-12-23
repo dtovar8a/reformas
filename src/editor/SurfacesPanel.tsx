@@ -1,19 +1,16 @@
-// Panel de superficies: total útil, reparto por uso, lista de estancias y comparación entre versiones.
+// Pestaña Medidas: superficies útil y construida, reparto por uso, lista de estancias, presupuesto y
+// comparación entre versiones.
 
 import { useMemo, useState } from 'react';
 import { diffWallsCached } from '../model/diff';
 import { metres, num2, sqm } from '../model/format';
-import { CEILING_COLORS, FLOOR_ORDER, FLOORS } from '../model/finishes';
-import { DOOR_DEFAULT } from '../model/doors';
-import { removeRoomTags, setGeneral } from '../model/plan';
+import { removeRoomTags } from '../model/plan';
 import { detectRooms, summarize, type AreaSummary } from '../model/rooms';
-import type { FloorKind, GeneralFinish, Plan, RoomUse } from '../model/types';
+import type { Plan, RoomUse } from '../model/types';
 import { ROOM_USES, ROOM_USE_ORDER } from '../model/types';
 import { refVersion, useEditor, versionPlan } from '../state/editor';
 import { Dialog } from '../ui/Dialog';
-import { Swatches } from '../ui/Swatches';
 import { Help } from '../ui/Help';
-import { DoorLookEditor } from './DoorLookEditor';
 
 const m2 = (v: number) => `${num2(Math.round(v * 100) / 100)} m²`;
 
@@ -32,8 +29,7 @@ export function SurfacesPanel() {
 
   return (
     <section className="panel-section">
-      <h3 className="panel-title">Superficies</h3>
-      <GeneralFinishEditor />
+      <h3 className="panel-title">Medidas</h3>
       {rooms.length === 0 ? (
         <p className="muted">Todavía no hay estancias. Aparecen solas en cuanto los muros (o las separaciones) cierran un recinto.</p>
       ) : (
@@ -119,56 +115,6 @@ export function SurfacesPanel() {
       {versions.length === 0 && <p className="muted small">Guarda alguna versión para poder comparar superficies y obras.</p>}
       {compare && <CompareDialog onClose={() => setCompare(false)} />}
     </section>
-  );
-}
-
-/**
- * Acabados generales: suelo y techo de todas las estancias (menos las de uso Exterior) y aspecto de
- * todas las puertas. Cada estancia (sus acabados) y cada puerta (en Selección) puede cambiarlos.
- */
-function GeneralFinishEditor() {
-  const plan = useEditor((s) => s.doc.plan);
-  const g = plan.general ?? {};
-  const save = (patch: Partial<GeneralFinish>) => useEditor.getState().commitPlan((p) => setGeneral(p, { ...p.general, ...patch }));
-  return (
-    <div className="general-finish">
-      <h4 className="panel-sub">General</h4>
-      <Help summary="Vale para todas las estancias y todas las puertas.">
-        Salvo terrazas y balcones (uso Exterior). Lo que elijas en una estancia o en una puerta, en Selección, manda sobre esto.
-      </Help>
-      <label className="field">
-        <span className="field-label">Suelo</span>
-        <select aria-label="Suelo general" value={g.floor ?? ''} onChange={(e) => save({ floor: (e.target.value || undefined) as FloorKind | undefined, floorColor: undefined })}>
-          <option value="">Sin definir</option>
-          {FLOOR_ORDER.map((k) => (
-            <option key={k} value={k}>
-              {FLOORS[k].label}
-            </option>
-          ))}
-        </select>
-      </label>
-      {g.floor && (
-        <Swatches
-          label="Color del suelo general"
-          colors={[{ label: FLOORS[g.floor].label, color: FLOORS[g.floor].color }]}
-          value={g.floorColor ?? FLOORS[g.floor].color}
-          onPick={(c) => save({ floorColor: c === FLOORS[g.floor!].color ? undefined : c })}
-        />
-      )}
-      <div className="field">
-        <span className="field-label">Color del techo</span>
-        <div className="finish-row">
-          <Swatches label="Color del techo general" colors={CEILING_COLORS} value={g.ceilingColor} onPick={(c) => save({ ceilingColor: c })} />
-          {g.ceilingColor && (
-            <button type="button" className="btn-link small" onClick={() => save({ ceilingColor: undefined })}>
-              Sin pintar
-            </button>
-          )}
-        </div>
-      </div>
-      <h4 className="panel-sub">Puertas</h4>
-      <DoorLookEditor look={g.door} inherited={DOOR_DEFAULT} general={false} onChange={(door) => save({ door })} />
-    </div>
   );
 }
 

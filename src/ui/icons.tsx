@@ -107,6 +107,11 @@ export const IconPlus = () => (
     <path d="M12 5v14M5 12h14" />
   </Icon>
 );
+export const IconMinus = () => (
+  <Icon>
+    <path d="M5 12h14" />
+  </Icon>
+);
 /** Enchufe: placa redonda con las dos clavijas. */
 export const IconPlug = () => (
   <Icon>

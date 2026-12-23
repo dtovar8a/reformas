@@ -16,7 +16,7 @@ function exportImage3d(): void {
   s.request3d('image');
 }
 
-/** El presupuesto tal como sale en «Presupuesto», con los precios y las partidas guardadas. */
+/** El presupuesto tal como sale en Medidas › Mediciones y presupuesto, con los precios y las partidas guardadas. */
 async function exportBudgetCsv(): Promise<void> {
   const s = useEditor.getState();
   if (!s.repo || !s.dir) return;
@@ -25,7 +25,7 @@ async function exportBudgetCsv(): Promise<void> {
   const refPlan = ref ? (versionPlan(ref.id) ?? null) : null;
   const res = computeBudget(measurements(s.doc.plan, refPlan), budget, prices);
   if (!res.chapters.length) {
-    s.flashNotice('El presupuesto está vacío: dibuja el plano o añade partidas en «Presupuesto».');
+    s.flashNotice('El presupuesto está vacío: dibuja el plano o añade partidas en Medidas › Mediciones y presupuesto.');
     return;
   }
   downloadBlob(new Blob([budgetCsv(res, budget.iva)], { type: 'text/csv;charset=utf-8' }), `${projectName()} - Presupuesto.csv`);

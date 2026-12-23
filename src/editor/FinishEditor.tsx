@@ -32,7 +32,7 @@ export function FinishEditor({ plan, room, save }: { plan: Plan; room: Room; sav
           value={f.floor ?? ''}
           onChange={(e) => set({ floor: (e.target.value || undefined) as FloorKind | undefined, floorColor: undefined })}
         >
-          <option value="">{g?.floor ? `Como en General (${FLOORS[g.floor].label})` : 'Sin definir'}</option>
+          <option value="">{g?.floor ? `Como en Acabados (${FLOORS[g.floor].label})` : 'Sin definir'}</option>
           {FLOOR_ORDER.map((k) => (
             <option key={k} value={k}>
               {FLOORS[k].label}
@@ -76,7 +76,7 @@ export function FinishEditor({ plan, room, save }: { plan: Plan; room: Room; sav
           <Swatches label="Color del techo" colors={CEILING_COLORS} value={f.ceilingColor ?? g?.ceilingColor} onPick={(c) => set({ ceilingColor: c })} />
           {f.ceilingColor && (
             <button type="button" className="btn-link small" onClick={() => set({ ceilingColor: undefined })}>
-              {g?.ceilingColor ? 'Como en General' : 'Sin pintar'}
+              {g?.ceilingColor ? 'Como en Acabados' : 'Sin pintar'}
             </button>
           )}
         </div>

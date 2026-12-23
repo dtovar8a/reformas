@@ -77,3 +77,35 @@ describe('peticiones a la vista 3D', () => {
     expect(st().v3dRequest!.seq).toBeGreaterThan(first);
   });
 });
+
+describe('catálogo', () => {
+  beforeEach(async () => {
+    const repo = new Repository(new MemoryStore());
+    await st().openProject(repo, (await repo.create({ name: 'Piso', address: '', notes: '' })).dir);
+  });
+
+  it('muebles, instalaciones y estructura enseñan el catálogo; las demás herramientas, no', () => {
+    for (const tool of ['furniture', 'fixture', 'structure'] as const) {
+      st().setPanel('versions');
+      st().setTool(tool);
+      expect(st().panel).toBe('furniture');
+    }
+    st().setPanel('finishes');
+    st().setTool('wall');
+    expect(st().panel).toBe('finishes');
+  });
+
+  it('el mueble que se está colocando solo se suelta al dejar la herramienta de muebles', () => {
+    st().startPlacing({ type: 'sofa', label: 'Sofá', width: 200, depth: 90, height: 85, elevation: 0, mirror: false });
+    st().setTool('furniture');
+    expect(st().placing?.type).toBe('sofa');
+    st().setTool('fixture');
+    expect(st().placing).toBeNull();
+  });
+
+  it('en 3D, elegir una herramienta vuelve al plano', () => {
+    st().setMode('3d');
+    st().setTool('structure');
+    expect(st().mode).toBe('2d');
+  });
+});

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Help } from '../ui/Help';
+import { openBackgroundPicker } from './BackgroundPanel';
 import { add, mul } from '../model/geometry';
 import { cm0, metres, num2 } from '../model/format';
 import {
@@ -133,6 +134,7 @@ function LockCheck({ items, locked, label = 'Bloquear' }: { items: Lockable; loc
 
 function NothingSelected() {
   const plan = useEditor((s) => s.doc.plan);
+  const hasBg = useEditor((s) => !!s.bgImage);
   const all = Object.values(plan.walls);
   const walls = all.filter((w) => !isSeparator(w)).length;
   const seps = all.length - walls;
@@ -161,9 +163,16 @@ function NothingSelected() {
         {lockedCount > 0 && ` · ${plural(lockedCount, 'elemento bloqueado', 'elementos bloqueados')}`}
       </p>
       <Help summary="Haz clic en un muro, un hueco, un mueble o dentro de una estancia para ver y cambiar sus datos." />
-      <button type="button" className="btn btn-small shortcuts-link" onClick={() => useEditor.getState().setDialog('shortcuts')}>
-        Atajos de teclado <kbd>?</kbd>
-      </button>
+      <div className="btn-row">
+        <button type="button" className="btn btn-small" onClick={() => useEditor.getState().setDialog('shortcuts')}>
+          Atajos de teclado <kbd>?</kbd>
+        </button>
+        {!hasBg && (
+          <button type="button" className="btn btn-small" onClick={openBackgroundPicker} title="Imagen, PDF o DXF de la vivienda, para calcarlo">
+            Importar plano de fondo…
+          </button>
+        )}
+      </div>
     </section>
   );
 }
@@ -463,7 +472,7 @@ function OpeningProps({ id }: { id: Id }) {
         {locked && 'Su muro tampoco se mueve. Quítale «Bloquear» (o pulsa Ctrl+Mayús+L) para cambiarla.'}
         {isWindow && !locked && '«Bloquear» la deja fija.'}
         {isWindow && ' Las hojas abren hacia dentro (sale de las estancias; «Dar la vuelta» lo cambia). La persiana va metida en la ventana: el cajón arriba, dentro del hueco, y las lamas por fuera.'}
-        {hasLeaf(o.kind) && takesGeneral(o) && ' Lo que no elijas aquí sale de Superficies › General.'}
+        {hasLeaf(o.kind) && takesGeneral(o) && ' Lo que no elijas aquí sale de la pestaña Acabados.'}
       </Help>
     </section>
   );

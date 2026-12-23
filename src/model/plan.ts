@@ -542,7 +542,7 @@ export function addOpening(plan: Plan, props: OpeningProps): [Plan, Id] {
   return [{ ...plan, openings: { ...plan.openings, [o.id]: o } }, o.id];
 }
 
-/** Cambia los acabados generales (Superficies › General); sin nada, los quita. */
+/** Cambia los acabados generales (pestaña Acabados); sin nada, los quita. */
 export function setGeneral(plan: Plan, general: GeneralFinish | undefined): Plan {
   const clean = cleanGeneral(general);
   if (!clean) {

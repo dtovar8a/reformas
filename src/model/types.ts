@@ -97,7 +97,7 @@ export interface DoorLook {
 }
 
 /**
- * Acabados generales de la vivienda (Superficies › General): suelo y techo de todas las estancias (salvo
+ * Acabados generales de la vivienda (pestaña Acabados): suelo y techo de todas las estancias (salvo
  * las de uso Exterior) y aspecto de todas las puertas. Cada estancia o puerta puede cambiarlos.
  */
 export interface GeneralFinish {

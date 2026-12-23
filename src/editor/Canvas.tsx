@@ -42,7 +42,7 @@ import type { Furniture, Id, OpeningKind, Structure, Vec } from '../model/types'
 import { isSeparator, WALL_HEIGHT } from '../model/types';
 import { useEditor } from '../state/editor';
 import { rotLabel, screenDeltaToWorld, screenToWorld, visibleBounds, worldToScreen, type View } from '../state/viewMath';
-import { IconNorth, IconRotateLeft, IconRotateRight } from '../ui/icons';
+import { IconFit, IconMinus, IconNorth, IconPlus, IconRotateLeft, IconRotateRight } from '../ui/icons';
 import {
   AddedLayer,
   AllDimsLayer,
@@ -184,9 +184,9 @@ const HINTS: Record<string, string> = {
   door: 'Clic sobre un muro para poner la puerta · el lado del cursor decide hacia dónde abre · la doble sale exterior (acristalada) en fachadas y hacia terrazas',
   window: 'Clic sobre un muro para poner la ventana',
   furniture: 'Elige un mueble en el catálogo y haz clic para colocarlo · se pega a las paredes · G lo gira · Mayús: sin imán · Esc termina',
-  fixture: 'Elige el tipo arriba y haz clic: los de pared se pegan a la cara del muro más cercano, del lado del cursor · los de techo y suelo van donde hagas clic',
+  fixture: 'Elige el tipo en el Catálogo y haz clic: los de pared se pegan a la cara del muro más cercano, del lado del cursor · los de techo y suelo van donde hagas clic',
   structure:
-    'Elige el tipo arriba · pilares, bajantes y patinillos: clic para ponerlos (se pegan a la cara del muro y a los rincones; los pilares, también a los cruces) · vigas: clic en un extremo y en el otro · G gira · Mayús: sin imán',
+    'Elige el tipo en el Catálogo · pilares, bajantes y patinillos: clic para ponerlos (se pegan a la cara del muro y a los rincones; los pilares, también a los cruces) · vigas: clic en un extremo y en el otro · G gira · Mayús: sin imán',
   measure: 'Clic en dos puntos para medir (la medida no se guarda) · Esc la borra',
   pan: 'Arrastra para desplazar el plano (también con la rueda pulsada o con la barra espaciadora) · rueda para acercar o alejar',
   calibrate: 'Clic en los dos extremos de una medida que conozcas · Mayús: sin imán',
@@ -194,6 +194,70 @@ const HINTS: Record<string, string> = {
   detect: 'Clic en un muro, una puerta o una ventana detectados para quitarlo o volver a ponerlo',
 };
 
+
+/** Acerca o aleja alrededor del centro de la pantalla. */
+const zoomCenter = (factor: number) => {
+  const s = useEditor.getState();
+  s.zoomAt({ x: s.viewport.w / 2, y: s.viewport.h / 2 }, factor);
+};
+
+/** Longitud del tramo de muro, a la vista: lo escrito con el teclado sale aquí, y se puede escribir en él. */
+function WallLength({
+  value,
+  onChange,
+  onApply,
+  onCancel,
+  onFocusChange,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onApply: () => void;
+  onCancel: () => void;
+  onFocusChange: (on: boolean) => void;
+}) {
+  const ok = Number(value.replace(',', '.')) > 0;
+  return (
+    // Ni los clics ni el ratón llegan al lienzo: no son otra esquina del muro ni cambian su dirección.
+    <div
+      className="wall-length"
+      onPointerDown={(e) => e.stopPropagation()}
+      onPointerMove={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      title="La dirección es la del ratón al escribir la primera cifra; con el campo activo, apunta sobre el plano"
+    >
+      <label>
+        <span>Longitud</span>
+        <input
+          inputMode="decimal"
+          aria-label="Longitud del tramo"
+          placeholder="escribe"
+          value={value}
+          onFocus={() => onFocusChange(true)}
+          onBlur={() => onFocusChange(false)}
+          onChange={(e) => {
+            // Solo cifras y una coma (el punto vale como coma).
+            const v = e.target.value.replace('.', ',').replace(/[^0-9,]/g, '');
+            onChange(v.split(',').length > 2 ? value : v);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              onApply();
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              onCancel();
+              (e.target as HTMLInputElement).blur();
+            }
+          }}
+        />
+        <span className="unit">cm</span>
+      </label>
+      <button type="button" className="btn btn-small" disabled={!ok} onClick={onApply} title="Pon el tramo como en la vista previa (Intro)">
+        Aplicar
+      </button>
+    </div>
+  );
+}
 
 export function Canvas() {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -956,6 +1020,7 @@ export function Canvas() {
         break;
       }
       case 'wall': {
+        if (chainRef.current && numRef.current && !lengthFocus.current) break;
         const sn = wallSnap(world, e.shiftKey);
         setSnap(sn);
         setGuides(sn.guides);
@@ -1146,6 +1211,27 @@ export function Canvas() {
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
+  /**
+   * Tramo de muro con la longitud escrita (tecla o campo), en la dirección de la vista previa: la del
+   * ratón al escribir la primera cifra. false: no había longitud.
+   */
+  const snapRef = useRef(snap);
+  snapRef.current = snap;
+  const lengthFocus = useRef(false);
+  const commitTypedRef = useRef<() => boolean>(() => false);
+  commitTypedRef.current = () => {
+    const c = chainRef.current;
+    const length = Number(numRef.current.replace(',', '.'));
+    if (!c || !numRef.current || !(length > 0)) return false;
+    const sn = snapRef.current ?? wallSnap(toWorld(lastLocal.current), false);
+    let dir = norm(sub(sn.point, c.point));
+    if (len(dir) === 0) dir = { x: 1, y: 0 };
+    const end = add(c.point, mul(dir, length));
+    commitWallTo({ kind: 'free', point: end }, end);
+    setNumBuf('');
+    return true;
+  };
+
   // ---------------------------------------------------------------------------
   // Teclado propio del lienzo
 
@@ -1177,18 +1263,7 @@ export function Canvas() {
         }
         if (e.key === 'Enter') {
           e.preventDefault();
-          const length = Number(numRef.current.replace(',', '.'));
-          if (numRef.current && length > 0) {
-            const world = toWorld(lastLocal.current);
-            const sn = wallSnap(world, false);
-            let dir = norm(sub(sn.point, c.point));
-            if (len(dir) === 0) dir = { x: 1, y: 0 };
-            const end = add(c.point, mul(dir, length));
-            commitWallTo({ kind: 'free', point: end }, end);
-            setNumBuf('');
-          } else {
-            setChain(null);
-          }
+          if (!commitTypedRef.current()) setChain(null);
           return;
         }
       }
@@ -1457,6 +1532,15 @@ export function Canvas() {
       {obras && <ObrasLegend diff={obras} />}
       {showChecks && <ChecksCard issues={issues} below={!!obras} />}
       {roomsResult && !notice && <AreaBadge rooms={roomsResult.rooms} built={roomsResult.built} />}
+      {tool === 'wall' && chain && (
+        <WallLength
+          value={numBuf}
+          onChange={setNumBuf}
+          onApply={() => commitTypedRef.current()}
+          onCancel={() => (numRef.current ? setNumBuf('') : setChain(null))}
+          onFocusChange={(on) => (lengthFocus.current = on)}
+        />
+      )}
       {tool === 'wall' && chain && numBuf && (
         <div className="num-input" style={{ left: lastLocal.current.x + 16, top: lastLocal.current.y + 16 }}>
           {numBuf} cm
@@ -1467,9 +1551,9 @@ export function Canvas() {
           {dragInfo.text}
         </div>
       )}
-      {/* Girar la vista (el plano no cambia). La brújula, con la vista girada, va a la izquierda de los
-          botones: al aparecer no los mueve. */}
-      <div className="view-controls" role="group" aria-label="Girar la vista" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+      {/* Controles de la vista, juntos: encajar, acercar y alejar, y girar (el plano no cambia). La
+          brújula, con la vista girada, va a la izquierda de los botones: al aparecer no los mueve. */}
+      <div className="view-controls" role="group" aria-label="Vista del plano" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
         {view.rot !== 0 && (
           <button
             type="button"
@@ -1483,6 +1567,16 @@ export function Canvas() {
           </button>
         )}
         <div className="view-rot">
+          <button type="button" className="icon-btn" title="Encajar el plano en la pantalla (F)" aria-label="Encajar el plano en la pantalla" onClick={() => useEditor.getState().fitView()}>
+            <IconFit />
+          </button>
+          <button type="button" className="icon-btn" title="Acercar (rueda)" aria-label="Acercar" onClick={() => zoomCenter(1.25)}>
+            <IconPlus />
+          </button>
+          <button type="button" className="icon-btn" title="Alejar (rueda)" aria-label="Alejar" onClick={() => zoomCenter(1 / 1.25)}>
+            <IconMinus />
+          </button>
+          <span className="view-sep" aria-hidden="true" />
           <button type="button" className="icon-btn" title="Girar la vista 90° a la izquierda (<) · Mayús + rueda: poco a poco" aria-label="Girar la vista 90° a la izquierda" onClick={() => useEditor.getState().rotateView(-90)}>
             <IconRotateLeft />
           </button>

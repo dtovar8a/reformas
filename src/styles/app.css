@@ -635,14 +635,6 @@ p {
   background: var(--accent);
   color: var(--accent-ink);
 }
-.toolbar-gap {
-  flex: 1;
-  min-height: 12px;
-}
-.tool-toggle.is-on {
-  background: #d98a00;
-  color: #fff;
-}
 .editor-main {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -659,7 +651,7 @@ p {
   background: var(--paper);
   border-bottom: 1px solid var(--hair);
 }
-/* Girar la vista, abajo a la derecha del lienzo (crece hacia la izquierda: los botones no se mueven). */
+/* Controles de la vista, abajo a la derecha del lienzo (crece hacia la izquierda: los botones no se mueven). */
 .view-controls {
   position: absolute;
   right: 12px;
@@ -681,6 +673,56 @@ p {
 .view-rot .icon-btn {
   width: 34px;
   height: 34px;
+}
+.view-sep {
+  width: 1px;
+  height: 20px;
+  margin: 0 3px;
+  background: var(--hair);
+}
+/* Longitud del tramo de muro, abajo a la izquierda mientras se dibuja. */
+.wall-length {
+  position: absolute;
+  left: 12px;
+  bottom: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 12px;
+  border: 1px solid var(--hair);
+  border-radius: 20px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  z-index: 2;
+}
+.wall-length label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wall-length label > span:first-child {
+  font: 600 12px/1 var(--f-display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.wall-length input {
+  width: 76px;
+  padding: 5px 8px;
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 500 14px var(--f-mono);
+  text-align: right;
+}
+.wall-length input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.wall-length .unit {
+  font: 400 13px var(--f-mono);
+  color: var(--muted);
 }
 /* Brújula: con la vista girada, cuánto y hacia dónde queda el «arriba» del plano. */
 .view-compass {
@@ -1018,8 +1060,10 @@ p {
   grid-template-rows: auto minmax(0, 1fr);
   min-height: 0;
 }
+/* Dos filas de tres: Propiedades · Catálogo · Acabados, y Medidas · Versiones · Plano de fondo. */
 .tabs {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   border-bottom: 1px solid var(--hair);
 }
 .tab {
@@ -1048,12 +1092,6 @@ p {
   border-radius: 999px;
   padding: 3px 6px;
   letter-spacing: 0;
-}
-.badge-dot {
-  width: 7px;
-  height: 7px;
-  padding: 0;
-  background: var(--entry);
 }
 .side-body {
   overflow-y: auto;
@@ -1104,9 +1142,6 @@ p {
 }
 .shortcuts dd {
   margin: 0;
-}
-.shortcuts-link {
-  justify-self: start;
 }
 .btn kbd {
   font: 500 11px var(--f-mono);
@@ -2123,6 +2158,31 @@ p {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);
+}
+/* Catálogo: qué colocar (muebles, instalaciones, estructura) y sus grupos. */
+.catalog-kinds {
+  align-self: start;
+  margin-bottom: 4px;
+}
+.catalog-kinds button {
+  font-size: 13px;
+  padding: 7px 11px;
+}
+.catalog-group + .catalog-group {
+  margin-top: 10px;
+}
+.catalog-group .panel-sub {
+  margin-bottom: 6px;
+}
+/* El tipo elegido en el Catálogo, en la barra de opciones. */
+.options-kind {
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* 3D: «Ver» de ancho fijo, para que la barra no salte de línea con nombres largos. */
+.v3d-source {
+  width: 150px;
+  text-overflow: ellipsis;
 }
 .fu-grid {
   list-style: none;

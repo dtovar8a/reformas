@@ -227,3 +227,25 @@ describe('girar la vista (hoja impresa)', () => {
     expect(turned).toMatch(/translate\([^)]*\) rotate\(-90\) scale\([\d.]+\)"><text[^>]*class="room-area"/);
   });
 });
+
+describe('encajar con los controles de la vista abajo', () => {
+  it('deja libre la franja de abajo y centra el plano en lo que queda', () => {
+    const vp = { w: 1000, h: 700 };
+    const pts = [
+      { x: 0, y: 0 },
+      { x: 1000, y: 0 },
+      { x: 1000, y: 600 },
+      { x: 0, y: 600 },
+    ];
+    for (const rot of [0, 90]) {
+      const v = fitPoints(pts, vp, rot, 48, 40);
+      const s = pts.map((q) => worldToScreen(q, v, vp));
+      const top = Math.min(...s.map((p) => p.y));
+      const bottom = Math.max(...s.map((p) => p.y));
+      expect(top).toBeGreaterThanOrEqual(47.9);
+      expect(bottom).toBeLessThanOrEqual(vp.h - 48 - 40 + 0.1);
+      // Centrado en lo libre: el mismo margen arriba que encima de la franja reservada.
+      if (rot === 0) expect(Math.abs(top - 48 - (vp.h - 88 - bottom))).toBeLessThan(0.5);
+    }
+  });
+});

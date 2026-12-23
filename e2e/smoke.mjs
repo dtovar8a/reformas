@@ -77,13 +77,18 @@ try {
   await page.getByRole('button', { name: 'Crear y abrir' }).click();
   await page.getByRole('heading', { name: 'Reforma Mayor, 1 2ºB' }).waitFor();
   check(true, 'crea el proyecto y abre el editor');
-  // Proyecto vacío: las dos formas de empezar, el punto en Fondo, y Obras dice por qué no sale.
+  // Proyecto vacío: las dos formas de empezar, las pestañas (sin Plano de fondo) y Obras dice por qué no sale.
   const start = page.getByRole('region', { name: 'Empezar el plano' });
   await start.waitFor();
   check(
-    (await start.getByRole('button', { name: /Importar plano/ }).isVisible()) && (await start.getByRole('button', { name: /Dibujar muros/ }).isVisible()) && (await page.getByRole('tab', { name: 'Fondo' }).locator('.badge-dot').count()) === 1,
-    'el proyecto vacío ofrece «Importar plano» y «Dibujar muros», con el punto en Fondo',
+    (await start.getByRole('button', { name: /Importar plano/ }).isVisible()) && (await start.getByRole('button', { name: /Dibujar muros/ }).isVisible()),
+    'el proyecto vacío ofrece «Importar plano» y «Dibujar muros»',
   );
+  const tabNames = (await page.getByRole('tab').allTextContents()).join(' · ');
+  check(tabNames === 'Propiedades · Catálogo · Acabados · Medidas · Versiones', `las pestañas de la derecha: ${tabNames} (Plano de fondo, solo con un plano)`);
+  check(await page.getByRole('button', { name: 'Importar plano de fondo…' }).isVisible(), 'sin plano de fondo, Propiedades ofrece importarlo');
+  const toolNames = await page.locator('.toolbar .tool span').allTextContents();
+  check(!toolNames.includes('Avisos') && !toolNames.includes('Presupuesto'), `la barra izquierda solo lleva herramientas de dibujo (${toolNames.join(', ')})`);
   await page.getByRole('checkbox', { name: 'Obras' }).click();
   await page.locator('.canvas-notice').getByText(/Guarda una versión para ver las obras/).waitFor();
   check(!(await state(() => !!window.__reformas.useEditor.getState().obrasRef)), 'sin versiones, Obras dice que hay que guardar una');
@@ -92,18 +97,21 @@ try {
   await page.keyboard.press('o');
   await page.locator('.v3d .canvas-notice').getByText(/Guarda una versión para ver las obras/).waitFor();
   check(true, 'también en 3D (tecla O)');
+  await page.keyboard.press('t');
+  await page.locator('.v3d .canvas-notice').getByText(/«Muro» dibuja en el plano: pulsa 2/).waitFor();
+  check((await state(() => window.__reformas.useEditor.getState().mode)) === '3d', 'en 3D, la letra de una herramienta avisa y no cambia de vista');
   await page.keyboard.press('2');
   await page.locator('.canvas').waitFor();
   await page.getByRole('checkbox', { name: 'Obras' }).click();
   await shot('editor-vacio');
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), start.getByRole('button', { name: /Importar plano/ }).click()]);
-  check(!!chooser && (await page.getByRole('tab', { name: 'Fondo' }).getAttribute('aria-selected')) === 'true', '«Importar plano» abre el panel Fondo y el selector de fichero');
+  check(!!chooser && (await page.getByRole('tab', { name: 'Plano de fondo' }).getAttribute('aria-selected')) === 'true', '«Importar plano» abre la pestaña Plano de fondo y el selector de fichero');
   await page.locator('.canvas-notice').getByRole('button', { name: 'Cerrar' }).click().catch(() => {});
 
   // Plano de fondo
   const plan = planArg && existsSync(planArg) ? planArg : null;
   if (plan) {
-    await page.getByRole('tab', { name: 'Fondo' }).click();
+    await page.getByRole('tab', { name: 'Plano de fondo' }).click();
     await page.locator('[data-testid="bg-file"]').setInputFiles(plan);
     await page.waitForFunction(() => !!window.__reformas.useEditor.getState().bgImage);
     check((await state(() => window.__reformas.useEditor.getState().tool)) === 'calibrate', 'importa el plano y pasa a fijar la escala');
@@ -159,6 +167,35 @@ try {
     return ls.some((l) => Math.abs(l - 150) < 0.01);
   });
   check(typed, 'crea un muro de 150 cm escribiendo la longitud');
+  // El campo de longitud, a la vista mientras se dibuja: lo escrito sale en él, y al escribir la primera
+  // cifra la dirección queda fija, para poder ir al campo (o a «Aplicar») sin torcer el tramo.
+  {
+    const walls0 = (await counts()).walls;
+    const s0 = { x: inside.x, y: inside.y + 60 };
+    await clickWorld(s0);
+    const field = page.getByLabel('Longitud del tramo');
+    check(await field.isVisible(), 'al dibujar un muro, el campo de longitud está a la vista');
+    const aim = await toPage({ x: s0.x, y: s0.y + 120 });
+    await page.mouse.move(aim.x, aim.y);
+    await page.keyboard.type('12');
+    check((await field.inputValue()) === '12', 'lo escrito con el teclado sale en el campo');
+    await shot('longitud-muro');
+    await field.click();
+    await field.fill('80');
+    await page.locator('.wall-length').getByRole('button', { name: 'Aplicar' }).click();
+    const w80 = await state(() => {
+      const p = window.__reformas.useEditor.getState().doc.plan;
+      return Object.values(p.walls)
+        .map((w) => [p.nodes[w.a], p.nodes[w.b]])
+        .find(([a, b]) => Math.abs(Math.hypot(a.x - b.x, a.y - b.y) - 80) < 0.01);
+    });
+    const down = w80 && Math.abs(w80[0].x - w80[1].x) < 0.01 && Math.min(w80[0].y, w80[1].y) > s0.y - 1;
+    check(!!down, `con el campo, el tramo de 80 cm sale hacia donde apuntaba el ratón al escribir (${w80 ? w80.map((n) => `${n.x.toFixed(1)}, ${n.y.toFixed(1)}`).join(' → ') : 'no está'})`);
+    await page.keyboard.press('Escape');
+    check((await field.count()) === 0, 'al terminar el muro, el campo se va');
+    await page.keyboard.press('Control+z');
+    check((await counts()).walls === walls0, 'deshacer quita el tramo de prueba');
+  }
   await shot('muros');
 
   // Puerta en el tabique y ventana en la fachada.
@@ -273,7 +310,7 @@ try {
   await page.getByRole('button', { name: 'Guardar', exact: true }).click();
   await page.waitForFunction(() => window.__reformas.useEditor.getState().versions.length === 1);
   check(true, 'guarda la versión 1');
-  check((await page.getByRole('tab', { name: 'Fondo' }).locator('.badge-dot').count()) === 0, 'con el plano dibujado, Fondo ya no lleva el punto');
+  check((await page.getByRole('tab', { name: 'Plano de fondo' }).count()) === (plan ? 1 : 0), `la pestaña Plano de fondo sale solo con un plano importado (${plan ? 'hay' : 'no hay'})`);
   await page.getByRole('tab', { name: /Versiones/ }).click();
   const refSel = page.locator('.version-ref').getByLabel('Comparar con');
   check((await refSel.inputValue()) === (await state(() => window.__reformas.useEditor.getState().versions[0].id)), 'Versiones muestra la versión de referencia («Comparar con: v1»)');
@@ -388,8 +425,8 @@ try {
   await page.keyboard.press('Control+z');
   check((await rooms()).some((r) => r.name === 'Cocina'), 'deshacer lo devuelve');
 
-  // Superficies.
-  await page.getByRole('tab', { name: 'Superficies' }).click();
+  // Medidas: superficies.
+  await page.getByRole('tab', { name: 'Medidas' }).click();
   const [totU, totC] = await page.locator('.surface-total strong').allTextContents();
   const num = (t) => Number(t.replace(/[^\d,]/g, '').replace(',', '.'));
   check(/m²/.test(totU) && num(totC) > num(totU), `el panel de superficies muestra la útil y la construida (${totU} · ${totC})`);
@@ -425,7 +462,7 @@ try {
   await shot('obras');
 
   // Comparar versiones.
-  await page.getByRole('tab', { name: 'Superficies' }).click();
+  await page.getByRole('tab', { name: 'Medidas' }).click();
   await page.getByRole('button', { name: /Comparar versiones/ }).click();
   const cols = await page.locator('.compare-table thead th').count();
   check(cols === 3, 'la comparación muestra la versión 1 y el borrador');
@@ -479,7 +516,7 @@ try {
   await page.waitForTimeout(1000);
   await shot('3d-cenital');
   // Clic en un suelo: selecciona la estancia.
-  await page.getByRole('tab', { name: 'Selección' }).click();
+  await page.getByRole('tab', { name: 'Propiedades' }).click();
   const box = await page.locator('.v3d-canvas').boundingBox();
   const target = await page.evaluate(() => {
     const el = [...document.querySelectorAll('.l3d')].find((e) => e.textContent.includes('Salón'));
@@ -546,6 +583,11 @@ try {
   await shot('editor-oscuro');
   await page.keyboard.press('3');
   await page.locator('.l3d-layer[data-ready="1"]').waitFor({ timeout: 20000 });
+  {
+    const verW = await page.getByLabel('Ver', { exact: true }).evaluate((e) => Math.round(e.getBoundingClientRect().width));
+    const barH3 = await page.locator('.options-bar').evaluate((e) => Math.round(e.getBoundingClientRect().height));
+    check(verW === 150 && barH3 < 70, `en 3D, «Ver» tiene ancho fijo y la barra cabe en una línea (${verW} px, ${barH3} px)`);
+  }
   await page.getByRole('checkbox', { name: 'Muros bajos' }).uncheck();
   await page.getByRole('button', { name: 'General' }).click();
   await page.waitForTimeout(1000);
@@ -558,7 +600,11 @@ try {
   await page.locator('.canvas').waitFor();
   await page.keyboard.press('o');
   await page.keyboard.press('m');
-  check((await page.getByRole('tab', { name: 'Muebles' }).getAttribute('aria-selected')) === 'true', 'la tecla M abre el catálogo de muebles');
+  check(
+    (await page.getByRole('tab', { name: 'Catálogo' }).getAttribute('aria-selected')) === 'true' &&
+      (await page.getByRole('group', { name: 'Qué colocar' }).getByRole('button', { name: 'Muebles' }).getAttribute('aria-pressed')) === 'true',
+    'la tecla M abre el Catálogo, en Muebles',
+  );
   const nCards = await page.locator('.fu-card').count();
   check(nCards >= 35, `el catálogo trae ${nCards} muebles`);
   const furn = () => state(() => Object.values(window.__reformas.useEditor.getState().doc.plan.furniture));
@@ -610,7 +656,7 @@ try {
   check((await furn())[0].rotation === 180, 'deshacer deshace el giro');
 
   // Medidas desde el panel, duplicar y borrar.
-  await page.getByRole('tab', { name: 'Selección' }).click();
+  await page.getByRole('tab', { name: 'Propiedades' }).click();
   await page.getByLabel('Ancho').fill('160');
   await page.getByLabel('Ancho').press('Enter');
   check((await furn())[0].width === 160, 'cambia el ancho de la cama a 160 cm');
@@ -761,8 +807,11 @@ try {
   });
   const pngPath = join(out, 'plano-sintetico.png');
   writeFileSync(pngPath, Buffer.from(png.split(',')[1], 'base64'));
-  await page.getByRole('tab', { name: 'Fondo' }).click();
-  await page.locator('[data-testid="bg-file"]').setInputFiles(pngPath);
+  // Proyecto nuevo, sin plano: se importa desde la tarjeta del proyecto vacío.
+  {
+    const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('region', { name: 'Empezar el plano' }).getByRole('button', { name: /Importar plano/ }).click()]);
+    await fc.setFiles(pngPath);
+  }
   await page.waitForFunction(() => !!window.__reformas.useEditor.getState().bgImage);
   // Escala: de x = 50 a 850 cm hay 1600 px.
   await clickWorld(await imgToWorld(100, 1200), { modifiers: ['Shift'] });
@@ -841,7 +890,7 @@ try {
   const pdfPath = join(out, 'plano-sintetico.pdf');
   writeFileSync(pdfPath, await maker.pdf({ width: '900px', height: '650px', margin: { top: 0, right: 0, bottom: 0, left: 0 }, printBackground: true, pageRanges: '1' }));
   await maker.close();
-  await page.getByRole('tab', { name: 'Fondo' }).click();
+  await page.getByRole('tab', { name: 'Plano de fondo' }).click();
   await page.locator('[data-testid="bg-file"]').setInputFiles(pdfPath);
   await page.waitForFunction(() => window.__reformas.useEditor.getState().bgImage?.source.endsWith('.pdf'), null, { timeout: 20000 });
   check(!!(await state(() => window.__reformas.useEditor.getState().bgImage.vector)), 'del PDF vectorial se guardan también sus líneas');
@@ -903,7 +952,7 @@ try {
   ].join('\n');
   const dxfPath = join(out, 'plano-sintetico.dxf');
   writeFileSync(dxfPath, dxfText, 'latin1');
-  await page.getByRole('tab', { name: 'Fondo' }).click();
+  await page.getByRole('tab', { name: 'Plano de fondo' }).click();
   await page.locator('[data-testid="bg-file"]').setInputFiles(dxfPath);
   await page.getByRole('dialog', { name: 'Importar DXF' }).waitFor();
   const layerState = async (name) => [await page.getByLabel(`Ver la capa ${name}`).isChecked(), await page.getByLabel(`La capa ${name} tiene muros`).isChecked()];
@@ -1014,7 +1063,7 @@ try {
     return r.labelAt;
   });
   await clickWorld({ x: big.x, y: big.y + 40 });
-  await page.getByRole('tab', { name: 'Selección' }).click();
+  await page.getByRole('tab', { name: 'Propiedades' }).click();
   await page.getByLabel('Suelo', { exact: true }).selectOption('tarima');
   await page.getByRole('radiogroup', { name: 'Pintura' }).getByRole('radio', { name: 'Verde salvia' }).click();
   await page.getByLabel('Alicatado', { exact: true }).selectOption('120');
@@ -1064,7 +1113,15 @@ try {
     return { m, n, center: r.labelAt };
   });
   await page.keyboard.press('i');
-  await page.getByLabel('Tipo de instalación').selectOption('interruptor');
+  const catalog = page.locator('.side-body');
+  check(
+    (await page.getByRole('tab', { name: 'Catálogo' }).getAttribute('aria-selected')) === 'true' &&
+      (await page.getByRole('group', { name: 'Qué colocar' }).getByRole('button', { name: 'Instalaciones' }).getAttribute('aria-pressed')) === 'true',
+    'la tecla I abre el Catálogo, en Instalaciones',
+  );
+  await catalog.getByRole('button', { name: 'Interruptor', exact: true }).click();
+  check((await page.locator('.options-bar .options-kind').textContent()) === 'Interruptor', 'la barra dice la instalación elegida en el Catálogo');
+  await shot('catalogo-instalaciones');
   const near = { x: edge.m.x + edge.n.x * 18, y: edge.m.y + edge.n.y * 18 };
   const nearPage = await toPage(near);
   await page.mouse.move(nearPage.x, nearPage.y);
@@ -1076,15 +1133,15 @@ try {
   const off = sw ? (sw.x - edge.m.x) * edge.n.x + (sw.y - edge.m.y) * edge.n.y : NaN;
   const facing = sw ? Math.cos((sw.rotation * Math.PI) / 180) * edge.n.x + Math.sin((sw.rotation * Math.PI) / 180) * edge.n.y : NaN;
   check(FX.length === 1 && sw.kind === 'interruptor' && sw.height === 110 && Math.abs(off) < 0.6 && facing > 0.99, `el interruptor se pega a la cara del muro, mirando a la estancia (a ${off.toFixed(2)} cm)`);
-  await page.getByLabel('Tipo de instalación').selectOption('luz-techo');
+  await catalog.getByRole('button', { name: 'Punto de luz en techo', exact: true }).click();
   await clickWorld(edge.center);
-  await page.getByLabel('Tipo de instalación').selectOption('enchufe-doble');
+  await catalog.getByRole('button', { name: 'Enchufe doble', exact: true }).click();
   await clickWorld({ x: near.x + (edge.n.y || 0) * 80, y: near.y - (edge.n.x || 0) * 80 });
   FX = await fixtures();
   check(FX.length === 3 && FX.some((f) => f.kind === 'luz-techo' && Math.hypot(f.x - edge.center.x, f.y - edge.center.y) < 1), 'la luz de techo va donde se hace clic');
   await page.keyboard.press('v');
   await clickWorld({ x: sw.x + edge.n.x * 8, y: sw.y + edge.n.y * 8 });
-  await page.getByRole('tab', { name: 'Selección' }).click();
+  await page.getByRole('tab', { name: 'Propiedades' }).click();
   await page.getByLabel('Altura desde el suelo').fill('120');
   await page.getByLabel('Altura desde el suelo').press('Enter');
   FX = await fixtures();
@@ -1101,8 +1158,8 @@ try {
   check(FX.length === 2 && !FX.some((f) => f.id === sw.id), 'Supr borra la instalación seleccionada');
 
   // ---------------------------------------------------------------------------
-  // Fase 6: mediciones y presupuesto.
-  await page.getByRole('tab', { name: 'Superficies' }).click();
+  // Fase 6: mediciones y presupuesto (en Medidas).
+  await page.getByRole('tab', { name: 'Medidas' }).click();
   await page.getByRole('button', { name: 'Mediciones y presupuesto…' }).click();
   let dlg = page.getByRole('dialog', { name: 'Mediciones y presupuesto' });
   await dlg.locator('.budget-table').waitFor();
@@ -1153,9 +1210,10 @@ try {
 
   // ---------------------------------------------------------------------------
   // Fase 6: comprobaciones. Con un mínimo de 100 cm, las puertas abatibles salen estrechas.
-  await page.keyboard.press('a');
+  await page.getByRole('checkbox', { name: 'Avisos' }).check();
   const card = page.getByRole('region', { name: 'Avisos' });
   await card.waitFor();
+  check(true, 'la casilla Avisos, junto a Cotas y Estancias, enseña los avisos');
   await card.getByRole('button', { name: 'Ajustes' }).click();
   const rulesDlg = page.getByRole('dialog', { name: 'Ajustes de los avisos' });
   await rulesDlg.getByLabel('Puerta, hueco mínimo').fill('100');
@@ -1175,7 +1233,7 @@ try {
   await rulesDlg.getByRole('button', { name: 'Cerrar' }).click();
   check((await items.count()) === 0, 'con los valores por defecto ya no salen');
   await page.keyboard.press('a');
-  check((await card.count()) === 0, 'A oculta las comprobaciones');
+  check((await card.count()) === 0 && !(await page.getByRole('checkbox', { name: 'Avisos' }).isChecked()), 'A oculta las comprobaciones y desmarca la casilla');
 
   // ---------------------------------------------------------------------------
   // Fase 6: exportar el plano a escala (imprimir o PDF, y PNG).
@@ -1316,7 +1374,7 @@ try {
     await page.keyboard.press('Escape');
     const shower = (await furn()).find((f) => f.type === 'ducha');
     await page.evaluate((id) => window.__reformas.useEditor.getState().select({ furniture: [id] }), shower.id);
-    await page.getByRole('tab', { name: 'Selección' }).click();
+    await page.getByRole('tab', { name: 'Propiedades' }).click();
     const screen = page.getByLabel('Mampara', { exact: true });
     const profiles = page.getByLabel('Perfiles', { exact: true });
     const kinds = await screen.locator('option').allTextContents();
@@ -1750,7 +1808,7 @@ try {
     await page.keyboard.press('Escape');
     let [woman] = await figs();
     check(woman && woman.type === 'persona-mujer' && woman.figure.pose === 'pie' && woman.elevation === 0, 'pone una mujer de pie');
-    await page.getByRole('tab', { name: 'Selección' }).click();
+    await page.getByRole('tab', { name: 'Propiedades' }).click();
     await page.getByRole('group', { name: 'Postura' }).getByRole('button', { name: 'Sentada' }).click();
     [woman] = await figs();
     check(
@@ -1768,7 +1826,7 @@ try {
     await page.getByRole('button', { name: /^Gato/ }).click();
     await clickWorld({ x: other.x, y: other.y });
     await page.keyboard.press('Escape');
-    await page.getByRole('tab', { name: 'Selección' }).click();
+    await page.getByRole('tab', { name: 'Propiedades' }).click();
     await page.getByRole('group', { name: 'Postura' }).getByRole('button', { name: 'Tumbado' }).click();
     const cat = (await figs()).find((m) => m.type === 'mascota-gato');
     check(cat && cat.elevation === 45 && cat.figure.pose === 'tumbado', `el gato se sube a la silla y se tumba (a ${cat?.elevation} cm)`);
@@ -1804,7 +1862,12 @@ try {
     const areaOf = () => page.evaluate((key) => window.__reformas.detectRooms(window.__reformas.useEditor.getState().doc.plan).rooms.find((r) => r.key === key)?.area ?? 0, geo.key);
     await page.keyboard.press('f');
     await page.keyboard.press('s');
-    check((await page.getByRole('button', { name: /^Estructura/ }).getAttribute('aria-pressed')) === 'true', 'S elige la herramienta de estructura');
+    check(
+      (await page.getByRole('navigation', { name: 'Herramientas' }).getByRole('button', { name: 'Estructura' }).getAttribute('aria-pressed')) === 'true' &&
+        (await page.getByRole('group', { name: 'Qué colocar' }).getByRole('button', { name: 'Estructura' }).getAttribute('aria-pressed')) === 'true',
+      'S elige la herramienta de estructura y abre el Catálogo en Estructura',
+    );
+    await shot('catalogo-estructura');
     // Pilar: cerca del cruce (entre el nudo y la esquina de dentro), se centra en el nudo.
     await clickWorld({ x: (geo.node.x + geo.box.x0) / 2, y: (geo.node.y + geo.box.y0) / 2 });
     let S = await st();
@@ -1812,7 +1875,7 @@ try {
     const a1 = await areaOf();
     check(a1 < geo.area - 1e-4, `el pilar resta lo que asoma a la superficie útil (${geo.area.toFixed(4)} → ${a1.toFixed(4)} m²)`);
     // Patinillo contra el muro de arriba, a un tercio.
-    await page.getByLabel('Tipo de elemento').selectOption('patinillo');
+    await page.locator('.side-body').getByRole('button', { name: 'Patinillo o shunt', exact: true }).click();
     const px = geo.box.x0 + (geo.box.x1 - geo.box.x0) * 0.35;
     await page.mouse.move(0, 0);
     const ghostAt = await toPage({ x: px, y: geo.box.y0 + 20 });
@@ -1823,14 +1886,14 @@ try {
     const shaft = S.find((e) => e.kind === 'patinillo');
     check(shaft && Math.abs(shaft.y - (geo.box.y0 + shaft.depth / 2)) < 0.2 && shaft.width === 40, `el patinillo se arrima a la cara del muro (y = ${shaft?.y})`);
     // Bajante forrada en el rincón de abajo a la derecha.
-    await page.getByLabel('Tipo de elemento').selectOption('bajante');
+    await page.locator('.side-body').getByRole('button', { name: 'Bajante', exact: true }).click();
     await page.getByRole('checkbox', { name: 'Forrada' }).check();
     await clickWorld({ x: geo.box.x1 - 16, y: geo.box.y1 - 16 });
     S = await st();
     const pipe = S.find((e) => e.kind === 'bajante');
     check(pipe && pipe.box === 25 && Math.abs(pipe.x - (geo.box.x1 - 12.5)) < 0.2 && Math.abs(pipe.y - (geo.box.y1 - 12.5)) < 0.2, `la bajante forrada se mete en el rincón (${pipe && [pipe.x, pipe.y].join(', ')})`);
     // Viga de muro a muro, con 40 cm de canto.
-    await page.getByLabel('Tipo de elemento').selectOption('viga');
+    await page.locator('.side-body').getByRole('button', { name: 'Viga o descuelgue', exact: true }).click();
     await page.getByLabel('Canto').fill('40');
     await page.getByLabel('Canto').press('Enter');
     const by = geo.box.y0 + (geo.box.y1 - geo.box.y0) * 0.6;
@@ -1845,7 +1908,7 @@ try {
     // Seleccionar el pilar y ensancharlo desde el panel.
     await page.keyboard.press('v');
     await clickWorld({ x: geo.node.x + 10, y: geo.node.y + 10 });
-    await page.getByRole('tab', { name: 'Selección' }).click();
+    await page.getByRole('tab', { name: 'Propiedades' }).click();
     check(await page.getByRole('heading', { name: 'Pilar', exact: true }).isVisible(), 'un clic en el pilar lo selecciona y enseña sus datos');
     await page.getByLabel('Ancho').fill('40');
     await page.getByLabel('Ancho').press('Enter');
@@ -1903,7 +1966,7 @@ try {
     );
     check(globe && globe.elevation === 250 - globe.height, `la lámpara de globo cuelga del falso techo (${globe && [globe.height, globe.elevation].join(' cm, desde ')} cm)`);
     await page.evaluate((id) => window.__reformas.useEditor.getState().select({ furniture: [id] }), downs[0].id);
-    await page.getByRole('tab', { name: 'Selección' }).click();
+    await page.getByRole('tab', { name: 'Propiedades' }).click();
     check((await page.getByLabel('Cuelga').count()) === 1 && (await page.getByLabel('Desde el suelo').isDisabled()), 'en el panel, lo del techo dice cuánto cuelga y no deja cambiar la altura desde el suelo');
     await page.getByRole('group', { name: 'Tamaño' }).getByRole('button', { name: 'Ø 15' }).click();
     L = await lights();
@@ -1920,10 +1983,10 @@ try {
   }
 
   // ---------------------------------------------------------------------------
-  // Superficies › General: suelo, techo y puertas para todo; cada estancia y cada puerta lo puede cambiar.
+  // Acabados: suelo, techo y puertas para todo; cada estancia y cada puerta lo puede cambiar.
   // Una puerta: abierta, entreabierta o cerrada, con su diseño, color y manilla.
   {
-    await page.getByRole('tab', { name: 'Superficies' }).click();
+    await page.getByRole('tab', { name: 'Acabados' }).click();
     await page.getByLabel('Suelo general').selectOption('laminado');
     await page.getByRole('radiogroup', { name: 'Color del techo general' }).getByRole('radio', { name: 'Gris perla' }).click();
     await page.getByLabel('Diseño de la puerta').selectOption('rayas-v');
@@ -1933,7 +1996,7 @@ try {
     const general = await state(() => window.__reformas.useEditor.getState().doc.plan.general);
     check(
       JSON.stringify(general) === JSON.stringify({ floor: 'laminado', ceilingColor: '#d9d8d3', door: { style: 'rayas-v', color: '#c39a6b', handle: 'tirador', handleFinish: 'negro' } }),
-      `se eligen en General el suelo, el techo y las puertas (${JSON.stringify(general)})`,
+      `se eligen en Acabados el suelo, el techo y las puertas (${JSON.stringify(general)})`,
     );
     const floors = await state(() => {
       const { useEditor, detectRooms } = window.__reformas;
@@ -1942,21 +2005,21 @@ try {
     });
     check(
       floors.every((r) => r.use === 'exterior' || (r.floor === (r.own ?? 'laminado') && r.ceiling)) && floors.some((r) => r.own === 'tarima' && r.floor === 'tarima'),
-      `las estancias toman el suelo y el techo de General, salvo la que tiene su propio suelo (${floors.map((r) => `${r.name || '—'}: ${r.floor}`).join(', ')})`,
+      `las estancias toman el suelo y el techo de Acabados, salvo la que tiene su propio suelo (${floors.map((r) => `${r.name || '—'}: ${r.floor}`).join(', ')})`,
     );
     await page.waitForTimeout(150);
     await shot('general');
-    // La estancia grande, que tiene tarima: el suelo dice «Como en General» en la lista y el techo, el de General.
+    // La estancia grande, que tiene tarima: el suelo dice «Como en Acabados» en la lista y el techo, el de Acabados.
     const doorId = await state(() => {
       const st = window.__reformas.useEditor.getState();
       const o = Object.values(st.doc.plan.openings).find((x) => x.kind === 'abatible' && !x.entry);
       st.select({ openings: [o.id] });
       return o.id;
     });
-    await page.getByRole('tab', { name: 'Selección' }).click();
+    await page.getByRole('tab', { name: 'Propiedades' }).click();
     check(
-      (await page.getByLabel('Diseño de la puerta').locator('option').first().textContent()) === 'Como en General (Rayas verticales)',
-      'en la puerta, lo no elegido dice «Como en General»',
+      (await page.getByLabel('Diseño de la puerta').locator('option').first().textContent()) === 'Como en Acabados (Rayas verticales)',
+      'en la puerta, lo no elegido dice «Como en Acabados»',
     );
     await page.getByRole('group', { name: 'Posición de la puerta' }).getByRole('button', { name: 'Cerrada' }).click();
     await page.getByLabel('Diseño de la puerta').selectOption('clasica');
@@ -1986,7 +2049,7 @@ try {
       return o.id;
     });
     const win = () => page.evaluate((id) => window.__reformas.useEditor.getState().doc.plan.openings[id], winId);
-    await page.getByRole('tab', { name: 'Selección' }).click();
+    await page.getByRole('tab', { name: 'Propiedades' }).click();
     const swingsBefore = await page.locator('.canvas .op-swing').count();
     await page.getByRole('group', { name: 'Apertura de la ventana' }).getByRole('button', { name: 'Oscilobatiente' }).click();
     await page.getByRole('group', { name: 'Hojas de la ventana' }).getByRole('button', { name: '3', exact: true }).click();
@@ -2056,7 +2119,7 @@ try {
       return JSON.stringify([p.nodes[p.walls[id].a], p.nodes[p.walls[id].b]]);
     };
     await page.keyboard.press('v');
-    await page.getByRole('tab', { name: 'Selección' }).click();
+    await page.getByRole('tab', { name: 'Propiedades' }).click();
     // Un tabique: se bloquea, no se arrastra, no se borra y lleva su candado; Ctrl+Mayús+L lo desbloquea.
     const tabId = Object.values(original.walls).find((w) => w.kind === 'tabique').id;
     await page.evaluate((id) => window.__reformas.useEditor.getState().select({ walls: [id] }), tabId);
@@ -2152,6 +2215,23 @@ try {
     const past0 = await state(() => window.__reformas.useEditor.getState().past.length);
     await page.keyboard.press('v');
     await state(() => window.__reformas.useEditor.getState().select({}));
+    // Controles de la vista, juntos abajo a la derecha: acercar y alejar sobre el centro, y encajar.
+    {
+      await page.keyboard.press('f');
+      const vf = await view();
+      await page.getByRole('button', { name: 'Acercar', exact: true }).click();
+      const vIn = await view();
+      await page.getByRole('button', { name: 'Alejar', exact: true }).click();
+      const vOut = await view();
+      check(
+        Math.abs(vIn.zoom / vf.zoom - 1.25) < 1e-6 && Math.abs(vOut.zoom / vf.zoom - 1) < 1e-9 && Math.abs(vIn.x - vf.x) < 1e-6 && Math.abs(vIn.y - vf.y) < 1e-6,
+        `los botones acercan y alejan sobre el centro (${vf.zoom.toFixed(3)} → ${vIn.zoom.toFixed(3)} → ${vOut.zoom.toFixed(3)})`,
+      );
+      await page.getByRole('button', { name: 'Acercar', exact: true }).click();
+      await page.getByRole('button', { name: 'Encajar el plano en la pantalla' }).click();
+      const vFit = await view();
+      check(vFit.zoom === vf.zoom && vFit.x === vf.x && vFit.y === vf.y, 'el botón Encajar devuelve todo el plano a la pantalla');
+    }
     await page.keyboard.press('f');
     const v0 = await view();
     await page.getByRole('button', { name: 'Girar la vista 90° a la derecha' }).click();
@@ -2321,7 +2401,7 @@ try {
       return (await st.repo.load(st.dir)).meta.refVersion;
     });
     check(metaRef === last.id, 'y se guarda con el proyecto');
-    await page.getByRole('tab', { name: 'Superficies' }).click();
+    await page.getByRole('tab', { name: 'Medidas' }).click();
     await page.getByRole('button', { name: /Comparar versiones/ }).click();
     check((await page.locator('.compare-table thead th.is-ref').innerText()).includes(`v${last.number}`), 'Comparar versiones mide las diferencias respecto a ella');
     await page.getByRole('dialog').getByRole('button', { name: 'Cerrar' }).last().click();
@@ -2369,7 +2449,7 @@ try {
     const nFurn = (await furn()).length;
     await page.getByRole('button', { name: '2D', exact: true }).click().catch(() => undefined);
     await page.evaluate((ids) => window.__reformas.useEditor.getState().select({ furniture: ids }), members);
-    await page.getByRole('tab', { name: 'Selección' }).click();
+    await page.getByRole('tab', { name: 'Propiedades' }).click();
     await page.getByRole('button', { name: 'Agrupar' }).click();
     let [g] = await gs();
     check(g && (await sel()).length === members.length, `agrupa ${members.length} elementos (sillas y habitantes)`);
@@ -2457,7 +2537,7 @@ try {
     await page.getByRole('button', { name: 'Eliminar el grupo' }).click();
     check((await gs()).length === 1 && (await furn()).length === nFurn, 'elimina la copia entera');
     await state(() => window.__reformas.useEditor.getState().select({}));
-    await page.getByRole('tab', { name: 'Selección' }).click();
+    await page.getByRole('tab', { name: 'Propiedades' }).click();
     check((await page.getByText(/· 1 grupo/).count()) === 1, 'el resumen cuenta los grupos');
   }
 

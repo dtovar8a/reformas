@@ -70,8 +70,11 @@ export function bgCorners(img: Pick<BgImage, 'widthPx' | 'heightPx'>, p: BgPlace
   ].map((q) => rotate(q, p.rotation, c));
 }
 
-/** Vista que encaja estos puntos del plano en la pantalla, con margen, girada rot grados. */
-export function fitPoints(pts: Vec[], vp: Viewport, rot = 0, margin = 48): View {
+/**
+ * Vista que encaja estos puntos del plano en la pantalla, con margen, girada rot grados. bottom: lo que
+ * se reserva además abajo (los controles de la vista), sin descentrar lo de arriba.
+ */
+export function fitPoints(pts: Vec[], vp: Viewport, rot = 0, margin = 48, bottom = 0): View {
   // La caja se mide en la pantalla: con la vista girada, sobre los puntos girados.
   const q = pts.map((p) => rotate(p, rot));
   const minX = Math.min(...q.map((p) => p.x));
@@ -80,9 +83,10 @@ export function fitPoints(pts: Vec[], vp: Viewport, rot = 0, margin = 48): View 
   const maxY = Math.max(...q.map((p) => p.y));
   const w = Math.max(maxX - minX, 50);
   const h = Math.max(maxY - minY, 50);
-  const zoom = Math.min((vp.w - margin * 2) / w, (vp.h - margin * 2) / h);
-  const c = rotate({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 }, -rot);
-  return { x: c.x, y: c.y, zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom)), rot: normRot(rot) };
+  const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.min((vp.w - margin * 2) / w, (vp.h - margin * 2 - bottom) / h)));
+  // Lo encajado queda centrado en lo que queda libre: el centro de la pantalla, bottom/2 más abajo.
+  const c = rotate({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 + bottom / 2 / zoom }, -rot);
+  return { x: c.x, y: c.y, zoom, rot: normRot(rot) };
 }
 
 /** Vista que encaja un rectángulo del plano en la pantalla, con margen. */
