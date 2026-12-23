@@ -24,7 +24,6 @@ export function FinishEditor({ plan, room, save }: { plan: Plan; room: Room; sav
   const tile = f.tile ?? 0;
   return (
     <div className="finish-editor">
-      <h4 className="panel-sub">Acabados</h4>
       <label className="field">
         <span className="field-label">Suelo</span>
         <select

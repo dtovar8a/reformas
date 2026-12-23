@@ -1,4 +1,6 @@
-// Panel de la selección: propiedades del muro, del hueco, del nudo o de la estancia seleccionada.
+// Pestaña Propiedades: arriba, la barra de acciones (la misma para todo); debajo, los datos de lo
+// seleccionado (muro, hueco, nudo, estancia, mueble, habitante, grupo, instalación o estructura), con
+// las secciones plegables que recuerdan si estaban abiertas.
 
 import { useEffect, useRef, useState } from 'react';
 import { Help } from '../ui/Help';
@@ -11,7 +13,6 @@ import {
   deleteItems,
   fitsOpening,
   joinAtNode,
-  kept,
   lengthEnd,
   moveNodes,
   nodeFreedom,
@@ -27,10 +28,12 @@ import {
   wallPinned,
   wallsAtNode,
 } from '../model/plan';
-import { allLocked, lockableOf, lockCount, lockLabel, setLocked, type Lockable } from '../model/locks';
-import { detectRooms, roomAt, windowInside, type Room } from '../model/rooms';
-import { rotateFurniture, templateOf, updateFurniture } from '../model/furniture';
-import { groupMembers, groupOf, groupsIn, mirrorGroup, removeFromGroup, renameGroup, rotateGroup, selectedGroup } from '../model/groups';
+import { allLocked, lockableOf } from '../model/locks';
+import { detectRooms, roomAt, type Room } from '../model/rooms';
+import { templateOf, updateFurniture } from '../model/furniture';
+import { groupMembers, groupOf, groupsIn, removeFromGroup, renameGroup, rotateGroup, selectedGroup } from '../model/groups';
+import { Fold } from '../ui/Fold';
+import { ActionBar } from './ActionBar';
 import { catalogItem, ceilingElevation, optionOf } from '../furniture/catalog';
 import { figureModel, lookOf, snapFigure } from '../furniture/figures';
 import {
@@ -68,6 +71,15 @@ import { NumberField } from '../ui/NumberField';
 import { FOCUS_ROOM_NAME } from './Canvas';
 
 export function PropertiesPanel() {
+  return (
+    <>
+      <ActionBar />
+      <SelectionProps />
+    </>
+  );
+}
+
+function SelectionProps() {
   const sel = useEditor((s) => s.selection);
   const plan = useEditor((s) => s.doc.plan);
   const total = sel.walls.length + sel.openings.length + sel.nodes.length + sel.furniture.length + sel.fixtures.length + sel.structure.length;
@@ -89,13 +101,11 @@ export function PropertiesPanel() {
   if (sel.nodes.length === 1 && total === 1 && plan.nodes[sel.nodes[0]]) return <NodeProps id={sel.nodes[0]} />;
   if (total > 0) {
     const l = lockableOf(plan, sel);
-    const k = kept(plan, sel);
-    const stuck = k.walls.length + k.nodes.length + k.openings.length + k.structure.length;
     return (
       <section className="panel-section">
+        {allLocked(plan, l) && <LockedEyebrow text="Bloqueados" />}
         <h3 className="panel-title">{total} elementos seleccionados</h3>
-        {lockCount(l) > 0 && <LockCheck locked={allLocked(plan, l)} items={l} label={lockLabel(l)} />}
-        <DeleteButton disabled={stuck === total} />
+        <Help summary="La barra de arriba vale para todos a la vez: girar, duplicar, bloquear o eliminar.">Lo bloqueado se queda: no se mueve, ni gira, ni se borra.</Help>
       </section>
     );
   }
@@ -104,31 +114,12 @@ export function PropertiesPanel() {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-function DeleteButton({ label = 'Eliminar', disabled = false }: { label?: string; disabled?: boolean }) {
+/** «Bloqueado» encima del título. */
+function LockedEyebrow({ text }: { text: string }) {
   return (
-    <button
-      type="button"
-      className="btn btn-danger-quiet"
-      disabled={disabled}
-      title={disabled ? 'Elemento bloqueado: quítale «Bloquear» para eliminarlo' : undefined}
-      onClick={() => useEditor.getState().deleteSelection()}
-    >
-      {label}
-    </button>
-  );
-}
-
-/** Lo que se bloquea con una casilla: solo de un tipo. */
-const only = (key: keyof Lockable, ids: Id[]): Lockable => ({ structure: [], walls: [], openings: [], [key]: ids });
-
-/** «Bloquear»: lo bloqueado (estructura, muros, ventanas) no se mueve, ni gira, ni cambia de medidas, ni se borra. */
-function LockCheck({ items, locked, label = 'Bloquear' }: { items: Lockable; locked: boolean; label?: string }) {
-  return (
-    <label className="check lock-check">
-      <input type="checkbox" checked={locked} onChange={(ev) => useEditor.getState().commitPlan((p) => setLocked(p, items, ev.target.checked))} />
-      <IconLock />
-      <span>{label}</span>
-    </label>
+    <span className="eyebrow eyebrow-lock">
+      <IconLock size={12} /> {text}
+    </span>
   );
 }
 
@@ -147,7 +138,11 @@ function NothingSelected() {
   const fixtures = Object.keys(plan.fixtures).length;
   const structure = Object.keys(plan.structure).length;
   const lockedCount =
-    Object.values(plan.structure).filter((e) => e.locked).length + all.filter((w) => w.locked).length + ops.filter((o) => o.locked).length;
+    Object.values(plan.structure).filter((e) => e.locked).length +
+    all.filter((w) => w.locked).length +
+    ops.filter((o) => o.locked).length +
+    Object.values(plan.furniture).filter((f) => f.locked).length +
+    Object.values(plan.fixtures).filter((f) => f.locked).length;
   const groups = Object.keys(plan.groups).length;
   return (
     <section className="panel-section">
@@ -191,7 +186,6 @@ function WallProps({ ids }: { ids: Id[] }) {
   const commit = useEditor.getState().commitPlan;
   const f = wallFrame(plan, first);
   const allSeparators = walls.every(isSeparator);
-  const lockable = only('walls', walls.map((w) => w.id));
   const locked = walls.every((w) => w.locked);
   const anyLocked = walls.some((w) => w.locked);
   // Con una ventana bloqueada, el muro tampoco se mueve ni se borra (sus medidas sí cambian).
@@ -203,13 +197,8 @@ function WallProps({ ids }: { ids: Id[] }) {
 
   return (
     <section className="panel-section">
-      {locked && (
-        <span className="eyebrow eyebrow-lock">
-          <IconLock size={12} /> {single ? (allSeparators ? 'Bloqueada' : 'Bloqueado') : 'Bloqueados'}
-        </span>
-      )}
+      {locked && <LockedEyebrow text={single ? (allSeparators ? 'Bloqueada' : 'Bloqueado') : 'Bloqueados'} />}
       <h3 className="panel-title">{single ? (allSeparators ? 'Separación' : 'Muro') : `${walls.length} muros`}</h3>
-      <LockCheck items={lockable} locked={locked} label={single ? 'Bloquear' : lockLabel(lockable)} />
       <fieldset className="fieldset-plain" disabled={anyLocked}>
         <label className="field">
           <span className="field-label">Tipo</span>
@@ -233,30 +222,36 @@ function WallProps({ ids }: { ids: Id[] }) {
             ))}
           </select>
         </label>
-        {!allSeparators && (
-          <div className="field-row">
-            <NumberField label="Grosor" unit="cm" min={1} max={200} value={first.thickness} onCommit={(v) => commit((p) => updateWalls(p, ids, { thickness: v }))} />
-            <NumberField label="Altura" unit="cm" min={10} max={1000} value={first.height} onCommit={(v) => commit((p) => updateWalls(p, ids, { height: v }))} />
-          </div>
-        )}
       </fieldset>
       {allSeparators && (
         <Help summary="Una separación divide dos estancias sin muro (por ejemplo, el salón y una cocina abierta).">
           No resta superficie, no admite puertas ni ventanas y no cuenta como obra.
         </Help>
       )}
-      {single && (
-        <NumberField
-          label="Longitud (eje)"
-          unit="cm"
-          min={1}
-          max={100000}
-          value={Math.round(f.length * 10) / 10}
-          disabled={!lengthEnd(plan, first)}
-          onCommit={(v) => commit((p) => setWallLength(p, first.id, v))}
-        />
+      {(single || !allSeparators) && (
+        <Fold id="medidas" title="Medidas">
+          <fieldset className="fieldset-plain" disabled={anyLocked}>
+            {!allSeparators && (
+              <div className="field-row">
+                <NumberField label="Grosor" unit="cm" min={1} max={200} value={first.thickness} onCommit={(v) => commit((p) => updateWalls(p, ids, { thickness: v }))} />
+                <NumberField label="Altura" unit="cm" min={10} max={1000} value={first.height} onCommit={(v) => commit((p) => updateWalls(p, ids, { height: v }))} />
+              </div>
+            )}
+          </fieldset>
+          {single && (
+            <NumberField
+              label="Longitud (eje)"
+              unit="cm"
+              min={1}
+              max={100000}
+              value={Math.round(f.length * 10) / 10}
+              disabled={!lengthEnd(plan, first)}
+              onCommit={(v) => commit((p) => setWallLength(p, first.id, v))}
+            />
+          )}
+          {!allSeparators && !same('thickness') && <p className="muted small">Los muros tienen grosores distintos; el campo muestra el del primero.</p>}
+        </Fold>
       )}
-      {!allSeparators && !same('thickness') && <p className="muted small">Los muros tienen grosores distintos; el campo muestra el del primero.</p>}
       <div className="btn-row">
         {single && (
           <button
@@ -285,7 +280,6 @@ function WallProps({ ids }: { ids: Id[] }) {
             Alinear la vista
           </button>
         )}
-        <DeleteButton disabled={pinned.length === walls.length} />
       </div>
       {locked ? (
         <Help
@@ -322,7 +316,7 @@ function OpeningProps({ id }: { id: Id }) {
   const [s, e] = openingRange(o);
   const commit = useEditor.getState().commitPlan;
   const isWindow = isWindowKind(o.kind);
-  const locked = isWindow && !!o.locked;
+  const locked = !!o.locked;
   const tryUpdate = (offset: number, width: number) => {
     if (!fitsOpening(plan, wall.id, offset, width, id)) {
       setError(width > f.length ? 'No cabe en el muro.' : 'Se montaría sobre otro hueco o se saldría del muro.');
@@ -334,13 +328,8 @@ function OpeningProps({ id }: { id: Id }) {
 
   return (
     <section className="panel-section">
-      {locked && (
-        <span className="eyebrow eyebrow-lock">
-          <IconLock size={12} /> Bloqueada
-        </span>
-      )}
+      {locked && <LockedEyebrow text={o.kind === 'paso' ? 'Bloqueado' : 'Bloqueada'} />}
       <h3 className="panel-title">{isWindow ? 'Ventana' : o.kind === 'paso' ? 'Paso' : 'Puerta'}</h3>
-      {isWindow && <LockCheck items={only('openings', [id])} locked={locked} />}
       <fieldset className="fieldset-plain" disabled={locked}>
         <label className="field">
           <span className="field-label">Tipo</span>
@@ -350,7 +339,7 @@ function OpeningProps({ id }: { id: Id }) {
               const kind = ev.target.value as OpeningKind;
               const d = OPENING_DEFAULTS[kind];
               // Al pasar a puerta, fuera lo de las ventanas (hojas, persiana, lado).
-              const noWindow = isWindowKind(kind) ? {} : { windowType: undefined, leaves: undefined, shutter: undefined, inside: undefined, locked: undefined };
+              const noWindow = isWindowKind(kind) ? {} : { windowType: undefined, leaves: undefined, shutter: undefined, inside: undefined };
               commit((p) =>
                 updateOpening(p, id, { kind, sill: d.sill, head: d.head, entry: isWindowKind(kind) || kind === 'paso' ? false : o.entry, exterior: undefined, ...noWindow }),
               );
@@ -393,31 +382,34 @@ function OpeningProps({ id }: { id: Id }) {
             ))}
           </div>
         )}
-        <NumberField label="Ancho" unit="cm" min={10} max={2000} value={o.width} onCommit={(w) => tryUpdate(clampOffset(f.length, w, o.offset), w)} />
-        <div className="field-row">
-          <NumberField label="Desde el inicio" unit="cm" min={0} max={f.length} value={Math.round(s * 10) / 10} onCommit={(v) => tryUpdate(v + o.width / 2, o.width)} />
-          <NumberField label="Hasta el final" unit="cm" min={0} max={f.length} value={Math.round((f.length - e) * 10) / 10} onCommit={(v) => tryUpdate(f.length - v - o.width / 2, o.width)} />
-        </div>
-        <div className="field-row">
-          {isWindow && <NumberField label="Antepecho" unit="cm" min={0} max={o.head - 1} value={o.sill} onCommit={(v) => commit((p) => updateOpening(p, id, { sill: v }))} />}
-          <NumberField label="Altura del dintel" unit="cm" min={o.sill + 1} max={wall.height} value={o.head} onCommit={(v) => commit((p) => updateOpening(p, id, { head: v }))} />
-        </div>
       </fieldset>
-      {error && <p className="error small">{error}</p>}
-      {isWindow && (
-        <>
-          <h4 className="panel-sub">Apertura y persiana</h4>
-          <WindowEditor o={o} onChange={(patch) => commit((p) => updateOpening(p, id, patch))} />
-        </>
-      )}
       {(o.kind === 'abatible' || o.kind === 'corredera' || (o.kind === 'doble' && !o.exterior)) && (
         <label className="check">
           <input type="checkbox" checked={!!o.entry} onChange={(ev) => commit((p) => updateOpening(p, id, { entry: ev.target.checked }))} />
           Puerta de entrada a la vivienda
         </label>
       )}
+      <Fold id="medidas" title="Medidas">
+        <fieldset className="fieldset-plain" disabled={locked}>
+          <NumberField label="Ancho" unit="cm" min={10} max={2000} value={o.width} onCommit={(w) => tryUpdate(clampOffset(f.length, w, o.offset), w)} />
+          <div className="field-row">
+            <NumberField label="Desde el inicio" unit="cm" min={0} max={f.length} value={Math.round(s * 10) / 10} onCommit={(v) => tryUpdate(v + o.width / 2, o.width)} />
+            <NumberField label="Hasta el final" unit="cm" min={0} max={f.length} value={Math.round((f.length - e) * 10) / 10} onCommit={(v) => tryUpdate(f.length - v - o.width / 2, o.width)} />
+          </div>
+          <div className="field-row">
+            {isWindow && <NumberField label="Antepecho" unit="cm" min={0} max={o.head - 1} value={o.sill} onCommit={(v) => commit((p) => updateOpening(p, id, { sill: v }))} />}
+            <NumberField label="Altura del dintel" unit="cm" min={o.sill + 1} max={wall.height} value={o.head} onCommit={(v) => commit((p) => updateOpening(p, id, { head: v }))} />
+          </div>
+        </fieldset>
+        {error && <p className="error small">{error}</p>}
+      </Fold>
+      {isWindow && (
+        <Fold id="apertura" title="Apertura y persiana">
+          <WindowEditor o={o} onChange={(patch) => commit((p) => updateOpening(p, id, patch))} />
+        </Fold>
+      )}
       {hasLeaf(o.kind) && (
-        <>
+        <Fold id="apertura" title="Apertura">
           <div className="field">
             <span className="field-label">Posición</span>
             <div className="seg seg-tight" role="group" aria-label="Posición de la puerta">
@@ -434,7 +426,10 @@ function OpeningProps({ id }: { id: Id }) {
               ))}
             </div>
           </div>
-          <h4 className="panel-sub">Aspecto de la puerta</h4>
+        </Fold>
+      )}
+      {hasLeaf(o.kind) && (
+        <Fold id="aspecto" title="Aspecto">
           <DoorLookEditor
             look={o.look}
             inherited={doorLook(plan, { ...o, look: undefined })}
@@ -443,35 +438,13 @@ function OpeningProps({ id }: { id: Id }) {
             sliding={isSliding(o.kind)}
             onChange={(look) => commit((p) => updateOpening(p, id, { look }))}
           />
-        </>
+        </Fold>
       )}
-      <div className="btn-row">
-        {o.kind !== 'paso' && o.kind !== 'doble' && !isWindow && (
-          <button type="button" className="btn" onClick={() => commit((p) => updateOpening(p, id, { hinge: o.hinge === 'a' ? 'b' : 'a' }))}>
-            {o.kind === 'abatible' ? 'Cambiar bisagras de lado' : 'Recoger hacia el otro lado'}
-          </button>
-        )}
-        {(o.kind === 'abatible' || o.kind === 'doble' || o.kind === 'corredera') && (
-          <button type="button" className="btn" onClick={() => commit((p) => updateOpening(p, id, { side: o.side === 1 ? -1 : 1 }))}>
-            {o.kind === 'corredera' ? 'Pasar la hoja al otro lado' : 'Abrir hacia el otro lado'}
-          </button>
-        )}
-        {isWindow && (
-          <button
-            type="button"
-            className="btn"
-            title="Las hojas abren hacia dentro y la persiana va por fuera: cambia cuál es cada lado"
-            onClick={() => commit((p) => updateOpening(p, id, { inside: windowInside(p, p.openings[id]) === 1 ? -1 : 1 }))}
-          >
-            Dar la vuelta
-          </button>
-        )}
-        <DeleteButton disabled={locked} />
-      </div>
-      <Help summary={`${locked ? 'Bloqueada: no se mueve, ni cambia de medidas, ni se borra.' : 'Arrastra el hueco para deslizarlo por el muro.'} Muro de ${metres(f.length)} m.`}>
+      <Help summary={`${locked ? 'Bloqueada: no se mueve, ni gira, ni cambia de medidas, ni se borra.' : 'Arrastra el hueco para deslizarlo por el muro.'} Muro de ${metres(f.length)} m.`}>
         {locked && 'Su muro tampoco se mueve. Quítale «Bloquear» (o pulsa Ctrl+Mayús+L) para cambiarla.'}
-        {isWindow && !locked && '«Bloquear» la deja fija.'}
-        {isWindow && ' Las hojas abren hacia dentro (sale de las estancias; «Dar la vuelta» lo cambia). La persiana va metida en la ventana: el cajón arriba, dentro del hueco, y las lamas por fuera.'}
+        {!locked && o.kind !== 'paso' && o.kind !== 'empotrada' && ' «Girar», arriba, le da la vuelta: abre hacia el otro lado.'}
+        {!locked && (o.kind === 'abatible' || o.kind === 'corredera' || o.kind === 'empotrada' || isWindow) && ' «Reflejar» pasa las bisagras (o hacia dónde se recoge) al otro lado.'}
+        {isWindow && ' Las hojas abren hacia dentro (sale de las estancias). La persiana va metida en la ventana: el cajón arriba, dentro del hueco, y las lamas por fuera.'}
         {hasLeaf(o.kind) && takesGeneral(o) && ' Lo que no elijas aquí sale de la pestaña Acabados.'}
       </Help>
     </section>
@@ -516,8 +489,8 @@ function NodeProps({ id }: { id: Id }) {
             Unir los dos muros en uno
           </button>
         )}
-        <DeleteButton label={`Eliminar nudo y ${count === 1 ? 'su muro' : `sus ${cm0(count)} muros`}`} disabled={freedom !== 'free'} />
       </div>
+      {freedom === 'free' && <Help summary={`«Eliminar», arriba, lo quita con ${count === 1 ? 'su muro' : `sus ${cm0(count)} muros`}.`} />}
     </section>
   );
 }
@@ -605,16 +578,19 @@ function RoomProps({ room }: { room: Room }) {
           ))}
         </div>
       </div>
-      <FinishEditor plan={plan} room={room} save={(finish) => save({ finish })} />
-      <h4 className="panel-sub">Medidas</h4>
-      <dl className="room-stats">
-        <dt>Superficie útil</dt>
-        <dd className="room-stat-main">{num2(Math.round(room.area * 100) / 100)} m²</dd>
-        <dt>Hasta los ejes de los muros</dt>
-        <dd>{num2(Math.round(room.axisArea * 100) / 100)} m²</dd>
-        <dt>Perímetro útil</dt>
-        <dd>{metres(room.perimeter)} m</dd>
-      </dl>
+      <Fold id="acabados" title="Acabados">
+        <FinishEditor plan={plan} room={room} save={(finish) => save({ finish })} />
+      </Fold>
+      <Fold id="medidas" title="Medidas">
+        <dl className="room-stats">
+          <dt>Superficie útil</dt>
+          <dd className="room-stat-main">{num2(Math.round(room.area * 100) / 100)} m²</dd>
+          <dt>Hasta los ejes de los muros</dt>
+          <dd>{num2(Math.round(room.axisArea * 100) / 100)} m²</dd>
+          <dt>Perímetro útil</dt>
+          <dd>{metres(room.perimeter)} m</dd>
+        </dl>
+      </Fold>
       {room.extraTags.length > 0 && (
         <div className="warn-box small">
           <p>
@@ -626,8 +602,10 @@ function RoomProps({ room }: { room: Room }) {
           </button>
         </div>
       )}
-      <div className="btn-row">{tag && <DeleteButton label="Eliminar nombre y uso" />}</div>
-      <Help summary="Arrastra el nombre para moverlo dentro de la estancia.">Para dividirla sin muro (salón y cocina abiertos), dibuja una separación: muro de tipo Separación.</Help>
+      <Help summary="Arrastra el nombre para moverlo dentro de la estancia.">
+        {tag ? '«Eliminar», arriba, le quita el nombre y el uso (los muros se quedan). ' : ''}Para dividirla sin muro (salón y cocina abiertos), dibuja una separación: muro de
+        tipo Separación.
+      </Help>
     </section>
   );
 }
@@ -640,9 +618,12 @@ function FixtureProps({ id }: { id: Id }) {
   const f = plan.fixtures[id];
   const def = FIXTURES[f.kind];
   const update = (patch: Partial<Fixture>) => commit((p) => ({ ...p, fixtures: { ...p.fixtures, [id]: { ...p.fixtures[id], ...patch } } }));
+  const locked = !!f.locked;
   return (
     <section className="panel-section">
+      {locked && <LockedEyebrow text="Bloqueada" />}
       <h3 className="panel-title">Instalación</h3>
+      <fieldset className="fieldset-plain" disabled={locked}>
       <label className="field">
         <span className="field-label">Tipo</span>
         <select
@@ -666,10 +647,14 @@ function FixtureProps({ id }: { id: Id }) {
         </select>
       </label>
       {def.mount !== 'suelo' && <NumberField label={def.mount === 'techo' ? 'Altura (techo)' : 'Altura desde el suelo'} unit="cm" min={0} max={400} value={f.height} onCommit={(v) => update({ height: v })} />}
-      <div className="btn-row">
-        <DeleteButton />
-      </div>
-      <p className="muted small">Arrástrala para moverla: las de pared se vuelven a pegar a la pared (Mayús, sin imán).</p>
+      </fieldset>
+      {locked ? (
+        <Help summary="Bloqueada: no se mueve, ni gira, ni cambia de altura, ni se borra." />
+      ) : (
+        <Help summary="Arrástrala para moverla: las de pared se vuelven a pegar a la pared (Mayús, sin imán).">
+          {def.mount === 'pared' ? 'Mira a la estancia: se orienta sola al pegarla a una pared.' : '«Girar», arriba (o G), la gira 90°.'}
+        </Help>
+      )}
     </section>
   );
 }
@@ -706,13 +691,8 @@ function StructureProps({ id }: { id: Id }) {
   const it = words.done('lo');
   return (
     <section className="panel-section">
-      {locked && (
-        <span className="eyebrow eyebrow-lock">
-          <IconLock size={12} /> {words.done('Bloqueado')}
-        </span>
-      )}
+      {locked && <LockedEyebrow text={words.done('Bloqueado')} />}
       <h3 className="panel-title">{STRUCTURES[e.kind].label}</h3>
-      <LockCheck items={only('structure', [id])} locked={locked} />
       <fieldset className="fieldset-plain" disabled={locked}>
         <label className="field">
           <span className="field-label">Tipo</span>
@@ -724,6 +704,9 @@ function StructureProps({ id }: { id: Id }) {
             ))}
           </select>
         </label>
+      </fieldset>
+      <Fold id="medidas" title="Medidas">
+      <fieldset className="fieldset-plain" disabled={locked}>
         {(e.kind === 'pilar' || e.kind === 'patinillo') && (
           <>
             <NumberField label="Ancho" unit="cm" min={5} max={300} value={e.width} onCommit={(v) => update({ width: v })} />
@@ -777,9 +760,7 @@ function StructureProps({ id }: { id: Id }) {
           </>
         )}
       </dl>
-      <div className="btn-row">
-        <DeleteButton disabled={locked} />
-      </div>
+      </Fold>
       {locked ? (
         <Help summary={`${words.done('Bloqueado')}: no se mueve, ni gira, ni cambia de medidas, ni se borra.`}>
           Quítale «Bloquear» (o pulsa Ctrl+Mayús+L) para cambiar{it}.{e.kind === 'viga' ? ' Los muebles de debajo se cogen sin que estorbe.' : ''}
@@ -820,9 +801,10 @@ function FurnitureProps({ id }: { id: Id }) {
     }
   };
 
+  const locked = !!f.locked;
   return (
     <section className="panel-section">
-      {f.label && <span className="eyebrow">{item.name}</span>}
+      {locked ? <LockedEyebrow text={f.label ? `${item.name} · bloqueado` : 'Bloqueado'} /> : f.label && <span className="eyebrow">{item.name}</span>}
       <h3 className="panel-title">{f.label || item.name}</h3>
       <GroupMemberNote id={id} />
       <label className="field">
@@ -839,6 +821,8 @@ function FurnitureProps({ id }: { id: Id }) {
           }}
         />
       </label>
+      <Fold id="medidas" title="Medidas">
+      <fieldset className="fieldset-plain" disabled={locked}>
       <div className="field-row">
         <NumberField label="Ancho" unit="cm" min={1} max={2000} value={f.width} onCommit={(v) => set({ width: v })} />
         <NumberField label="Fondo" unit="cm" min={1} max={2000} value={f.depth} onCommit={(v) => set({ depth: v })} />
@@ -872,7 +856,13 @@ function FurnitureProps({ id }: { id: Id }) {
           </div>
         </div>
       )}
-      {item.options?.map((o) => (
+      <NumberField label="Giro" unit="°" min={-360} max={360} value={Math.round(f.rotation * 10) / 10} onCommit={(v) => set({ rotation: v })} />
+      </fieldset>
+      {item.info && <p className="muted small">{item.info(f.width, f.depth, f.height)}</p>}
+      </Fold>
+      {!!item.options?.length && (
+      <Fold id="aspecto" title="Aspecto">
+      {item.options.map((o) => (
         <label key={o.key} className="field">
           <span className="field-label">{o.label}</span>
           <select
@@ -893,27 +883,17 @@ function FurnitureProps({ id }: { id: Id }) {
           </select>
         </label>
       ))}
-      {item.info && <p className="muted small">{item.info(f.width, f.depth, f.height)}</p>}
-      <NumberField label="Giro" unit="°" min={-360} max={360} value={Math.round(f.rotation * 10) / 10} onCommit={(v) => set({ rotation: v })} />
-      <div className="btn-row">
-        <button type="button" className="btn" title="G (Mayús+G al revés)" onClick={() => commit((p) => rotateFurniture(p, [id], 90))}>
-          Girar 90°
-        </button>
-        <button type="button" className="btn" onClick={() => set({ mirror: !f.mirror })}>
-          Reflejar
-        </button>
-        <button type="button" className="btn" title="Ctrl+D" onClick={() => useEditor.getState().duplicateSelection()}>
-          Duplicar
-        </button>
-      </div>
+      </Fold>
+      )}
       <div className="btn-row">
         <button type="button" className="btn" onClick={() => void save()}>
           Guardar en mis muebles
         </button>
-        <DeleteButton />
       </div>
       {saved && <p className="muted small">{saved}</p>}
-      {onCeiling ? (
+      {locked ? (
+        <Help summary="Bloqueado: no se mueve, ni gira, ni cambia de medidas, ni se borra." />
+      ) : onCeiling ? (
         <Help summary="Va en el techo (o en el falso techo) y lo sigue aunque cambie.">
           Para bajarlo, cambia lo que cuelga. Arrástralo para moverlo: se alinea con las otras luces del techo (Mayús, sin imán). En 3D se ve en la visita y el paseo.
         </Help>
@@ -974,9 +954,10 @@ function FigureProps({ id }: { id: Id }) {
   const seated = look.pose === 'sentado' && f.elevation > 0;
   const lying = look.pose === 'tumbado' && f.elevation > 0;
 
+  const locked = !!f.locked;
   return (
     <section className="panel-section">
-      {f.label && <span className="eyebrow">{name}</span>}
+      {locked ? <LockedEyebrow text={f.label ? `${name} · ${isFemale(kind) ? 'bloqueada' : 'bloqueado'}` : isFemale(kind) ? 'Bloqueada' : 'Bloqueado'} /> : f.label && <span className="eyebrow">{name}</span>}
       <h3 className="panel-title">{f.label || name}</h3>
       <GroupMemberNote id={id} />
       <label className="field">
@@ -993,6 +974,7 @@ function FigureProps({ id }: { id: Id }) {
           }}
         />
       </label>
+      <fieldset className="fieldset-plain" disabled={locked}>
       <label className="field">
         <span className="field-label">Quién</span>
         <select aria-label="Quién" value={kind} onChange={(e) => change({}, e.target.value as FigureKind)}>
@@ -1022,6 +1004,9 @@ function FigureProps({ id }: { id: Id }) {
           ))}
         </div>
       </div>
+      <NumberField label="Giro" unit="°" min={-360} max={360} value={Math.round(f.rotation * 10) / 10} onCommit={(v) => commit((p) => updateFurniture(p, [id], { rotation: v }))} />
+      </fieldset>
+      <Fold id="aspecto" title="Aspecto">
       {pet ? (
         <div className="field">
           <span className="field-label">Pelaje</span>
@@ -1059,20 +1044,11 @@ function FigureProps({ id }: { id: Id }) {
           )}
         </>
       )}
-      <NumberField label="Giro" unit="°" min={-360} max={360} value={Math.round(f.rotation * 10) / 10} onCommit={(v) => commit((p) => updateFurniture(p, [id], { rotation: v }))} />
-      <div className="btn-row">
-        <button type="button" className="btn" title="G (Mayús+G al revés)" onClick={() => commit((p) => rotateFurniture(p, [id], 90))}>
-          Girar 90°
-        </button>
-        <button type="button" className="btn" title="Ctrl+D" onClick={() => useEditor.getState().duplicateSelection()}>
-          Duplicar
-        </button>
-      </div>
+      </Fold>
       <div className="btn-row">
         <button type="button" className="btn" onClick={() => void save()}>
           Guardar en mis muebles
         </button>
-        <DeleteButton />
       </div>
       {saved && <p className="muted small">{saved}</p>}
       <p className="muted small">
@@ -1102,7 +1078,6 @@ function countPieces(plan: Plan, ids: Id[]): string {
 /** Varios muebles sueltos (o de varios grupos): moverlos, girarlos o agruparlos. */
 function MultiFurnitureProps({ ids }: { ids: Id[] }) {
   const plan = useEditor((s) => s.doc.plan);
-  const commit = useEditor.getState().commitPlan;
   const gids = groupsIn(plan, ids);
   return (
     <section className="panel-section">
@@ -1117,16 +1092,7 @@ function MultiFurnitureProps({ ids }: { ids: Id[] }) {
           </button>
         )}
       </div>
-      <div className="btn-row">
-        <button type="button" className="btn" onClick={() => commit((p) => rotateFurniture(p, ids, 90))}>
-          Girar 90°
-        </button>
-        <button type="button" className="btn" onClick={() => useEditor.getState().duplicateSelection()}>
-          Duplicar
-        </button>
-        <DeleteButton />
-      </div>
-      <Help summary="Arrástralos para moverlos juntos; cada uno gira sobre su propio centro.">
+      <Help summary="Arrástralos para moverlos juntos; con «Girar», arriba, cada uno gira sobre su propio centro.">
         <strong>Agrupar</strong> (Ctrl+G) los convierte en un conjunto: un clic lo selecciona entero, se mueve con imán y gira alrededor de su centro.
         {gids.length > 0 ? ' Los grupos que haya entre ellos se juntan en uno.' : ''}
       </Help>
@@ -1143,12 +1109,13 @@ function GroupProps({ gid }: { gid: Id }) {
   useEffect(() => setName(g?.name ?? ''), [g?.name, gid]);
   if (!g) return null;
   const ids = groupMembers(plan, gid);
+  const locked = ids.some((id) => plan.furniture[id]?.locked);
   const commitName = () => {
     if (name.trim() !== g.name) commit((p) => renameGroup(p, gid, name));
   };
   return (
     <section className="panel-section">
-      <span className="eyebrow">Grupo · {countPieces(plan, ids)}</span>
+      {locked ? <LockedEyebrow text={`Grupo · ${countPieces(plan, ids)} · bloqueado`} /> : <span className="eyebrow">Grupo · {countPieces(plan, ids)}</span>}
       <h3 className="panel-title">{g.name || 'Grupo'}</h3>
       <label className="field">
         <span className="field-label">Nombre del grupo</span>
@@ -1170,24 +1137,13 @@ function GroupProps({ gid }: { gid: Id }) {
         min={-360}
         max={360}
         value={Math.round(g.rotation * 10) / 10}
+        disabled={locked}
         onCommit={(v) => commit((p) => (p.groups[gid] ? rotateGroup(p, gid, v - p.groups[gid].rotation) : p))}
       />
-      <div className="btn-row">
-        <button type="button" className="btn" title="G (Mayús+G al revés)" onClick={() => commit((p) => rotateGroup(p, gid, 90))}>
-          Girar 90°
-        </button>
-        <button type="button" className="btn" title="De izquierda a derecha" onClick={() => commit((p) => mirrorGroup(p, gid))}>
-          Reflejar
-        </button>
-        <button type="button" className="btn" title="Ctrl+D" onClick={() => useEditor.getState().duplicateSelection()}>
-          Duplicar
-        </button>
-      </div>
       <div className="btn-row">
         <button type="button" className="btn" title="Ctrl+Mayús+G" onClick={() => useEditor.getState().ungroupSelection()}>
           Desagrupar
         </button>
-        <DeleteButton label="Eliminar el grupo" />
       </div>
       <div className="field">
         <span className="field-label">Elementos</span>

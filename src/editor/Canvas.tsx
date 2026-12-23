@@ -8,6 +8,7 @@ import {
   addWall,
   clampOffset,
   emptySelection,
+  selectionCount,
   fitsOpening,
   mergeNodes,
   moveNodes,
@@ -27,8 +28,11 @@ import {
   type Target,
 } from '../model/plan';
 import { newId } from '../model/ids';
-import { addFurniture, furnitureAt, moveFurniture, normDeg, rotateFurniture, snapFurniture } from '../model/furniture';
-import { expandGroups, groupFrame, placeGroup, rotateGroup, selectedGroup } from '../model/groups';
+import { addFurniture, furnitureAt, moveFurniture, normDeg, snapFurniture } from '../model/furniture';
+import { expandGroups, groupFrame, groupMembers, groupOf, placeGroup, selectedGroup } from '../model/groups';
+import { selectionActions, type ActionKey } from '../model/actions';
+import { ContextMenu, type MenuItem } from '../ui/Menu';
+import { runAction } from './ActionBar';
 import { FurnitureHighlight, FurnitureLayer, FurnitureSymbol, GroupHighlight, groupHandle, rotateHandle } from './FurnitureLayer';
 import { catalogItem, freeElevation, snapPlaced } from '../furniture/catalog';
 import { snapFigure } from '../furniture/figures';
@@ -67,7 +71,7 @@ import {
 } from './Layers';
 import { ObrasLegend } from './ObrasLegend';
 import { EmptyStart } from './EmptyStart';
-import { nodeDragBlock, wallDragBlock } from '../model/locks';
+import { LOCKED_ITEM, nodeDragBlock, wallDragBlock } from '../model/locks';
 import { snapPoint, type Guide, type SnapResult } from './snap';
 import { ScaleBar } from './ScaleBar';
 import { ChecksCard, ChecksLayer, useIssues } from './Checks';
@@ -179,7 +183,7 @@ const DRAG_PX = 4;
 const HIT_PX = 7;
 
 const HINTS: Record<string, string> = {
-  select: 'Clic para seleccionar · Mayús para añadir · arrastra un muro para moverlo · doble clic en un muro para partirlo · doble clic en una estancia para nombrarla · Supr borra',
+  select: 'Clic para seleccionar · Mayús para añadir · arrastra un muro para moverlo · doble clic en un muro para partirlo · clic derecho para más acciones · Supr borra',
   wall: 'Clic para empezar y en cada esquina · escribe la longitud en cm y pulsa Intro · Esc o doble clic para terminar · Mayús: sin imán',
   door: 'Clic sobre un muro para poner la puerta · el lado del cursor decide hacia dónde abre · la doble sale exterior (acristalada) en fachadas y hacia terrazas',
   window: 'Clic sobre un muro para poner la ventana',
@@ -328,6 +332,10 @@ export function Canvas() {
   /** Giro elegido con G para el mueble que se va a colocar (cuando no lo decide una pared). */
   const ghostRot = useRef(0);
   const [dragInfo, setDragInfo] = useState<{ text: string; at: Vec } | null>(null);
+  /** Menú del clic derecho (o de la pulsación larga): dónde sale y sus opciones. */
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  /** Pulsación larga con el dedo: abre el mismo menú si no se mueve. */
+  const longPress = useRef<{ timer: number; at: Vec; opened: number } | null>(null);
   const [guides, setGuides] = useState<Guide[]>([]);
   const [panning, setPanning] = useState(false);
   const inter = useRef<Interaction>({ kind: 'none' });
@@ -448,12 +456,13 @@ export function Canvas() {
     const tol = HIT_PX / s.view.zoom;
     if (s.showFurniture && s.selection.furniture.length === 1) {
       const f = s.doc.plan.furniture[s.selection.furniture[0]];
-      if (f && dist(world, rotateHandle(f, 1 / s.view.zoom).handle) < tol * 1.3) return { kind: 'rotate', id: f.id };
+      if (f && !f.locked && dist(world, rotateHandle(f, 1 / s.view.zoom).handle) < tol * 1.3) return { kind: 'rotate', id: f.id };
     }
     if (s.showFurniture && s.selection.furniture.length > 1) {
       const g = selectedGroup(s.doc.plan, s.selection.furniture);
       const fr = g && groupFrame(s.doc.plan, g.id);
-      if (g && fr && dist(world, groupHandle(fr, 1 / s.view.zoom).handle) < tol * 1.3) return { kind: 'rotate-group', id: g.id };
+      const groupLocked = s.selection.furniture.some((id) => s.doc.plan.furniture[id]?.locked);
+      if (g && fr && !groupLocked && dist(world, groupHandle(fr, 1 / s.view.zoom).handle) < tol * 1.3) return { kind: 'rotate-group', id: g.id };
     }
     const fx = fixtureAt(s.doc.plan, world, tol / 2);
     if (fx) return { kind: 'fixture', id: fx.id };
@@ -664,6 +673,18 @@ export function Canvas() {
       return;
     }
     if (e.button !== 0) return;
+    // Un segundo dedo no es una pulsación larga.
+    if (e.pointerType === 'touch') cancelLongPress();
+    if (e.pointerType === 'touch' && e.isPrimary && s.tool === 'select') {
+      const timer = window.setTimeout(() => {
+        // Lo que empezó con el dedo (arrastrar, el recuadro) se deja sin hacer: sale el menú.
+        if ('started' in inter.current && inter.current.started) return;
+        inter.current = { kind: 'none' };
+        longPress.current = { timer: 0, at: l, opened: Date.now() };
+        openMenu(l);
+      }, 550);
+      longPress.current = { timer, at: l, opened: 0 };
+    }
     switch (s.tool) {
       case 'select': {
         const hit = hitTest(world);
@@ -689,6 +710,10 @@ export function Canvas() {
           }
           if (!sel.fixtures.includes(hit.id)) s.select({ fixtures: [hit.id] });
           const f = s.doc.plan.fixtures[hit.id];
+          if (f.locked) {
+            inter.current = { kind: 'locked', startClient: l, warned: false, notice: LOCKED_ITEM };
+            return;
+          }
           inter.current = { kind: 'fixture', id: hit.id, start: world, origin: { x: f.x, y: f.y }, startClient: l, started: false };
           return;
         }
@@ -729,12 +754,17 @@ export function Canvas() {
             s.select({ furniture: ids });
           }
           if (!ids.includes(hit.id)) return;
-          const origins: Record<Id, Vec> = {};
-          for (const id of ids) {
-            const m = s.doc.plan.furniture[id];
-            if (m) origins[id] = { x: m.x, y: m.y };
+          // Lo bloqueado se queda donde está; un grupo con algo bloqueado no se mueve.
+          const fp = s.doc.plan.furniture;
+          const someLocked = ids.some((id) => fp[id]?.locked);
+          const movable = someLocked && selectedGroup(s.doc.plan, ids) ? [] : ids.filter((id) => fp[id] && !fp[id].locked);
+          if (!movable.length) {
+            inter.current = { kind: 'locked', startClient: l, warned: false, notice: LOCKED_ITEM };
+            return;
           }
-          inter.current = { kind: 'furniture', id: hit.id, start: world, origins, startClient: l, started: false };
+          const origins: Record<Id, Vec> = {};
+          for (const id of movable) origins[id] = { x: fp[id].x, y: fp[id].y };
+          inter.current = { kind: 'furniture', id: movable.includes(hit.id) ? hit.id : movable[0], start: world, origins, startClient: l, started: false };
           return;
         }
         if (hit.kind === 'label') {
@@ -786,6 +816,7 @@ export function Canvas() {
   const onPointerMove = (e: React.PointerEvent) => {
     const l = local(e);
     lastLocal.current = l;
+    if (longPress.current?.timer && dist(l, longPress.current.at) > 8) cancelLongPress();
     const world = toWorld(l);
     coords.set(world);
     const s = useEditor.getState();
@@ -1064,6 +1095,7 @@ export function Canvas() {
   };
 
   const onPointerUp = (e: React.PointerEvent) => {
+    cancelLongPress();
     const l = local(e);
     const world = toWorld(l);
     const s = useEditor.getState();
@@ -1174,17 +1206,96 @@ export function Canvas() {
       setTimeout(() => window.dispatchEvent(new Event(FOCUS_ROOM_NAME)), 0);
       return;
     }
-    if (hit?.kind !== 'wall') return;
-    const w = s.doc.plan.walls[hit.id];
-    const f = wallFrame(s.doc.plan, w);
+    if (hit?.kind === 'wall') splitAt(hit.id, world);
+  };
+
+  /** Parte el muro por el punto (al centímetro) y selecciona el nudo nuevo. */
+  const splitAt = (wallId: Id, world: Vec) => {
+    const s = useEditor.getState();
+    const f = wallFrame(s.doc.plan, s.doc.plan.walls[wallId]);
     const d = Math.round(projectOnSegment(world, f.a, f.b).tc * f.length);
     let nodeId: Id | null = null;
     s.commitPlan((p) => {
-      const [np, nid] = splitWall(p, hit.id, add(f.a, mul(f.u, d)));
+      const [np, nid] = splitWall(p, wallId, add(f.a, mul(f.u, d)));
       nodeId = nid;
       return np;
     });
     if (nodeId) s.select({ nodes: [nodeId] });
+  };
+
+  /**
+   * Menú contextual en el punto l (de la pantalla): selecciona lo que hay debajo si no lo estaba y
+   * ofrece lo que se le puede hacer. Las acciones que no se pueden no salen (la barra de
+   * Propiedades sí las enseña, con el porqué).
+   */
+  const openMenu = (l: Vec) => {
+    const s = useEditor.getState();
+    if (s.tool !== 'select') return;
+    const world = toWorld(l);
+    const hit = hitTest(world);
+    const sel = s.selection;
+    const plan = s.doc.plan;
+    const items: MenuItem[] = [];
+    if (!hit) {
+      s.select({});
+      setMenu(null);
+      return;
+    }
+    if (hit.kind === 'furniture' || hit.kind === 'rotate') {
+      if (!sel.furniture.includes(hit.id)) s.select({ furniture: expandGroups(plan, [hit.id]) });
+    } else if (hit.kind === 'rotate-group') {
+      // El tirador solo sale con el grupo seleccionado.
+    } else if (hit.kind === 'fixture' || hit.kind === 'structure' || hit.kind === 'opening' || hit.kind === 'node') {
+      const key = ({ fixture: 'fixtures', structure: 'structure', opening: 'openings', node: 'nodes' } as const)[hit.kind];
+      if (!sel[key].includes(hit.id)) s.select({ [key]: [hit.id] });
+    } else if (hit.kind === 'wall') {
+      if (!sel.walls.includes(hit.id)) s.select({ walls: [hit.id] });
+      items.push({ label: 'Partir aquí', title: 'Añade un nudo en este punto del muro (también con doble clic)', onSelect: () => splitAt(hit.id, world) });
+    } else if (hit.kind === 'room' || (hit.kind === 'label' && hit.room)) {
+      const at = hit.kind === 'room' ? world : hit.at;
+      s.select({ room: at });
+      items.push({
+        label: 'Nombrar estancia',
+        title: 'Escribe su nombre en Propiedades (también con doble clic)',
+        onSelect: () => {
+          useEditor.getState().select({ room: at });
+          setTimeout(() => window.dispatchEvent(new Event(FOCUS_ROOM_NAME)), 0);
+        },
+      });
+    } else if (hit.kind === 'label') {
+      setMenu(null);
+      return;
+    }
+    // Con un elemento de un grupo: coger el grupo entero o solo ese elemento.
+    const fid = hit.kind === 'furniture' || hit.kind === 'rotate' ? hit.id : null;
+    const g = fid ? groupOf(plan, fid) : null;
+    if (g && fid) {
+      const members = groupMembers(plan, g.id);
+      const now = useEditor.getState().selection.furniture;
+      if (now.length === 1) items.push({ label: 'Seleccionar el grupo', title: `«${g.name}»: todos sus elementos`, onSelect: () => useEditor.getState().select({ furniture: members }) });
+      else items.push({ label: 'Seleccionar solo este', title: 'Ctrl+clic (o doble clic) en un elemento del grupo', onSelect: () => useEditor.getState().select({ furniture: [fid] }) });
+    }
+    const acts = selectionActions(plan, useEditor.getState().selection);
+    const rows: [ActionKey, string, string?][] = [
+      ['duplicate', 'Duplicar', 'Ctrl+D'],
+      ['rotate', 'Girar', 'G'],
+      ['mirror', 'Reflejar'],
+      ['lock', acts?.lock.pressed ? 'Desbloquear' : 'Bloquear', 'Ctrl+Mayús+L'],
+      ['remove', 'Eliminar', 'Supr'],
+    ];
+    let first = true;
+    for (const [key, label, hint] of rows) {
+      const info = acts?.[key];
+      if (!info?.enabled) continue;
+      items.push({ label, hint, title: info.title, separated: first && items.length > 0, onSelect: () => runAction(key) });
+      first = false;
+    }
+    setMenu(items.length ? { x: l.x, y: l.y, items } : null);
+  };
+
+  const cancelLongPress = () => {
+    if (longPress.current) clearTimeout(longPress.current.timer);
+    if (longPress.current) longPress.current.timer = 0;
   };
 
   // Rueda: zoom alrededor del cursor.
@@ -1297,22 +1408,8 @@ export function Canvas() {
         } else if (s.tool === 'structure' && s.structureKind !== 'viga') {
           structRot.current = normDeg(structRot.current + step);
           setStructGhost(computeStructGhost(toWorld(lastLocal.current), false));
-        } else if (s.tool === 'select' && (s.selection.furniture.length || s.selection.structure.length)) {
-          const ids = s.selection.furniture;
-          // La estructura bloqueada no gira.
-          const sids = unlockedIds(s.doc.plan, s.selection.structure);
-          if (sids.length < s.selection.structure.length) s.flashNotice(LOCKED_NOTICE);
-          if (!ids.length && !sids.length) return;
-          // Un grupo gira entero, alrededor de su centro.
-          const g = s.selection.structure.length ? null : selectedGroup(s.doc.plan, ids);
-          s.commitPlan((p) => {
-            if (g) return rotateGroup(p, g.id, step);
-            const q = ids.length ? rotateFurniture(p, ids, step) : p;
-            if (!sids.length) return q;
-            const structure = { ...q.structure };
-            for (const id of sids) if (structure[id]) structure[id] = { ...structure[id], rotation: normDeg(structure[id].rotation + step) };
-            return { ...q, structure };
-          });
+        } else if (s.tool === 'select' && selectionCount(s.selection)) {
+          s.rotateSelection(step);
         }
       }
     };
@@ -1398,7 +1495,12 @@ export function Canvas() {
         }
       }}
       onDoubleClick={onDoubleClick}
-      onContextMenu={(e) => e.preventDefault()}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        // El navegador también lo lanza tras la pulsación larga: el menú ya está abierto.
+        if (longPress.current && Date.now() - longPress.current.opened < 1000) return;
+        openMenu(local(e));
+      }}
       aria-label="Plano"
     >
       <svg width={vp.w} height={vp.h} className="canvas-svg" data-rot={view.rot}>
@@ -1431,12 +1533,12 @@ export function Canvas() {
           {selWalls.length > 0 && <WallHighlight plan={plan} ids={selWalls} className="sel-wall" px={px} />}
           {showFurniture &&
             selection.furniture.map(
-              (id) => plan.furniture[id] && <FurnitureHighlight key={id} f={plan.furniture[id]} px={px} className="sel-furniture" handle={selection.furniture.length === 1 && tool === 'select'} />,
+              (id) => plan.furniture[id] && <FurnitureHighlight key={id} f={plan.furniture[id]} px={px} className="sel-furniture" handle={selection.furniture.length === 1 && tool === 'select' && !plan.furniture[id].locked} />,
             )}
           {showFurniture && tool === 'select' && hover?.kind === 'furniture' && !selection.furniture.includes(hover.id) && plan.furniture[hover.id] && !hoverGroupFrame && (
             <FurnitureHighlight f={plan.furniture[hover.id]} px={px} className="hover-furniture" />
           )}
-          {selGroupFrame && <GroupHighlight frame={selGroupFrame} px={px} className="sel-group" handle={tool === 'select'} />}
+          {selGroupFrame && <GroupHighlight frame={selGroupFrame} px={px} className="sel-group" handle={tool === 'select' && !selection.furniture.some((id) => plan.furniture[id]?.locked)} />}
           {hoverGroupFrame && <GroupHighlight frame={hoverGroupFrame} px={px} className="hover-group" />}
           {tool === 'furniture' && placing && ghost && <FurnitureSymbol f={{ ...placing, ...ghost }} className="fu-ghost" />}
           <OpeningsLayer plan={plan} px={px} />
@@ -1462,6 +1564,13 @@ export function Canvas() {
           })}
           {[...new Set([...selection.openings, ...(tool === 'select' && hover?.kind === 'opening' ? [hover.id] : [])])].map(
             (id) => plan.openings[id]?.locked && <LockBadge key={`lock-${id}`} at={openingCenter(plan, plan.openings[id])} px={px} className="opening-lock" />,
+          )}
+          {showFurniture &&
+            [...new Set([...selection.furniture, ...(tool === 'select' && hover?.kind === 'furniture' ? [hover.id] : [])])].map(
+              (id) => plan.furniture[id]?.locked && <LockBadge key={`lock-${id}`} at={plan.furniture[id]} px={px} className="furniture-lock" />,
+            )}
+          {[...new Set([...selection.fixtures, ...(tool === 'select' && hover?.kind === 'fixture' ? [hover.id] : [])])].map(
+            (id) => plan.fixtures[id]?.locked && <LockBadge key={`lock-${id}`} at={plan.fixtures[id]} px={px} className="fixture-lock" />,
           )}
           {showDims && <AllDimsLayer plan={plan} px={px} skip={chainWall} />}
           {chainWall && <WallChainDims plan={plan} wallId={chainWall} px={px} />}
@@ -1529,6 +1638,7 @@ export function Canvas() {
         </div>
       )}
       <EmptyStart />
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} label="Acciones" onClose={() => setMenu(null)} />}
       {obras && <ObrasLegend diff={obras} />}
       {showChecks && <ChecksCard issues={issues} below={!!obras} />}
       {roomsResult && !notice && <AreaBadge rooms={roomsResult.rooms} built={roomsResult.built} />}

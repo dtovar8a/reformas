@@ -23,7 +23,7 @@ import {
   wallPinned,
   type Target,
 } from '../src/model/plan';
-import { allLocked, lockableOf, lockLabel, nodeDragBlock, setLocked, wallDragBlock } from '../src/model/locks';
+import { allLocked, lockable, lockableOf, lockLabel, nodeDragBlock, setLocked, wallDragBlock } from '../src/model/locks';
 import { addStructure, lockStructure, structureAt, unlockedIds } from '../src/model/structure';
 import { applyDetection } from '../src/import/detect/apply';
 import type { Plan, Structure, Vec, Wall } from '../src/model/types';
@@ -176,7 +176,7 @@ function facade(): { plan: Plan; tab: Wall; t: string; win: string } {
   let win: string;
   [plan, win] = addOpening(plan, { wallId: f, kind: 'ventana', offset: 450, width: 100 });
   plan = addWall(plan, { kind: 'wall', id: f, point: { x: 200, y: 0 } }, free(200, 300), TAB).plan;
-  plan = setLocked(plan, { structure: [], walls: ofKind(plan, 'exterior').map((w) => w.id), openings: [] }, true);
+  plan = setLocked(plan, lockable({ walls: ofKind(plan, 'exterior').map((w) => w.id) }), true);
   const tab = ofKind(plan, 'tabique')[0];
   const t = [tab.a, tab.b].find((id) => nodePos(plan, id).y === 0)!;
   return { plan, tab, t, win };
@@ -185,7 +185,7 @@ function facade(): { plan: Plan; tab: Wall; t: string; win: string } {
 describe('bloquear muros y ventanas (modelo)', () => {
   it('un muro bloqueado no se mueve, ni deja mover sus nudos, ni cambia de longitud, ni se borra', () => {
     const { plan: p0, w } = oneWall();
-    const plan = setLocked(p0, { structure: [], walls: [w], openings: [] }, true);
+    const plan = setLocked(p0, lockable({ walls: [w] }), true);
     const { a, b } = plan.walls[w];
     expect(plan.walls[w].locked).toBe(true);
     expect(moveWall(plan, w, { x: 0, y: 50 })).toBe(plan);
@@ -200,14 +200,14 @@ describe('bloquear muros y ventanas (modelo)', () => {
     expect(deleteItems(plan, { walls: [w] }).walls[w]).toBeDefined();
     expect(deleteItems(plan, { nodes: [a] }).walls[w]).toBeDefined();
     // Desbloqueado, vuelve a moverse.
-    const open = setLocked(plan, { structure: [], walls: [w], openings: [] }, false);
+    const open = setLocked(plan, lockable({ walls: [w] }), false);
     expect('locked' in open.walls[w]).toBe(false);
     close(nodePos(moveWall(open, w, { x: 0, y: 50 }), a), 0, 50);
   });
 
   it('una ventana bloqueada no se mueve ni se borra, y su muro tampoco se mueve', () => {
     const { plan: p0, w, win } = oneWall();
-    const plan = setLocked(p0, { structure: [], walls: [], openings: [win] }, true);
+    const plan = setLocked(p0, lockable({ openings: [win] }), true);
     expect(plan.openings[win].locked).toBe(true);
     expect(wallPinned(plan, plan.walls[w])).toBe(true);
     expect(wallDragBlock(plan, w)).toMatch(/ventana bloqueada/);
@@ -251,7 +251,7 @@ describe('bloquear muros y ventanas (modelo)', () => {
     let plan = addWall(emptyPlan(), free(0, 0), free(600, 0), EXT).plan;
     const f = Object.keys(plan.walls)[0];
     plan = addWall(plan, { kind: 'wall', id: f, point: { x: 200, y: 0 } }, free(500, 300), TAB).plan;
-    plan = setLocked(plan, { structure: [], walls: ofKind(plan, 'exterior').map((w) => w.id), openings: [] }, true);
+    plan = setLocked(plan, lockable({ walls: ofKind(plan, 'exterior').map((w) => w.id) }), true);
     const tab = ofKind(plan, 'tabique')[0];
     const before = wallFrame(plan, tab).u;
     // En perpendicular al tabique, como al arrastrarlo.
@@ -265,7 +265,7 @@ describe('bloquear muros y ventanas (modelo)', () => {
 
   it('en la punta de un muro bloqueado, el nudo no se mueve: el tabique unido ahí no se arrastra y cambia de longitud por el otro extremo', () => {
     const { plan: p0, w } = oneWall();
-    let plan = setLocked(p0, { structure: [], walls: [w], openings: [] }, true);
+    let plan = setLocked(p0, lockable({ walls: [w] }), true);
     const end = plan.walls[w].b;
     plan = addWall(plan, free(400, 300), { kind: 'node', id: end }, TAB).plan;
     const tab = ofKind(plan, 'tabique')[0];
@@ -281,19 +281,19 @@ describe('bloquear muros y ventanas (modelo)', () => {
 
   it('partir un muro bloqueado deja las dos mitades bloqueadas; solo se unen si las dos lo están', () => {
     const { plan: p0, w } = oneWall();
-    const plan = setLocked(p0, { structure: [], walls: [w], openings: [] }, true);
+    const plan = setLocked(p0, lockable({ walls: [w] }), true);
     const [p, n] = splitWall(plan, w, { x: 100, y: 0 });
     const halves = Object.values(p.walls);
     expect(halves).toHaveLength(2);
     expect(halves.every((h) => h.locked)).toBe(true);
     expect(canJoinAtNode(p, n)).toBe(true);
     const other = halves.find((h) => h.id !== w)!;
-    expect(canJoinAtNode(setLocked(p, { structure: [], walls: [other.id], openings: [] }, false), n)).toBe(false);
+    expect(canJoinAtNode(setLocked(p, lockable({ walls: [other.id] }), false), n)).toBe(false);
   });
 
   it('se guarda y se lee; en los huecos, solo el de las ventanas', () => {
     const { plan: p0, w, win } = oneWall();
-    let plan = setLocked(p0, { structure: [], walls: [w], openings: [win] }, true);
+    let plan = setLocked(p0, lockable({ walls: [w], openings: [win] }), true);
     let door: string;
     [plan, door] = addOpening(plan, { wallId: w, kind: 'abatible', offset: 80, width: 80 });
     const json = JSON.parse(JSON.stringify(plan));
@@ -301,32 +301,33 @@ describe('bloquear muros y ventanas (modelo)', () => {
     const back = sanitizePlan(json);
     expect(back.walls[w].locked).toBe(true);
     expect(back.openings[win].locked).toBe(true);
-    expect('locked' in back.openings[door]).toBe(false);
+    // Las puertas también se bloquean.
+    expect(back.openings[door].locked).toBe(true);
     json.walls[w].locked = 'sí';
     expect('locked' in sanitizePlan(json).walls[w]).toBe(false);
   });
 
-  it('de la selección se bloquean la estructura, los muros y las ventanas (no las puertas)', () => {
+  it('de la selección se bloquea todo: estructura, muros, puertas y ventanas, muebles e instalaciones', () => {
     const { plan: p0, w, win } = oneWall();
     let plan = p0;
     let door: string;
     let pil: string;
     [plan, door] = addOpening(plan, { wallId: w, kind: 'abatible', offset: 80, width: 80 });
     [plan, pil] = addStructure(plan, pillar(100, 100));
-    const l = lockableOf(plan, { walls: [w], openings: [win, door], structure: [pil] });
-    expect(l).toEqual({ structure: [pil], walls: [w], openings: [win] });
-    expect(lockLabel(l)).toBe('Bloquear 1 muro, 1 ventana y 1 elemento de estructura');
-    expect(lockLabel({ structure: [], walls: [w, 'x'], openings: [] })).toBe('Bloquear 2 muros');
+    const l = lockableOf(plan, { walls: [w], openings: [win, door], structure: [pil], furniture: ['no-existe'] });
+    expect(l).toEqual(lockable({ structure: [pil], walls: [w], openings: [win, door] }));
+    expect(lockLabel(plan, l)).toBe('Bloquear 1 muro, 1 puerta, 1 ventana y 1 elemento de estructura');
+    expect(lockLabel(plan, lockable({ walls: [w, 'x'] }))).toBe('Bloquear 2 muros');
     expect(allLocked(plan, l)).toBe(false);
     const locked = setLocked(plan, l, true);
     expect(allLocked(locked, l)).toBe(true);
-    expect(locked.openings[door].locked).toBeUndefined();
+    expect(locked.openings[door].locked).toBe(true);
     expect(setLocked(locked, l, true)).toBe(locked);
   });
 
   it('la detección con «sustituir» respeta los muros bloqueados y no pone otro encima', () => {
     const { plan: p0, w } = oneWall();
-    const plan = setLocked(p0, { structure: [], walls: [w], openings: [] }, true);
+    const plan = setLocked(p0, lockable({ walls: [w] }), true);
     const det = {
       walls: [
         // Por encima del bloqueado, y más largo por los dos lados.

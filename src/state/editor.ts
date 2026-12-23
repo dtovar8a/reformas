@@ -4,11 +4,12 @@
 import { create } from 'zustand';
 import { dist } from '../model/geometry';
 import { newId } from '../model/ids';
-import { deleteItems, emptyPlan, emptySelection, kept, planBounds, removeRoomTags, scalePlan, upsertRoomTag, type Selection } from '../model/plan';
+import { deleteItems, emptyPlan, emptySelection, kept, planBounds, removeRoomTags, scalePlan, selectionCount, upsertRoomTag, type Selection } from '../model/plan';
 import { sanitizeRules, type CheckRules } from '../model/checks';
 import { roomAt } from '../model/rooms';
 import { newId as newFurnitureId } from '../model/ids';
-import { duplicateFurniture, type FurnitureTemplate, type MyFurniture } from '../model/furniture';
+import { type FurnitureTemplate, type MyFurniture } from '../model/furniture';
+import { duplicateSelected, mirrorSelected, rotateSelected, selectionActions } from '../model/actions';
 import { expandGroups, groupFurniture, groupMembers, groupsIn, ungroupFurniture } from '../model/groups';
 import type { BgImage, BgPlacement, Draft, Id, OpeningKind, Plan, ProjectMeta, Vec, Version, VersionInfo, WallKind, FixtureKind, StructureKind } from '../model/types';
 import { defaultDrafts, type StructureDraft } from '../model/structure';
@@ -188,15 +189,19 @@ export interface EditorActions {
   setShowChecks(on: boolean): void;
   setDialog(dialog: EditorState['dialog']): void;
   setCheckRules(rules: CheckRules): void;
-  /** Duplica los muebles seleccionados, un poco desplazados, y selecciona las copias. */
+  /** Duplica lo seleccionado (actions.ts) y selecciona las copias; si no se puede, lo dice. */
   duplicateSelection(): void;
+  /** Gira lo seleccionado 90° (step: -90, al revés); en un hueco solo, le da la vuelta. Lo bloqueado se queda y se avisa. */
+  rotateSelection(step?: number): void;
+  /** Refleja lo seleccionado: un mueble o un grupo de izquierda a derecha, o las bisagras de un hueco. */
+  mirrorSelection(): void;
   /** Agrupa los muebles seleccionados (Ctrl+G); los grupos que hubiera entre ellos se funden. */
   groupSelection(): void;
   /** Deshace los grupos de los muebles seleccionados (Ctrl+Mayús+G). */
   ungroupSelection(): void;
   /**
-   * Bloquea o desbloquea la estructura seleccionada (Ctrl+Mayús+L). Sin decir cuál: si toda está
-   * bloqueada, la desbloquea; si no, la bloquea entera.
+   * Bloquea o desbloquea lo seleccionado (Ctrl+Mayús+L). Sin decir cuál: si todo está bloqueado, lo
+   * desbloquea; si no, lo bloquea entero.
    */
   lockSelection(locked?: boolean): void;
   addMyFurniture(template: FurnitureTemplate): Promise<void>;
@@ -451,8 +456,8 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
     // Lo bloqueado no se borra (ni los nudos y muros que se lo llevarían): se queda, seleccionado, y se avisa.
     const plan = get().doc.plan;
     const keep = kept(plan, selection);
-    const n = keep.walls.length + keep.nodes.length + keep.openings.length + keep.structure.length;
-    const total = selection.walls.length + selection.openings.length + selection.nodes.length + selection.furniture.length + selection.fixtures.length + selection.structure.length;
+    const n = selectionCount(keep);
+    const total = selectionCount(selection);
     if (n) {
       get().flashNotice(
         n === total && n === 1
@@ -512,15 +517,49 @@ export const useEditor = create<EditorState & EditorActions>()((set, get) => ({
   },
 
   duplicateSelection() {
-    const ids = get().selection.furniture;
-    if (!ids.length) return;
-    let copies: Id[] = [];
-    get().commitPlan((p) => {
-      const [np, out] = duplicateFurniture(p, ids, { x: 20, y: 20 });
-      copies = out;
-      return np;
+    const s = get();
+    const a = selectionActions(s.doc.plan, s.selection);
+    if (!a) return;
+    if (!a.duplicate.enabled) {
+      s.flashNotice(`${a.duplicate.title}.`);
+      return;
+    }
+    let copies: Partial<Selection> = {};
+    s.commitPlan((p) => {
+      const r = duplicateSelected(p, s.selection);
+      if (!r) return p;
+      copies = r[1];
+      return r[0];
     });
-    get().select({ furniture: copies });
+    get().select(copies);
+  },
+
+  rotateSelection(step = 90) {
+    const s = get();
+    const a = selectionActions(s.doc.plan, s.selection);
+    if (!a) return;
+    if (!a.rotate.enabled) {
+      s.flashNotice(a.rotate.title.endsWith('.') ? a.rotate.title : `${a.rotate.title}.`);
+      return;
+    }
+    let lockedOut = false;
+    s.commitPlan((p) => {
+      const r = rotateSelected(p, s.selection, step);
+      lockedOut = r.lockedOut;
+      return r.plan;
+    });
+    if (lockedOut) s.flashNotice('Lo bloqueado no gira: quítale «Bloquear» (o pulsa Ctrl+Mayús+L) para girarlo.');
+  },
+
+  mirrorSelection() {
+    const s = get();
+    const a = selectionActions(s.doc.plan, s.selection);
+    if (!a) return;
+    if (!a.mirror.enabled) {
+      s.flashNotice(a.mirror.title.endsWith('.') ? a.mirror.title : `${a.mirror.title}.`);
+      return;
+    }
+    s.commitPlan((p) => mirrorSelected(p, s.selection));
   },
 
   groupSelection() {

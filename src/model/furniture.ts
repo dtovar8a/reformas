@@ -129,6 +129,8 @@ export function duplicateFurniture(plan: Plan, ids: Id[], offset: Vec): [Plan, I
     if (!f) continue;
     const nid = newId('m');
     furniture[nid] = { ...f, id: nid, x: f.x + offset.x, y: f.y + offset.y };
+    // La copia sale sin bloquear.
+    delete furniture[nid].locked;
     if (f.group) furniture[nid].group = renamed.get(f.group) ?? f.group;
     out.push(nid);
   }

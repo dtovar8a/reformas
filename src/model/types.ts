@@ -56,7 +56,7 @@ export interface Opening {
   look?: DoorLook;
   /** Cómo está la hoja; sin poner, abierta (a 90° las abatibles, recogida la corredera), como en el plano. */
   position?: 'entreabierta' | 'cerrada';
-  /** Bloqueada (las ventanas): no se mueve, ni cambia de medidas, ni se borra; su muro tampoco se mueve. */
+  /** Bloqueada: no se mueve, ni gira, ni cambia de medidas, ni se borra; su muro tampoco se mueve. */
   locked?: boolean;
   /** Ventanas: cómo abren las hojas; sin poner, abatibles. */
   windowType?: WindowType;
@@ -172,6 +172,8 @@ export interface Furniture {
   options?: Record<string, string>;
   /** Grupo al que pertenece (ver Plan.groups). */
   group?: Id;
+  /** Bloqueado: no se mueve, ni gira, ni cambia de medidas, ni se borra hasta desbloquearlo. */
+  locked?: boolean;
 }
 
 /**
@@ -233,6 +235,8 @@ export interface Fixture {
   rotation: number;
   /** Altura desde el suelo en cm. */
   height: number;
+  /** Bloqueada: no se mueve, ni gira, ni cambia de altura, ni se borra hasta desbloquearla. */
+  locked?: boolean;
 }
 
 export type StructureKind = 'pilar' | 'pilar-redondo' | 'viga' | 'bajante' | 'patinillo';

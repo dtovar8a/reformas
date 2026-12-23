@@ -184,7 +184,7 @@ function placeOnWall(o: Opening, from: WallFrame, to: WallFrame, wallId: Id): Op
 // ---------------------------------------------------------------------------
 // Muros y ventanas bloqueados
 
-/** Muro que no se mueve: bloqueado, o con una ventana bloqueada. */
+/** Muro que no se mueve: bloqueado, o con un hueco (puerta o ventana) bloqueado. */
 export const wallPinned = (plan: Plan, w: Wall): boolean => !!w.locked || Object.values(plan.openings).some((o) => o.locked && o.wallId === w.id);
 
 /** Lo que puede moverse un nudo: libre, nada, o deslizarse de from a to (pasando por donde está). */
@@ -597,8 +597,8 @@ export const emptySelection = (): Selection => ({ walls: [], openings: [], nodes
 // Borrado
 
 export function deleteItems(plan: Plan, sel: Partial<Selection>): Plan {
-  // Lo bloqueado no se borra: ni los muros fijos (bloqueados o con una ventana bloqueada), ni sus
-  // nudos (se llevarían el muro), ni las ventanas bloqueadas.
+  // Lo bloqueado no se borra: ni los muros fijos (bloqueados o con un hueco bloqueado), ni sus nudos
+  // (se llevarían el muro), ni los huecos, los muebles, las instalaciones o la estructura bloqueados.
   const keep = kept(plan, sel);
   const wallSet = new Set((sel.walls ?? []).filter((id) => !keep.walls.includes(id)));
   const nodeSet = new Set((sel.nodes ?? []).filter((id) => !keep.nodes.includes(id)));
@@ -615,12 +615,12 @@ export function deleteItems(plan: Plan, sel: Partial<Selection>): Plan {
   let furniture = plan.furniture;
   if (sel.furniture?.length) {
     furniture = { ...plan.furniture };
-    for (const id of sel.furniture) delete furniture[id];
+    for (const id of sel.furniture) if (!furniture[id]?.locked) delete furniture[id];
   }
   let fixtures = plan.fixtures;
   if (sel.fixtures?.length) {
     fixtures = { ...plan.fixtures };
-    for (const id of sel.fixtures) delete fixtures[id];
+    for (const id of sel.fixtures) if (!fixtures[id]?.locked) delete fixtures[id];
   }
   // La estructura bloqueada no se borra.
   let structure = plan.structure;
@@ -633,14 +633,22 @@ export function deleteItems(plan: Plan, sel: Partial<Selection>): Plan {
 }
 
 /** De lo que se quiere borrar, lo que se queda por estar bloqueado (o por llevarse algo bloqueado). */
-export function kept(plan: Plan, sel: Partial<Selection>): { walls: Id[]; nodes: Id[]; openings: Id[]; structure: Id[] } {
+export function kept(plan: Plan, sel: Partial<Selection>): Kept {
   return {
     walls: (sel.walls ?? []).filter((id) => plan.walls[id] && wallPinned(plan, plan.walls[id])),
     nodes: (sel.nodes ?? []).filter((id) => plan.nodes[id] && nodeFreedom(plan, id).kind !== 'free'),
     openings: (sel.openings ?? []).filter((id) => plan.openings[id]?.locked),
     structure: (sel.structure ?? []).filter((id) => plan.structure[id]?.locked),
+    furniture: (sel.furniture ?? []).filter((id) => plan.furniture[id]?.locked),
+    fixtures: (sel.fixtures ?? []).filter((id) => plan.fixtures[id]?.locked),
   };
 }
+
+export type Kept = Pick<Selection, 'walls' | 'nodes' | 'openings' | 'structure' | 'furniture' | 'fixtures'>;
+
+/** Cuántas cosas hay en una selección (sin contar la estancia). */
+export const selectionCount = (s: Partial<Kept>): number =>
+  (s.walls?.length ?? 0) + (s.nodes?.length ?? 0) + (s.openings?.length ?? 0) + (s.structure?.length ?? 0) + (s.furniture?.length ?? 0) + (s.fixtures?.length ?? 0);
 
 /**
  * Deja los grupos en orden: un grupo con menos de dos elementos se deshace, se quitan los que no tienen
@@ -851,8 +859,8 @@ export function sanitizePlan(input: unknown): Plan {
       head: num(o.head, 210),
       ...(look ? { look } : {}),
       ...(rawPosition === 'cerrada' || rawPosition === 'entreabierta' ? { position: rawPosition } : {}),
-      // Solo se bloquean las ventanas, y solo ellas tienen hojas de ventana y persiana.
-      ...(locked === true && isWindowKind(o.kind) ? { locked } : {}),
+      // Solo las ventanas tienen hojas de ventana y persiana.
+      ...(locked === true ? { locked } : {}),
       ...(isWindowKind(o.kind) ? cleanWindow(o as unknown as Record<string, unknown>) : {}),
     };
   }
@@ -886,6 +894,7 @@ export function sanitizePlan(input: unknown): Plan {
     if (typeof m.group === 'string' && m.group) furniture[m.id].group = m.group;
     const options = cleanOptions(m.options);
     if (options) furniture[m.id].options = options;
+    if (m.locked === true) furniture[m.id].locked = true;
   }
   const groups: Record<Id, FurnitureGroup> = {};
   for (const g of Object.values(src.groups ?? {})) {
@@ -896,6 +905,7 @@ export function sanitizePlan(input: unknown): Plan {
   for (const f of Object.values(src.fixtures ?? {})) {
     if (!f || typeof f.id !== 'string' || typeof f.kind !== 'string') continue;
     fixtures[f.id] = { id: f.id, kind: f.kind, x: num(f.x, 0), y: num(f.y, 0), rotation: num(f.rotation, 0), height: Math.max(0, num(f.height, 30)) };
+    if (f.locked === true) fixtures[f.id].locked = true;
   }
   const structure: Record<Id, Structure> = {};
   for (const e of Object.values(src.structure ?? {})) {

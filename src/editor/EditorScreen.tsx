@@ -22,6 +22,7 @@ import { CatalogPanel } from './CatalogPanel';
 import { FinishesPanel } from './FinishesPanel';
 import { isTyping } from '../ui/keys';
 import { lockableOf, lockCount } from '../model/locks';
+import { selectionCount } from '../model/plan';
 import { Canvas } from './Canvas';
 import { PropertiesPanel } from './PropertiesPanel';
 import { SurfacesPanel } from './SurfacesPanel';
@@ -85,7 +86,7 @@ export function EditorScreen({ repo, dir, onBack }: { repo: Repository; dir: str
       const t = e.target as HTMLElement | null;
       if (t && isTyping(t)) {
         // Guardar y duplicar valen también desde un campo: al salir de él se aplica lo escrito.
-        if (!(e.ctrlKey || e.metaKey) || !(k === 's' || (k === 'd' && s.selection.furniture.length))) return;
+        if (!(e.ctrlKey || e.metaKey) || !(k === 's' || (k === 'd' && selectionCount(s.selection)))) return;
         t.blur();
       }
       if (e.ctrlKey || e.metaKey) {
@@ -93,7 +94,7 @@ export function EditorScreen({ repo, dir, onBack }: { repo: Repository; dir: str
         else if (k === 'y' || (k === 'z' && e.shiftKey)) s.redo();
         else if (k === 's') setSaving(true);
         else if (k === 'p') s.setDialog('export');
-        else if (k === 'd' && s.selection.furniture.length) s.duplicateSelection();
+        else if (k === 'd' && selectionCount(s.selection)) s.duplicateSelection();
         else if (k === 'g' && s.selection.furniture.length) {
           if (e.shiftKey) s.ungroupSelection();
           else s.groupSelection();

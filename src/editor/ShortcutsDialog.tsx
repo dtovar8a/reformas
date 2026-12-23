@@ -48,13 +48,14 @@ const GROUPS: { title: string; rows: Row[] }[] = [
     rows: [
       ['Mayús + clic', 'Añadir o quitar de la selección'],
       ['Arrastrar en vacío', 'Seleccionar lo que quede dentro del recuadro'],
-      ['G · Mayús+G', 'Girar 90° el mueble, el grupo o el pilar'],
-      ['Ctrl+D', 'Duplicar los muebles seleccionados'],
+      ['G · Mayús+G', 'Girar 90° lo seleccionado (a una puerta, darle la vuelta)'],
+      ['Ctrl+D', 'Duplicar lo seleccionado'],
       ['Ctrl+G · Ctrl+Mayús+G', 'Agrupar · desagrupar'],
       ['Doble clic · Ctrl+clic', 'Un solo elemento de un grupo'],
       ['Ctrl+Mayús+L', 'Bloquear o desbloquear'],
       ['Doble clic en un muro', 'Partirlo en ese punto'],
       ['Doble clic en una estancia', 'Escribir su nombre'],
+      ['Clic derecho · pulsación larga', 'Menú con lo que se puede hacer'],
     ],
   },
   {

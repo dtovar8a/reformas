@@ -127,6 +127,27 @@ export const IconLock = ({ size = 16 }: { size?: number }) => (
     <path d="M8 11V8a4 4 0 0 1 8 0v3" />
   </Icon>
 );
+/** Reflejar: dos medias figuras a los lados de un eje. */
+export const IconMirror = () => (
+  <Icon>
+    <path d="M12 3v18" strokeDasharray="2 2.5" />
+    <path d="M9 7 4 17h5z" />
+    <path d="M15 7l5 10h-5z" fill="currentColor" />
+  </Icon>
+);
+/** Duplicar: dos hojas, una sobre otra. */
+export const IconDuplicate = () => (
+  <Icon>
+    <rect x="8" y="8" width="12" height="12" rx="2" />
+    <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+  </Icon>
+);
+/** Eliminar: papelera. */
+export const IconTrash = () => (
+  <Icon>
+    <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" />
+  </Icon>
+);
 export const IconColumn = () => (
   <Icon>
     <path d="M3 5h18v4H3z" />

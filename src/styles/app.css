@@ -1101,6 +1101,86 @@ p {
   display: grid;
   gap: 12px;
 }
+/* Barra de acciones de Propiedades: los mismos cinco botones para todo. */
+.action-bar {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  margin: -4px 0 16px;
+}
+.action {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 8px 2px 7px;
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 600 11px/1 var(--f-display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.action:hover:not([aria-disabled='true']) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.action[aria-disabled='true'] {
+  color: var(--muted);
+  opacity: 0.5;
+  cursor: default;
+}
+.action[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.action-remove:hover:not([aria-disabled='true']) {
+  border-color: var(--new);
+  color: var(--new);
+}
+/* Secciones plegables: recuerdan si estaban abiertas. */
+.fold {
+  border-top: 1px solid var(--hair);
+  padding-top: 10px;
+}
+.fold-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: 600 13px/1 var(--f-display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+  padding: 2px 0;
+}
+.fold-title::-webkit-details-marker {
+  display: none;
+}
+.fold-title::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform 0.15s;
+}
+.fold:not([open]) > .fold-title::after {
+  transform: rotate(-45deg);
+}
+.fold-title:hover {
+  color: var(--ink);
+}
+.fold-body {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
 .panel-title {
   font: 700 24px/1.05 var(--f-display);
   margin: 0;
@@ -2553,13 +2633,6 @@ p {
 .hover-structure {
   fill-opacity: 0.04;
 }
-.lock-check {
-  margin: 2px 0 12px;
-  font-weight: 600;
-}
-.lock-check svg {
-  color: var(--accent);
-}
 .eyebrow-lock {
   display: inline-flex;
   align-items: center;
@@ -2885,6 +2958,27 @@ p {
 }
 .menu-list [role='menuitem'] span {
   white-space: nowrap;
+}
+.menu-list .menu-sep {
+  position: relative;
+  margin-top: 11px;
+}
+.menu-list .menu-sep::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: -6px;
+  border-top: 1px solid var(--hair);
+}
+/* Menú del clic derecho en el plano: sale donde se pulsó. */
+.context-menu {
+  position: absolute;
+  z-index: 45;
+}
+.menu-list-context {
+  position: static;
+  min-width: 210px;
 }
 .menu-list kbd {
   font: 400 11px var(--f-mono);

@@ -24,6 +24,8 @@ page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 let step = 0;
 const shot = async (name) => page.screenshot({ path: join(out, `${String(++step).padStart(2, '0')}-${name}.png`) });
 const state = (fn) => page.evaluate(fn);
+/** Un botón de la barra de acciones de Propiedades (Girar, Reflejar, Duplicar, Bloquear, Eliminar). */
+const act = (name) => page.locator('.action-bar').getByRole('button', { name, exact: true });
 const counts = () =>
   state(() => {
     const p = window.__reformas.useEditor.getState().doc.plan;
@@ -1915,9 +1917,9 @@ try {
     S = await st();
     check(S.find((e) => e.kind === 'pilar')?.width === 40, 'se cambia el ancho del pilar desde el panel');
     // Bloquear: no se mueve al arrastrarlo, G no lo gira y Supr no lo borra; Ctrl+Mayús+L lo desbloquea.
-    await page.getByRole('checkbox', { name: 'Bloquear' }).check();
+    await act('Bloquear').click();
     const lockedP = (await st()).find((e) => e.kind === 'pilar');
-    check(lockedP.locked === true && (await page.getByLabel('Ancho').isDisabled()), 'Bloquear fija el pilar y desactiva sus medidas');
+    check(lockedP.locked === true && (await page.getByLabel('Ancho').isDisabled()) && (await act('Bloquear').getAttribute('aria-pressed')) === 'true', '«Bloquear», en la barra de acciones, fija el pilar y desactiva sus medidas');
     const grab = await toPage({ x: geo.node.x + 10, y: geo.node.y + 10 });
     await page.mouse.move(grab.x, grab.y);
     await page.mouse.down();
@@ -2067,10 +2069,10 @@ try {
     await page.getByRole('group', { name: 'Apertura de la ventana' }).getByRole('button', { name: 'Corredera' }).click();
     check(await page.getByRole('group', { name: 'Hojas de la ventana' }).getByRole('button', { name: '1', exact: true }).isDisabled(), 'la corredera no se puede dejar en una hoja');
     await page.keyboard.press('Control+z');
-    await page.getByRole('button', { name: 'Dar la vuelta' }).click();
+    await act('Girar').click();
     const flipped = (await win()).inside;
     await page.keyboard.press('Control+z');
-    check((flipped === 1 || flipped === -1) && (await win()).inside === undefined && (await win()).windowType === 'oscilobatiente', `«Dar la vuelta» cambia el lado del interior y se deshace (${flipped})`);
+    check((flipped === 1 || flipped === -1) && (await win()).inside === undefined && (await win()).windowType === 'oscilobatiente', `«Girar» le da la vuelta a la ventana (el interior cambia de lado) y se deshace (${flipped})`);
     await page.waitForTimeout(150);
     await shot('ventana-persiana');
     await page.getByRole('button', { name: '3D', exact: true }).click();
@@ -2123,7 +2125,7 @@ try {
     // Un tabique: se bloquea, no se arrastra, no se borra y lleva su candado; Ctrl+Mayús+L lo desbloquea.
     const tabId = Object.values(original.walls).find((w) => w.kind === 'tabique').id;
     await page.evaluate((id) => window.__reformas.useEditor.getState().select({ walls: [id] }), tabId);
-    await page.getByRole('checkbox', { name: 'Bloquear' }).check();
+    await act('Bloquear').click();
     check((await plan()).walls[tabId].locked === true && (await page.getByLabel('Grosor').isDisabled()) && (await page.getByLabel('Longitud (eje)').isDisabled()), 'Bloquear fija el tabique y desactiva sus medidas');
     const before = await ends(tabId);
     const mid = await solidPoint(tabId);
@@ -2139,7 +2141,7 @@ try {
     // Una ventana: se bloquea, no se desliza, no se borra, y su muro tampoco se arrastra.
     const win = Object.values(original.openings).find((o) => o.kind === 'ventana');
     await page.evaluate((id) => window.__reformas.useEditor.getState().select({ openings: [id] }), win.id);
-    await page.getByRole('checkbox', { name: 'Bloquear' }).check();
+    await act('Bloquear').click();
     check((await plan()).openings[win.id].locked === true && (await page.getByLabel('Ancho').isDisabled()), 'Bloquear fija la ventana y desactiva sus medidas');
     const wq = await page.evaluate((o) => {
       const p = window.__reformas.useEditor.getState().doc.plan;
@@ -2183,7 +2185,8 @@ try {
     });
     check(!!tee, 'hay un muro que acaba en otro (en T)');
     await page.evaluate((ids) => window.__reformas.useEditor.getState().select({ walls: ids }), tee.host);
-    await page.getByRole('checkbox', { name: 'Bloquear 2 muros' }).check();
+    check((await act('Bloquear').getAttribute('title')).startsWith('Bloquear'), 'con dos muros, la barra ofrece bloquearlos');
+    await act('Bloquear').click();
     const fr = await page.evaluate((id) => window.__reformas.nodeFreedom(window.__reformas.useEditor.getState().doc.plan, id), tee.node);
     check(fr.kind === 'slide', `la punta del muro en T se puede deslizar por el bloqueado (${fr.kind})`);
     const t0 = (await plan()).nodes[tee.node];
@@ -2534,11 +2537,133 @@ try {
     await page.keyboard.press('Control+d');
     const two = await gs();
     check(two.length === 2 && (await furn()).length === nFurn + members.length, 'duplicar el grupo crea otro grupo con sus copias');
-    await page.getByRole('button', { name: 'Eliminar el grupo' }).click();
-    check((await gs()).length === 1 && (await furn()).length === nFurn, 'elimina la copia entera');
+    await act('Eliminar').click();
+    check((await gs()).length === 1 && (await furn()).length === nFurn, '«Eliminar», en la barra, borra la copia entera');
     await state(() => window.__reformas.useEditor.getState().select({}));
     await page.getByRole('tab', { name: 'Propiedades' }).click();
     check((await page.getByText(/· 1 grupo/).count()) === 1, 'el resumen cuenta los grupos');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Barra de acciones y menú contextual: los mismos cinco botones para todo; un mueble bloqueado no se
+  // mueve, ni gira, ni se borra; las secciones plegadas se recuerdan; el clic derecho ofrece lo mismo
+  // junto al objeto (y partir el muro o nombrar la estancia). Se trabaja fuera de la casa, con un sofá
+  // y un muro nuevos, y al final se deja el plano como estaba.
+  {
+    const saved = await state(() => JSON.stringify(window.__reformas.useEditor.getState().doc.plan));
+    const nFurn = (await furn()).length;
+    const at = await state(() => {
+      const s = window.__reformas.useEditor.getState();
+      const xs = Object.values(s.doc.plan.nodes).map((n) => n.x);
+      const ys = Object.values(s.doc.plan.nodes).map((n) => n.y);
+      const x = Math.max(...xs) + 500;
+      const y = (Math.min(...ys) + Math.max(...ys)) / 2;
+      s.setView({ ...s.view, x: x + 120, y, rot: 0, zoom: Math.max(s.view.zoom, 0.8) });
+      const id = 'f-u2b';
+      s.commitPlan((p) => ({ ...p, furniture: { ...p.furniture, [id]: { id, type: 'sofa-3', label: '', x, y, rotation: 0, width: 210, depth: 90, height: 85, elevation: 0, mirror: false } } }));
+      s.select({ furniture: [id] });
+      return { x, y, id };
+    });
+    const sofa = () => page.evaluate((id) => window.__reformas.useEditor.getState().doc.plan.furniture[id], at.id);
+    await page.getByRole('tab', { name: 'Propiedades' }).click();
+    const bar = page.getByRole('toolbar', { name: 'Acciones' });
+    check((await bar.getByRole('button').count()) === 5 && (await act('Girar').isVisible()) && (await act('Reflejar').isVisible()), 'Propiedades empieza con la barra de acciones: Girar, Reflejar, Duplicar, Bloquear y Eliminar');
+    // Girar y reflejar desde la barra; se deshacen.
+    await act('Girar').click();
+    await act('Reflejar').click();
+    check((await sofa()).rotation === 90 && (await sofa()).mirror === true, '«Girar» gira el sofá 90° y «Reflejar» lo refleja');
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    check((await sofa()).rotation === 0 && !(await sofa()).mirror, 'y se deshacen');
+    // Bloquear: no se arrastra, ni se borra; sus medidas no se cambian; lleva candado.
+    await act('Bloquear').click();
+    check((await sofa()).locked === true && (await page.getByLabel('Ancho').isDisabled()) && (await page.locator('.furniture-lock').count()) === 1, '«Bloquear» fija el sofá, desactiva sus medidas y le pone un candado');
+    const grab = await toPage(at);
+    await page.mouse.move(grab.x, grab.y);
+    await page.mouse.down();
+    await page.mouse.move(grab.x + 60, grab.y + 40, { steps: 6 });
+    await page.mouse.up();
+    check((await sofa()).x === at.x && (await page.locator('.canvas-notice').getByText(/Está bloqueado/).isVisible()), 'el sofá bloqueado no se mueve al arrastrarlo, y avisa');
+    check((await act('Eliminar').getAttribute('aria-disabled')) === 'true', '«Eliminar» sale apagado con el sofá bloqueado');
+    // Apagado (aria-disabled), sigue respondiendo: dice por qué no se puede.
+    await act('Eliminar').click({ force: true });
+    await page.keyboard.press('Delete');
+    check(!!(await sofa()) && (await page.locator('.canvas-notice').getByText(/para borrarlo/).isVisible()), 'ni «Eliminar» ni Supr lo borran; al pulsarlo dice por qué');
+    await shot('mueble-bloqueado');
+    await act('Bloquear').click();
+    check(!(await sofa()).locked && (await act('Bloquear').getAttribute('aria-pressed')) === 'false', 'volver a pulsar «Bloquear» lo desbloquea');
+    // Las secciones plegables se recuerdan: «Medidas» plegada en el sofá sigue plegada en un muro.
+    await page.locator('.fold-title', { hasText: 'Medidas' }).click();
+    check(!(await page.getByLabel('Ancho').isVisible()), 'se pliega «Medidas»');
+    await page.keyboard.press('t');
+    const wa = await toPage({ x: at.x + 260, y: at.y - 150 });
+    const wb = await toPage({ x: at.x + 260, y: at.y + 150 });
+    await page.mouse.click(wa.x, wa.y);
+    await page.mouse.click(wb.x, wb.y);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('v');
+    const wallId = await state(() => {
+      const p = window.__reformas.useEditor.getState().doc.plan;
+      const xs = Object.values(p.nodes).map((n) => n.x);
+      const far = Math.max(...xs);
+      return Object.values(p.walls).find((w) => p.nodes[w.a].x === far && p.nodes[w.b].x === far)?.id ?? null;
+    });
+    check(!!wallId, 'se dibuja un muro de prueba junto al sofá');
+    await page.evaluate((id) => window.__reformas.useEditor.getState().select({ walls: [id] }), wallId);
+    await page.getByRole('tab', { name: 'Propiedades' }).click();
+    const folds = await state(() => localStorage.getItem('reformas.folds'));
+    check(!(await page.getByLabel('Grosor').isVisible()) && /"medidas":false/.test(folds ?? ''), `en el muro, «Medidas» sigue plegada (${folds})`);
+    await page.locator('.fold-title', { hasText: 'Medidas' }).click();
+    check(await page.getByLabel('Grosor').isVisible(), 'y se vuelve a abrir');
+    // Clic derecho en el sofá: lo selecciona y ofrece sus acciones.
+    await page.mouse.click(grab.x, grab.y, { button: 'right' });
+    const menu = page.getByRole('menu', { name: 'Acciones' });
+    await menu.waitFor();
+    const labels = await menu.getByRole('menuitem').allInnerTexts();
+    check(
+      (await state(() => window.__reformas.useEditor.getState().selection.furniture.join())) === at.id && ['Duplicar', 'Girar', 'Reflejar', 'Bloquear', 'Eliminar'].every((l) => labels.some((t) => t.startsWith(l))),
+      `el clic derecho en el sofá lo selecciona y ofrece sus acciones (${labels.map((t) => t.split('\n')[0]).join(', ')})`,
+    );
+    await shot('menu-contextual');
+    await page.keyboard.press('Escape');
+    check(!(await menu.isVisible()), 'Esc cierra el menú');
+    await page.mouse.click(grab.x, grab.y, { button: 'right' });
+    await menu.getByRole('menuitem', { name: /^Duplicar/ }).click();
+    const copy = await state(() => window.__reformas.useEditor.getState().selection.furniture[0]);
+    check((await furn()).length === nFurn + 2 && copy !== at.id && !(await menu.isVisible()), '«Duplicar» del menú crea una copia y la selecciona');
+    await page.mouse.click(grab.x, grab.y, { button: 'right' });
+    await menu.getByRole('menuitem', { name: /^Bloquear/ }).click();
+    await page.mouse.click(grab.x, grab.y, { button: 'right' });
+    check((await sofa()).locked === true && (await menu.getByRole('menuitem', { name: /^Desbloquear/ }).isVisible()) && (await menu.getByRole('menuitem', { name: /^Eliminar/ }).count()) === 0, 'bloqueado, el menú ofrece «Desbloquear» y ya no «Eliminar»');
+    await menu.getByRole('menuitem', { name: /^Desbloquear/ }).click();
+    check(!(await sofa()).locked, '«Desbloquear» lo desbloquea');
+    // Clic derecho en el muro: «Partir aquí» lo parte por ese punto.
+    const walls0 = (await counts()).walls;
+    const mid = await toPage({ x: at.x + 260, y: at.y + 50 });
+    await page.mouse.click(mid.x, mid.y, { button: 'right' });
+    await menu.getByRole('menuitem', { name: 'Partir aquí' }).click();
+    const nodeSel = await state(() => window.__reformas.useEditor.getState().selection.nodes);
+    check((await counts()).walls === walls0 + 1 && nodeSel.length === 1, '«Partir aquí» parte el muro por donde se pulsó y selecciona el nudo');
+    // Clic derecho en una estancia: «Nombrar estancia» lleva al campo del nombre.
+    await page.evaluate((json) => window.__reformas.useEditor.getState().commitPlan(() => JSON.parse(json)), saved);
+    await page.evaluate(() => window.__reformas.useEditor.getState().fitView());
+    // Una estancia cuya etiqueta no tenga nada encima.
+    const room = await state(() => {
+      const { useEditor, detectRooms } = window.__reformas;
+      const p = useEditor.getState().doc.plan;
+      const things = [...Object.values(p.furniture), ...Object.values(p.structure), ...Object.values(p.fixtures)];
+      const clear = (q) => things.every((m) => Math.hypot(m.x - q.x, m.y - q.y) > Math.max(m.width ?? 30, m.depth ?? 30) / 2 + 40);
+      return detectRooms(p).rooms.find((r) => clear(r.labelAt)) ?? null;
+    });
+    check(!!room, 'hay una estancia con la etiqueta despejada');
+    const rq = await toPage(room.labelAt);
+    await page.mouse.click(rq.x, rq.y, { button: 'right' });
+    await menu.getByRole('menuitem', { name: 'Nombrar estancia' }).click();
+    await page.waitForTimeout(100);
+    const focused = await state(() => document.activeElement?.closest('.panel-section') !== null && document.activeElement?.tagName === 'INPUT');
+    check(focused, '«Nombrar estancia» lleva al campo del nombre');
+    await page.keyboard.press('Escape');
+    check((await furn()).length === nFurn, 'el plano queda como estaba');
   }
 
   // ---------------------------------------------------------------------------
