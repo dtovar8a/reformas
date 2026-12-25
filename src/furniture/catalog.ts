@@ -4,7 +4,7 @@
 // coordenadas están en parts.ts; las piezas con detalle (frentes, tiradores, cojines, módulos de
 // cocina…), en build.ts; los complementos (plantas, cuadros, espejos, relojes, lámparas…), en decor.ts.
 
-import { restElevation, snapFurniture, type FurnitureSnap } from '../model/furniture';
+import { furnitureAxes, restElevation, snapFurniture, type FurnitureSnap } from '../model/furniture';
 import { ceilingAt } from '../model/rooms';
 import type { FigureKind } from '../model/figures';
 import type { FigureLook, Furniture, Id, Plan, Vec } from '../model/types';
@@ -18,6 +18,7 @@ import {
   chairParts,
   chaiseSofa,
   cornerKitchen,
+  fball,
   fcylE,
   fire,
   islandParts,
@@ -38,7 +39,7 @@ import {
 } from './build';
 import { DECOR } from './decor';
 import { FIGURES } from './figures';
-import { box, cbox, circle, ellipse, fbox, fcyl, lim, line, rect, type Fin, type Part, type Prim } from './parts';
+import { box, cbox, circle, ellipse, fbox, fcyl, fdisc, frod, lim, line, rect, type Fin, type Part, type Prim } from './parts';
 
 export type { Fill, Fin, Mat, Part, Prim } from './parts';
 
@@ -137,16 +138,143 @@ export interface CatalogItem {
    * lo del techo sigue pegado al techo.
    */
   sizes?: { label: string; w: number; h: number; d?: number }[];
-  /** Nota para el panel, con las medidas que tenga (la diagonal de una tele). */
-  info?(w: number, d: number, h: number): string;
+  /** Nota para el panel, con las medidas que tenga (la diagonal de una tele, la capacidad de un calentador). */
+  info?(w: number, d: number, h: number, f?: Placed): string;
   /** Opciones para elegir en el panel (tipo de mampara, color de los perfiles); el mueble guarda lo elegido. */
   options?: ItemOption[];
+  /**
+   * Medidas que dan las opciones elegidas (la capacidad y la colocación de un calentador): al cambiar una
+   * opción en el panel, el mueble toma estas medidas (ver `refit`). Las de serie, w, d y h, son las de
+   * sus opciones de serie.
+   */
+  fit?(f?: Placed): { w: number; d: number; h: number };
   plan(w: number, d: number, f?: Placed): Prim[];
   body(w: number, d: number, h: number, f?: Placed): Part[];
 }
 
 // ---------------------------------------------------------------------------
 // Ayudas
+
+/** Colocación y capacidad del calentador de agua (un termo eléctrico). */
+const HEATER_OPTIONS: ItemOption[] = [
+  {
+    key: 'colocacion',
+    label: 'Colocación',
+    values: [
+      { id: 'vertical', label: 'Vertical' },
+      { id: 'horizontal', label: 'Horizontal' },
+    ],
+  },
+  {
+    key: 'capacidad',
+    label: 'Capacidad',
+    values: [
+      { id: '80', label: '80 litros' },
+      { id: '100', label: '100 litros' },
+      { id: '120', label: '120 litros' },
+      { id: '150', label: '150 litros' },
+    ],
+  },
+];
+
+/**
+ * Depósito de cada capacidad, en cm: diámetro y largo, como los termos eléctricos de catálogo (los de 120
+ * y 150 litros, más gruesos, para no pasar de 1,2 m de largo).
+ */
+const HEATER_TANKS: Record<string, { dia: number; len: number }> = {
+  '80': { dia: 45, len: 76 },
+  '100': { dia: 45, len: 91 },
+  '120': { dia: 50, len: 98 },
+  '150': { dia: 50, len: 118 },
+};
+/** Lo que se separa de la pared (las garras), lo que asoma por delante el termostato y lo que bajan las tomas. */
+const HEATER_GAP = 3;
+const HEATER_FRONT = 2;
+const HEATER_PIPES = 6;
+
+/** Lo elegido en un calentador: si va de pie y su capacidad en litros, con las medidas de su depósito. */
+function heaterOf(f?: Placed) {
+  const of = (k: string) => optionOf({ options: HEATER_OPTIONS }, f, k);
+  const cap = of('capacidad');
+  return { vertical: of('colocacion') === 'vertical', cap, ...HEATER_TANKS[cap] };
+}
+
+/** Medidas del calentador por su capacidad y su colocación: de pie, el largo del depósito es el alto; tumbado, el ancho. */
+function heaterFit(f?: Placed): { w: number; d: number; h: number } {
+  const t = heaterOf(f);
+  const d = t.dia + HEATER_GAP + HEATER_FRONT;
+  return t.vertical ? { w: t.dia, d, h: t.len + HEATER_PIPES } : { w: t.len, d, h: t.dia + HEATER_PIPES };
+}
+
+/** Dónde va el depósito del calentador a lo hondo: separado de la pared y con sitio delante para el termostato. */
+function heaterDepth(d: number) {
+  const gap = Math.min(HEATER_GAP, d * 0.06);
+  const ry = Math.max(1, (d - gap - Math.min(HEATER_FRONT, d * 0.04)) / 2);
+  return { gap, ry, cy: gap + ry, front: gap + 2 * ry };
+}
+
+/**
+ * El calentador en el plano, visto desde arriba: de pie, el círculo del depósito con su tapa; tumbado, el
+ * depósito con las dos tapas abombadas. Las garras, contra la pared.
+ */
+function heaterPlan(w: number, d: number, f?: Placed): Prim[] {
+  const { gap, ry, cy } = heaterDepth(d);
+  if (heaterOf(f).vertical) {
+    const rx = w / 2;
+    return [rect(rx * 0.6, 0, rx * 0.8, gap + ry * 0.3, { fill: 'dark' }), ellipse(rx, cy, rx, ry), ellipse(rx, cy, rx * 0.55, ry * 0.55, { fill: 'none' })];
+  }
+  const e = Math.min(6, w * 0.08);
+  return [
+    ...[0.25, 0.75].map((k) => rect(w * k - 3, 0, 6, gap + ry * 0.3, { fill: 'dark' })),
+    rect(0, gap, w, 2 * ry, { r: Math.min(e, ry) }),
+    line(e, gap, e, gap + 2 * ry),
+    line(w - e, gap, w - e, gap + 2 * ry),
+  ];
+}
+
+/**
+ * El calentador en 3D: depósito blanco con las tapas abombadas, la tapa gris de la resistencia (abajo si
+ * va de pie; a la derecha, tumbado), el termostato con su mando en el frente, las garras de la pared y las
+ * dos tomas de agua por debajo, con su marca roja (caliente) y azul (fría).
+ */
+function heaterBody(w: number, d: number, h: number, f?: Placed): Part[] {
+  const { gap, ry, cy, front } = heaterDepth(d);
+  const pipes = Math.min(HEATER_PIPES, h * 0.12);
+  const tank = h - pipes;
+  const tapsAt = (xs: [number, number], top: number): Part[] =>
+    xs.flatMap((x, i) => [
+      fcyl(x, cy, 1.1, 0, top, 'chrome'),
+      fcyl(x, cy, 1.5, pipes * 0.5, Math.min(1.2, pipes * 0.2), i ? 'coldMark' : 'hotMark'),
+    ]);
+  if (heaterOf(f).vertical) {
+    const rx = w / 2;
+    const dome = Math.min(rx, ry, tank / 4) * 0.35;
+    const panel = Math.min(10, tank * 0.12);
+    const zp = pipes + 2 * dome + Math.min(3, tank * 0.03);
+    return [
+      fbox(rx * 0.6, 0, rx * 0.8, gap + ry * 0.3, h - dome - tank * 0.2, tank * 0.1, 'steelDark'),
+      fball(rx, cy, rx, ry, pipes, 2 * dome, 'lacquerGrey'),
+      fcylE(rx, cy, rx, ry, pipes + dome, tank - 2 * dome, 'lacquer'),
+      fball(rx, cy, rx, ry, h - 2 * dome, 2 * dome, 'lacquer'),
+      fbox(rx * 0.7, front - 1, rx * 0.6, Math.min(2, d - front + 1), zp, panel, 'lacquerGrey', 0.6),
+      fdisc(rx, Math.max(front, d - 1.2), d - Math.max(front, d - 1.2), Math.min(2, rx * 0.15), zp + panel / 2 - Math.min(2, panel / 2), Math.min(4, panel), 'blackMetal'),
+      ...tapsAt([rx * 0.7, rx * 1.3], pipes + dome),
+    ];
+  }
+  const e = Math.min(6, w * 0.08);
+  const zc = pipes + tank / 2;
+  const panel = Math.min(8, tank * 0.25);
+  const px = Math.max(e, w - e - 14);
+  return [
+    ...[0.25, 0.75].map((k) => fbox(w * k - 3, 0, 6, gap + ry * 0.3, pipes + tank * 0.2, tank * 0.6, 'steelDark')),
+    fball(e, cy, e, ry, pipes, tank, 'lacquer'),
+    frod(e, w - 2 * e, cy, ry, pipes, tank, 'lacquer'),
+    fball(w - e, cy, e, ry, pipes, tank, 'lacquerGrey'),
+    fbox(px, front - 1, Math.min(10, w - e - px), Math.min(2, d - front + 1), zc - panel / 2, panel, 'lacquerGrey', 0.6),
+    fdisc(px + Math.min(5, (w - e - px) / 2), Math.max(front, d - 1.2), d - Math.max(front, d - 1.2), Math.min(2, panel / 4), zc - Math.min(2, panel / 4), Math.min(4, panel / 2), 'blackMetal'),
+    ...tapsAt([Math.max(e, w - e - 18), Math.max(e, w - e - 8)], pipes + tank * 0.15),
+  ];
+}
 
 /** Mampara del plato de ducha y color de sus perfiles. */
 const SHOWER_OPTIONS: ItemOption[] = [
@@ -1072,6 +1200,26 @@ export const CATALOG: CatalogItem[] = [
     plan: (w, d) => [rect(0, 0, w, d), circle(w / 2, d / 2, lim(w, d) * 0.32, { fill: 'none' })],
     body: (w, d, h) => washerParts(w, d, h),
   },
+  {
+    // Termo eléctrico colgado de la pared: de serie, vertical de 80 litros, con lo de arriba a 2 m.
+    id: 'calentador',
+    name: 'Calentador de agua (termo)',
+    cat: 'bano',
+    also: ['cocina'],
+    ...heaterFit(),
+    z0: 200 - heaterFit().h,
+    options: HEATER_OPTIONS,
+    fit: heaterFit,
+    info(w, d, h, f) {
+      const t = heaterOf(f);
+      const z = heaterFit(f);
+      const text = `${t.cap} litros, ${t.vertical ? 'vertical' : 'horizontal'}: depósito de ${t.dia} cm de diámetro y ${t.len} cm de ${t.vertical ? 'alto' : 'largo'}.`;
+      const same = Math.abs(w - z.w) < 0.5 && Math.abs(d - z.d) < 0.5 && Math.abs(h - z.h) < 0.5;
+      return same ? text : `${text} Tiene las medidas cambiadas a mano; las suyas son ${z.w} × ${z.d} × ${z.h} cm.`;
+    },
+    plan: heaterPlan,
+    body: heaterBody,
+  },
 
   // Trabajo
   {
@@ -1167,6 +1315,31 @@ export const CATALOG: CatalogItem[] = [
   ...DECOR,
   ...FIGURES,
 ];
+
+/**
+ * Lo que cambia en un mueble al elegir otras opciones, si sus opciones fijan las medidas (ver `fit`): las
+ * medidas nuevas, con la trasera contra la pared donde estaba, lo de arriba a la misma altura (un
+ * calentador colgado no sube ni baja de donde se puso) y, si está encajado en un rincón del plano, el
+ * costado del rincón en el rincón; si no, crece o encoge a los dos lados. Sin `fit`, solo las opciones.
+ */
+export function refit(f: Furniture, options: Record<string, string> | undefined, plan?: Plan): Partial<Furniture> {
+  const z = catalogItem(f.type).fit?.({ elevation: f.elevation, options });
+  if (!z) return { options };
+  const { ux, uy } = furnitureAxes(f.rotation);
+  const corner = plan ? snapPlaced(plan, f, { tol: 1 }).corner : undefined;
+  const kx = ((z.w - f.width) / 2) * (corner === 'left' ? 1 : corner === 'right' ? -1 : 0);
+  const ky = (z.d - f.depth) / 2;
+  const r1 = (v: number) => Math.round(v * 10) / 10;
+  return {
+    options,
+    width: z.w,
+    depth: z.d,
+    height: z.h,
+    x: r1(f.x + ux.x * kx + uy.x * ky),
+    y: r1(f.y + ux.y * kx + uy.y * ky),
+    elevation: Math.max(0, r1(f.elevation + f.height - z.h)),
+  };
+}
 
 /** Altura de lo que se ve desde arriba de un mueble colocado (ver `top`). */
 export const seenTop = (f: { type: string; height: number; elevation: number }): number => f.elevation + (catalogItem(f.type).top?.(f.height) ?? f.height);

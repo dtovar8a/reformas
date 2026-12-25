@@ -42,7 +42,7 @@ describe('habitantes: catálogo y medidas', () => {
         expect(m.width).toBeGreaterThan(5);
         expect(m.depth).toBeGreaterThan(5);
         for (const p of m.parts) {
-          const [x0, x1, y0, y1] = p.k === 'box' ? [p.x, p.x + p.w, p.y, p.y + p.d] : p.k === 'disc' ? [p.cx - p.rx, p.cx + p.rx, p.y, p.y + p.d] : [p.cx - p.rx * Math.max(1, p.k === 'cyl' ? p.taper ?? 1 : 1), p.cx + p.rx * Math.max(1, p.k === 'cyl' ? p.taper ?? 1 : 1), p.cy - p.ry, p.cy + p.ry];
+          const [x0, x1, y0, y1] = p.k === 'box' ? [p.x, p.x + p.w, p.y, p.y + p.d] : p.k === 'disc' ? [p.cx - p.rx, p.cx + p.rx, p.y, p.y + p.d] : p.k === 'rod' ? [p.x, p.x + p.w, p.cy - p.ry, p.cy + p.ry] : [p.cx - p.rx * Math.max(1, p.k === 'cyl' ? p.taper ?? 1 : 1), p.cx + p.rx * Math.max(1, p.k === 'cyl' ? p.taper ?? 1 : 1), p.cy - p.ry, p.cy + p.ry];
           expect(x0).toBeGreaterThanOrEqual(-0.01);
           expect(y0).toBeGreaterThanOrEqual(-0.01);
           expect(x1).toBeLessThanOrEqual(m.width + 0.06);

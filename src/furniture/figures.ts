@@ -441,11 +441,13 @@ function extent(p: Part): [number, number, number, number, number] {
   const z1 = p.z0 + p.h;
   if (p.k === 'box') return [p.x, p.x + p.w, p.y, p.y + p.d, z1];
   if (p.k === 'disc') return [p.cx - p.rx, p.cx + p.rx, p.y, p.y + p.d, z1];
+  if (p.k === 'rod') return [p.x, p.x + p.w, p.cy - p.ry, p.cy + p.ry, z1];
   const t = p.k === 'cyl' ? Math.max(1, p.taper ?? 1) : 1;
   return [p.cx - p.rx * t, p.cx + p.rx * t, p.cy - p.ry * t, p.cy + p.ry * t, z1];
 }
 
-const shiftPart = (p: Part, dx: number, dy: number): Part => (p.k === 'box' ? { ...p, x: p.x + dx, y: p.y + dy } : p.k === 'disc' ? { ...p, cx: p.cx + dx, y: p.y + dy } : { ...p, cx: p.cx + dx, cy: p.cy + dy });
+const shiftPart = (p: Part, dx: number, dy: number): Part =>
+  p.k === 'box' ? { ...p, x: p.x + dx, y: p.y + dy } : p.k === 'disc' ? { ...p, cx: p.cx + dx, y: p.y + dy } : p.k === 'rod' ? { ...p, x: p.x + dx, cy: p.cy + dy } : { ...p, cx: p.cx + dx, cy: p.cy + dy };
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
 

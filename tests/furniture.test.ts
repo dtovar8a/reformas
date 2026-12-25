@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { CATALOG, catalogItem, planOrder, restHeight, snapPlaced, type CatalogItem, type Part, type Placed } from '../src/furniture/catalog';
-import { addFurniture, duplicateFurniture, furnitureAt, rotateFurniture, sanitizeMyFurniture, snapFurniture, templateOf, updateFurniture } from '../src/model/furniture';
+import { CATALOG, catalogItem, planOrder, refit, restHeight, snapPlaced, type CatalogItem, type Part, type Placed } from '../src/furniture/catalog';
+import { addFurniture, duplicateFurniture, furnitureAt, furnitureAxes, rotateFurniture, sanitizeMyFurniture, snapFurniture, templateOf, updateFurniture } from '../src/model/furniture';
+import type { Furniture } from '../src/model/types';
 import { addWall, deleteItems, emptyPlan, sanitizePlan, scalePlan, type Target, type WallProps } from '../src/model/plan';
 
 /** Caja que ocupa una pieza de un mueble: [x0, x1, y0, y1, z0, z1]. */
@@ -9,7 +10,9 @@ const extent = (p: Part): number[] =>
     ? [p.x, p.x + p.w, p.y, p.y + p.d, p.z0, p.z0 + p.h]
     : p.k === 'disc'
       ? [p.cx - p.rx, p.cx + p.rx, p.y, p.y + p.d, p.z0, p.z0 + p.h]
-      : [p.cx - p.rx, p.cx + p.rx, p.cy - p.ry, p.cy + p.ry, p.z0, p.z0 + p.h];
+      : p.k === 'rod'
+        ? [p.x, p.x + p.w, p.cy - p.ry, p.cy + p.ry, p.z0, p.z0 + p.h]
+        : [p.cx - p.rx, p.cx + p.rx, p.cy - p.ry, p.cy + p.ry, p.z0, p.z0 + p.h];
 
 /** Cada mueble tal cual y con cada valor de sus opciones (la mampara del plato de ducha…). */
 const looks = (i: CatalogItem): (Placed | undefined)[] => [undefined, ...(i.options ?? []).flatMap((o) => o.values.map((v) => ({ elevation: 0, options: { [o.key]: v.id } })))];
@@ -358,6 +361,108 @@ describe('catálogo', () => {
     const bad = { ...p, furniture: { [id]: { ...p.furniture[id], options: { mampara: 3, perfil: '' } } } };
     expect(sanitizePlan(JSON.parse(JSON.stringify(bad))).furniture[id].options).toBeUndefined();
     expect(sanitizeMyFurniture([{ id: 'mia', ...templateOf(p.furniture[id]) }])[0].options).toEqual({ mampara: 'corredera', perfil: 'negro' });
+  });
+
+  it('trae un calentador de agua, vertical u horizontal, de 80 a 150 litros, del tamaño de su capacidad', () => {
+    const item = catalogItem('calentador');
+    expect(item.id).toBe('calentador');
+    expect(item.cat).toBe('bano');
+    expect(item.also).toContain('cocina');
+    expect(item.options?.map((o) => o.key)).toEqual(['colocacion', 'capacidad']);
+    expect(item.options![0].values.map((v) => v.label)).toEqual(['Vertical', 'Horizontal']);
+    expect(item.options![1].values.map((v) => v.label)).toEqual(['80 litros', '100 litros', '120 litros', '150 litros']);
+    // De serie, vertical de 80 litros y colgado con lo de arriba a 2 m.
+    expect(item.fit!()).toEqual({ w: item.w, d: item.d, h: item.h });
+    expect(item.z0! + item.h).toBe(200);
+    const look = (colocacion: string, capacidad: string): Placed => ({ elevation: 0, options: { colocacion, capacidad } });
+    const fit = (colocacion: string, capacidad: string) => item.fit!(look(colocacion, capacidad));
+    const caps = ['80', '100', '120', '150'];
+    const vol = (z: { w: number; d: number; h: number }) => z.w * z.d * z.h;
+    // Cuanta más capacidad, más grande: de pie crece en alto; tumbado, en ancho.
+    for (let i = 1; i < caps.length; i++) {
+      expect(fit('vertical', caps[i]).h).toBeGreaterThan(fit('vertical', caps[i - 1]).h);
+      expect(fit('horizontal', caps[i]).w).toBeGreaterThan(fit('horizontal', caps[i - 1]).w);
+      expect(vol(fit('vertical', caps[i]))).toBeGreaterThan(vol(fit('vertical', caps[i - 1])));
+    }
+    for (const c of caps) {
+      const v = fit('vertical', c);
+      const hz = fit('horizontal', c);
+      // Tumbado es el mismo depósito: el alto de pie (sin las tomas) es su ancho, y el diámetro, su alto.
+      expect([hz.w, hz.d, hz.h]).toEqual([v.h - 6, v.d, v.w + 6]);
+      // El depósito, quitando unos 3,5 cm de aislante, cabe lo que dice, sin pasarse de un cuarto más.
+      const litres = (Math.PI * (v.w / 2 - 3.5) ** 2 * (v.h - 6)) / 1000;
+      expect(litres, c).toBeGreaterThanOrEqual(Number(c));
+      expect(litres, c).toBeLessThanOrEqual(Number(c) * 1.25);
+      expect(v.h, c).toBeLessThanOrEqual(125);
+    }
+    // De pie, un depósito redondo; tumbado, un cilindro a lo ancho con las dos tapas. Con las tomas roja y azul.
+    const body = (colocacion: string, capacidad: string) => {
+      const z = fit(colocacion, capacidad);
+      return item.body(z.w, z.d, z.h, look(colocacion, capacidad));
+    };
+    expect(body('vertical', '100').some((p) => p.k === 'cyl' && p.fin === 'lacquer' && p.h > 60)).toBe(true);
+    expect(body('vertical', '100').some((p) => p.k === 'rod')).toBe(false);
+    const rods = body('horizontal', '100').filter((p) => p.k === 'rod');
+    expect(rods).toHaveLength(1);
+    expect(rods[0].k === 'rod' && rods[0].w).toBeGreaterThan(70);
+    for (const o of ['vertical', 'horizontal']) {
+      const fins = new Set(body(o, '80').map((p) => p.fin));
+      for (const fin of ['lacquer', 'lacquerGrey', 'chrome', 'hotMark', 'coldMark', 'steelDark']) expect(fins.has(fin as Part['fin']), `${o}: ${fin}`).toBe(true);
+    }
+    // En el plano se distingue cómo va.
+    const plan = (o: string) => JSON.stringify(item.plan(fit(o, '80').w, fit(o, '80').d, look(o, '80')));
+    expect(plan('vertical')).not.toEqual(plan('horizontal'));
+    // La nota del panel dice capacidad y depósito, y avisa si las medidas se cambiaron a mano.
+    const z = fit('horizontal', '120');
+    expect(item.info!(z.w, z.d, z.h, look('horizontal', '120'))).toBe('120 litros, horizontal: depósito de 50 cm de diámetro y 98 cm de largo.');
+    expect(item.info!(z.w + 10, z.d, z.h, look('horizontal', '120'))).toContain('cambiadas a mano; las suyas son 98 × 55 × 56 cm');
+    expect(item.info!(item.w, item.d, item.h)).toBe('80 litros, vertical: depósito de 45 cm de diámetro y 76 cm de alto.');
+  });
+
+  it('al cambiar la capacidad o la colocación de un calentador toma sus medidas, sin despegarse de la pared ni bajar de donde estaba', () => {
+    const item = catalogItem('calentador');
+    const back = (f: Furniture) => {
+      const { uy } = furnitureAxes(f.rotation);
+      return { x: f.x - (uy.x * f.depth) / 2, y: f.y - (uy.y * f.depth) / 2 };
+    };
+    // Contra la pared de arriba y contra la de la derecha, que lo gira.
+    for (const at of [{ x: 200, y: 40 }, { x: 370, y: 150 }]) {
+      const base = room();
+      const s = snapPlaced(base, { type: 'calentador', ...at, rotation: 0, width: item.w, depth: item.d, height: item.h, elevation: item.z0! }, { tol: 30 });
+      const [p, id] = addFurniture(base, { type: 'calentador', x: s.x, y: s.y, rotation: s.rotation, width: item.w, depth: item.d, height: item.h, elevation: s.elevation });
+      const f = p.furniture[id];
+      expect(f.elevation).toBe(118);
+      let g = updateFurniture(p, [id], refit(f, { capacidad: '150' })).furniture[id];
+      expect(g).toMatchObject({ width: 50, depth: 55, height: 124, elevation: 76, options: { capacidad: '150' } });
+      expect(back(g).x).toBeCloseTo(back(f).x, 6);
+      expect(back(g).y).toBeCloseTo(back(f).y, 6);
+      g = updateFurniture(p, [id], refit(g, { colocacion: 'horizontal', capacidad: '150' })).furniture[id];
+      expect(g).toMatchObject({ width: 118, depth: 55, height: 56, elevation: 144 });
+      expect(back(g).x).toBeCloseTo(back(f).x, 6);
+      expect(back(g).y).toBeCloseTo(back(f).y, 6);
+      // Volver a lo de serie no guarda opciones y deja sus medidas de serie.
+      g = updateFurniture(p, [id], refit(g, undefined)).furniture[id];
+      expect(g).toMatchObject({ width: item.w, depth: item.d, height: item.h, elevation: 118 });
+      expect(g.options).toBeUndefined();
+    }
+    // Encajado en un rincón, al crecer a lo ancho sigue en el rincón: a la izquierda y, reflejado, a la derecha.
+    for (const [at, side] of [[{ x: 36, y: 32 }, 'left'], [{ x: 364, y: 32 }, 'right']] as const) {
+      const base = room();
+      const s = snapPlaced(base, { type: 'calentador', ...at, rotation: 0, width: item.w, depth: item.d, height: item.h, elevation: item.z0! }, { tol: 30 });
+      expect(s.corner).toBe(side);
+      const [p, id] = addFurniture(base, { type: 'calentador', x: s.x, y: s.y, rotation: s.rotation, width: item.w, depth: item.d, height: item.h, elevation: s.elevation });
+      const g = updateFurniture(p, [id], refit(p.furniture[id], { colocacion: 'horizontal', capacidad: '150' }, p)).furniture[id];
+      expect(side === 'left' ? g.x - g.width / 2 : g.x + g.width / 2).toBeCloseTo(side === 'left' ? 5 : 395, 6);
+      expect(g.y - g.depth / 2).toBeCloseTo(5, 6);
+      // Sin el plano, o lejos de los rincones, crece a los dos lados.
+      expect(refit(p.furniture[id], { colocacion: 'horizontal' }).x).toBe(p.furniture[id].x);
+    }
+    // Lo que no fija medidas solo cambia de opciones.
+    const [p, id] = addFurniture(emptyPlan(), { type: 'ducha', x: 0, y: 0, width: 120, depth: 80, height: 200 });
+    expect(refit(p.furniture[id], { mampara: 'cortina' })).toEqual({ options: { mampara: 'cortina' } });
+    // Se guarda con el plano lo elegido.
+    const [q, hid] = addFurniture(emptyPlan(), { type: 'calentador', x: 0, y: 0, width: 118, depth: 55, height: 56, options: { colocacion: 'horizontal', capacidad: '150' } });
+    expect(sanitizePlan(JSON.parse(JSON.stringify(q))).furniture[hid].options).toEqual({ colocacion: 'horizontal', capacidad: '150' });
   });
 
   it('trae lavabo de doble seno en el baño', () => {

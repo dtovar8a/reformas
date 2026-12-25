@@ -37,11 +37,18 @@ export const fball = (cx: number, cy: number, rx: number, ry: number, z0: number
 
 /** Mueve las piezas dx a lo ancho y dy a lo hondo. */
 export const shift = (parts: Part[], dx: number, dy: number): Part[] =>
-  parts.map((p) => (p.k === 'box' ? { ...p, x: p.x + dx, y: p.y + dy } : p.k === 'disc' ? { ...p, cx: p.cx + dx, y: p.y + dy } : { ...p, cx: p.cx + dx, cy: p.cy + dy }));
+  parts.map((p) =>
+    p.k === 'box' ? { ...p, x: p.x + dx, y: p.y + dy } : p.k === 'disc' ? { ...p, cx: p.cx + dx, y: p.y + dy } : p.k === 'rod' ? { ...p, x: p.x + dx, cy: p.cy + dy } : { ...p, cx: p.cx + dx, cy: p.cy + dy },
+  );
 
 /** Cambia el ancho por el fondo (refleja en la diagonal): lo hecho a lo largo de x, a lo largo de y. */
 export const swapXY = (parts: Part[]): Part[] =>
-  parts.map((p) => (p.k === 'box' ? { ...p, x: p.y, y: p.x, w: p.d, d: p.w } : p.k === 'disc' ? p : { ...p, cx: p.cy, cy: p.cx, rx: p.ry, ry: p.rx }));
+  parts.map((p): Part => {
+    if (p.k === 'box') return { ...p, x: p.y, y: p.x, w: p.d, d: p.w };
+    if (p.k === 'disc') return { k: 'rod', x: p.y, w: p.d, cy: p.cx, ry: p.rx, z0: p.z0, h: p.h, m: p.m, ...(p.color ? { color: p.color } : {}), ...(p.fin ? { fin: p.fin } : {}) };
+    if (p.k === 'rod') return { k: 'disc', cx: p.cy, y: p.x, d: p.w, rx: p.ry, z0: p.z0, h: p.h, m: p.m, ...(p.color ? { color: p.color } : {}), ...(p.fin ? { fin: p.fin } : {}) };
+    return { ...p, cx: p.cy, cy: p.cx, rx: p.ry, ry: p.rx };
+  });
 
 // ---------------------------------------------------------------------------
 // Patas y tiradores

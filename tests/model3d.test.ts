@@ -200,4 +200,22 @@ describe('muebles en 3D', () => {
     const rim = parts.find((q) => q.shape === 'disc' && q.color)!;
     expect(rim).toMatchObject({ rx: 30, thickness: 3.5, z0: 130, z1: 190 });
   });
+
+  it('el depósito de un calentador horizontal es un cilindro tumbado a lo largo de la pared, también girado', () => {
+    for (const rotation of [0, 90]) {
+      let p = room().plan;
+      const [x, y] = rotation ? [367.5, 150] : [200, 32.5];
+      [p] = addFurniture(p, { type: 'calentador', x, y, rotation, width: 118, depth: 55, height: 56, elevation: 144, options: { colocacion: 'horizontal', capacidad: '150' } });
+      const tank = buildModel(p, { cut: null }).furniture.filter((q) => q.shape === 'disc' && q.thickness > 50);
+      expect(tank).toHaveLength(1);
+      const t = tank[0];
+      // 6 cm de tapa a cada lado; 25 de radio a lo hondo y 50 de alto, encima de las tomas.
+      expect(t).toMatchObject({ shape: 'disc', rx: 25, thickness: 106, z0: 150, z1: 200 });
+      if (t.shape !== 'disc') continue;
+      // El eje, a lo ancho del calentador: con el giro, el disco gira un cuarto de vuelta menos.
+      expect(t.angle).toBeCloseTo((rotation * Math.PI) / 180 - Math.PI / 2, 6);
+      // A 28 cm de la pared (3 de garras y 25 de radio).
+      expect(rotation ? 395 - t.c.x : t.c.y - 5).toBeCloseTo(28, 6);
+    }
+  });
 });

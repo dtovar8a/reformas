@@ -34,7 +34,7 @@ import { templateOf, updateFurniture } from '../model/furniture';
 import { groupMembers, groupOf, groupsIn, removeFromGroup, renameGroup, rotateGroup, selectedGroup } from '../model/groups';
 import { Fold } from '../ui/Fold';
 import { ActionBar } from './ActionBar';
-import { catalogItem, ceilingElevation, optionOf } from '../furniture/catalog';
+import { catalogItem, ceilingElevation, optionOf, refit } from '../furniture/catalog';
 import { figureModel, lookOf, snapFigure } from '../furniture/figures';
 import {
   CLOTH_COLORS,
@@ -802,6 +802,36 @@ function FurnitureProps({ id }: { id: Id }) {
   };
 
   const locked = !!f.locked;
+  // Las opciones que fijan las medidas (la capacidad de un calentador) van antes que las medidas, como «Modelo»,
+  // y no se cambian si está bloqueado; las demás (la mampara de la ducha), después, como «Aspecto».
+  const sizing = !!item.fit;
+  const optionsFold = !!item.options?.length && (
+    <Fold id={sizing ? 'modelo' : 'aspecto'} title={sizing ? 'Modelo' : 'Aspecto'}>
+      <fieldset className="fieldset-plain" disabled={locked && sizing}>
+        {item.options.map((o) => (
+          <label key={o.key} className="field">
+            <span className="field-label">{o.label}</span>
+            <select
+              aria-label={o.label}
+              value={optionOf(item, f, o.key)}
+              onChange={(e) => {
+                // Lo de serie no se guarda: sin opciones elegidas, el mueble queda como venía.
+                const next = { ...f.options, [o.key]: e.target.value };
+                if (e.target.value === o.values[0].id) delete next[o.key];
+                set(refit(f, Object.keys(next).length ? next : undefined, plan));
+              }}
+            >
+              {o.values.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+      </fieldset>
+    </Fold>
+  );
   return (
     <section className="panel-section">
       {locked ? <LockedEyebrow text={f.label ? `${item.name} · bloqueado` : 'Bloqueado'} /> : f.label && <span className="eyebrow">{item.name}</span>}
@@ -821,6 +851,7 @@ function FurnitureProps({ id }: { id: Id }) {
           }}
         />
       </label>
+      {sizing && optionsFold}
       <Fold id="medidas" title="Medidas">
       <fieldset className="fieldset-plain" disabled={locked}>
       <div className="field-row">
@@ -858,33 +889,9 @@ function FurnitureProps({ id }: { id: Id }) {
       )}
       <NumberField label="Giro" unit="°" min={-360} max={360} value={Math.round(f.rotation * 10) / 10} onCommit={(v) => set({ rotation: v })} />
       </fieldset>
-      {item.info && <p className="muted small">{item.info(f.width, f.depth, f.height)}</p>}
+      {item.info && <p className="muted small">{item.info(f.width, f.depth, f.height, f)}</p>}
       </Fold>
-      {!!item.options?.length && (
-      <Fold id="aspecto" title="Aspecto">
-      {item.options.map((o) => (
-        <label key={o.key} className="field">
-          <span className="field-label">{o.label}</span>
-          <select
-            aria-label={o.label}
-            value={optionOf(item, f, o.key)}
-            onChange={(e) => {
-              // Lo de serie no se guarda: sin opciones elegidas, el mueble queda como venía.
-              const next = { ...f.options, [o.key]: e.target.value };
-              if (e.target.value === o.values[0].id) delete next[o.key];
-              set({ options: Object.keys(next).length ? next : undefined });
-            }}
-          >
-            {o.values.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      ))}
-      </Fold>
-      )}
+      {!sizing && optionsFold}
       <div className="btn-row">
         <button type="button" className="btn" onClick={() => void save()}>
           Guardar en mis muebles

@@ -308,6 +308,8 @@ export function buildModel(plan: Plan, opts: Options): Model3D {
           furniture.push({ ...look, shape: 'cyl', c: at(p.cx, p.cy), rx: p.rx, ry: p.ry, angle: Math.atan2(ux.y, ux.x), z0, z1, ...(p.taper ? { taper: p.taper } : {}) });
         } else if (p.k === 'disc') {
           furniture.push({ ...look, shape: 'disc', c: at(p.cx, p.y + p.d / 2), rx: p.rx, thickness: p.d, angle: Math.atan2(ux.y, ux.x), z0, z1 });
+        } else if (p.k === 'rod') {
+          furniture.push({ ...look, shape: 'disc', c: at(p.x + p.w / 2, p.cy), rx: p.ry, thickness: p.w, angle: Math.atan2(ux.y, ux.x) - Math.PI / 2, z0, z1 });
         } else {
           furniture.push({ ...look, shape: 'ball', c: at(p.cx, p.cy), rx: p.rx, ry: p.ry, angle: Math.atan2(ux.y, ux.x), z0, z1 });
         }

@@ -71,6 +71,9 @@ export const FIN = {
   rice: { color: '#f3efe2', rough: 0.85 },
   lentils: { color: '#9a5b34', rough: 0.85 },
   herb: { color: '#5d8f4e', rough: 0.9 },
+  // Las marcas de las tomas de agua: caliente y fría.
+  hotMark: { color: '#c4473a', rough: 0.5 },
+  coldMark: { color: '#2f63a6', rough: 0.5 },
 } as const satisfies Record<string, { color: string; rough: number; metal?: number; emissive?: string }>;
 
 export type Fin = keyof typeof FIN;
@@ -102,7 +105,12 @@ export type Part =
    * Disco plano de cara al frente, como una moneda contra la pared: redondo u ovalado, de cx ± rx a lo
    * ancho, z0…z0 + h de alto y y…y + d de grueso. Espejos redondos y sus marcos.
    */
-  | { k: 'disc'; cx: number; y: number; d: number; rx: number; z0: number; h: number; m: Mat; color?: string; fin?: Fin };
+  | { k: 'disc'; cx: number; y: number; d: number; rx: number; z0: number; h: number; m: Mat; color?: string; fin?: Fin }
+  /**
+   * Cilindro tumbado a lo ancho, con el eje de lado a lado (paralelo a la pared): de x a x + w, cy ± ry a
+   * lo hondo y z0…z0 + h de alto. El depósito de un calentador horizontal.
+   */
+  | { k: 'rod'; x: number; w: number; cy: number; ry: number; z0: number; h: number; m: Mat; color?: string; fin?: Fin };
 
 // ---------------------------------------------------------------------------
 // Ayudas
@@ -145,6 +153,8 @@ export const fcyl = (cx: number, cy: number, r: number, z0: number, h: number, f
   fin,
   ...(taper !== 1 ? { taper } : {}),
 });
+/** Cilindro tumbado a lo ancho con acabado (ver Part). */
+export const frod = (x: number, w: number, cy: number, ry: number, z0: number, h: number, fin: Fin, m: Mat = 'furn'): Part => ({ k: 'rod', x, w, cy, ry, z0, h, m, fin });
 /** Disco de cara al frente con acabado (la puerta de una lavadora). */
 export const fdisc = (cx: number, y: number, d: number, rx: number, z0: number, h: number, fin: Fin, m: Mat = 'furn'): Part => ({ k: 'disc', cx, y, d, rx, z0, h, m, fin });
 

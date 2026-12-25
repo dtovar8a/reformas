@@ -1429,6 +1429,57 @@ try {
     check(!(await furn()).some((f) => f.type === 'ducha'), 'quita el plato de ducha');
   }
 
+  // Calentador de agua: vertical u horizontal, de 80 a 150 litros, y las medidas van con lo elegido.
+  {
+    await page.keyboard.press('m');
+    await page.getByLabel('Buscar muebles').fill('termo');
+    await page.getByRole('button', { name: /^Calentador de agua/ }).click();
+    await clickWorld({ x: (corners.x0 + corners.x1) / 2, y: corners.y0 + 30 });
+    await page.keyboard.press('Escape');
+    const heater = (await furn()).find((f) => f.type === 'calentador');
+    check(
+      heater && heater.width === 45 && heater.depth === 50 && heater.height === 82 && heater.elevation + heater.height === 200,
+      `el calentador sale vertical de 80 litros, colgado con lo de arriba a 2 m (${heater && [heater.width, heater.depth, heater.height, heater.elevation].join(' × ')})`,
+    );
+    await page.evaluate((id) => window.__reformas.useEditor.getState().select({ furniture: [id] }), heater.id);
+    await page.getByRole('tab', { name: 'Propiedades' }).click();
+    const pos = page.getByLabel('Colocación', { exact: true });
+    const cap = page.getByLabel('Capacidad', { exact: true });
+    const caps = (await cap.locator('option').allTextContents()).join(', ');
+    const folds = await page.locator('.side .fold > summary').allTextContents();
+    check(
+      (await pos.inputValue()) === 'vertical' && (await cap.inputValue()) === '80' && caps === '80 litros, 100 litros, 120 litros, 150 litros' && folds.indexOf('Modelo') >= 0 && folds.indexOf('Modelo') < folds.indexOf('Medidas'),
+      `en «Modelo», antes que las medidas, se elige vertical u horizontal y la capacidad (${caps})`,
+    );
+    const back = (f) => {
+      const t = (f.rotation * Math.PI) / 180;
+      return { x: f.x + (Math.sin(t) * f.depth) / 2, y: f.y - (Math.cos(t) * f.depth) / 2 };
+    };
+    const b0 = back(heater);
+    const same = (f) => Math.hypot(back(f).x - b0.x, back(f).y - b0.y) < 0.2;
+    await cap.selectOption('150');
+    let h = (await furn()).find((f) => f.id === heater.id);
+    check(h.width === 50 && h.depth === 55 && h.height === 124 && h.elevation === 76 && same(h), `con 150 litros es más alto y más grueso, sigue contra la pared y lo de arriba a 2 m (${[h.width, h.depth, h.height, h.elevation].join(' × ')})`);
+    await pos.selectOption('horizontal');
+    h = (await furn()).find((f) => f.id === heater.id);
+    check(h.width === 118 && h.depth === 55 && h.height === 56 && h.elevation === 144 && same(h), `horizontal, el largo va a lo ancho (${[h.width, h.depth, h.height, h.elevation].join(' × ')})`);
+    const note = await page.locator('.side').getByText(/litros, horizontal/).textContent();
+    check(note === '150 litros, horizontal: depósito de 50 cm de diámetro y 118 cm de largo.', `la nota dice la capacidad y el depósito (${note})`);
+    await page.waitForTimeout(150);
+    await shot('calentador');
+    await page.getByRole('button', { name: '3D', exact: true }).click();
+    await page.locator('.l3d-layer[data-ready="1"]').waitFor({ timeout: 20000 });
+    await page.waitForTimeout(400);
+    await shot('calentador-3d');
+    await page.getByRole('button', { name: '2D', exact: true }).click();
+    await page.evaluate((id) => {
+      const st = window.__reformas.useEditor.getState();
+      st.select({ furniture: [id] });
+      st.deleteSelection();
+    }, heater.id);
+    check(!(await furn()).some((f) => f.type === 'calentador'), 'quita el calentador');
+  }
+
   {
     // Chimeneas: la de doble cara se centra en el tabique entre las dos estancias de la derecha.
     const RF = await state(() => {
@@ -2879,6 +2930,9 @@ try {
     await m.waitForTimeout(300);
     check(Math.abs((await side.boundingBox()).height - h0) < 4, 'una pestaña abre el panel recogido');
     await mshot('movil-catalogo');
+    await m.getByLabel('Buscar muebles').fill('calentador');
+    check(await m.getByRole('button', { name: /^Calentador de agua/ }).isVisible(), 'en el móvil, el catálogo trae el calentador de agua');
+    await m.getByLabel('Buscar muebles').fill('');
     // Los diálogos caben a lo ancho: el plano a escala y el presupuesto, a una columna.
     await m.getByRole('button', { name: 'Más opciones' }).click();
     await m.getByRole('menuitem', { name: /Plano a escala/ }).click();
